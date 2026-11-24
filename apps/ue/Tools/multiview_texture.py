@@ -86,6 +86,11 @@ def thin_boards(positions,normals,valid,wanted,size):
         if not len(todo):break
         distance,near=tree.query(p[wanted[todo]]-n[wanted[todo]]*step*size,workers=-1,distance_upper_bound=.008*size);ok=np.isfinite(distance)
         ok[ok]&=np.sum(n[wanted[todo[ok]]]*n[all_[near[ok]]],axis=1)<-.8;thin[todo[ok]]=True
+    # One board is one board: the part of it behind a mattress belongs to it too.
+    if thin.any() and not thin.all():
+        rest=np.flatnonzero(~thin);known=wanted[thin];known=known[::max(1,len(known)//100000)]
+        distance,near=cKDTree(p[known]).query(p[wanted[rest]],workers=-1,distance_upper_bound=.2*size);ok=np.isfinite(distance)
+        ok[ok]&=(np.sum(n[wanted[rest[ok]]]*n[known[near[ok]]],axis=1)>.9)&(np.abs(np.sum((p[wanted[rest[ok]]]-p[known[near[ok]]])*n[known[near[ok]]],axis=1))<.01*size);thin[rest[ok]]=True
     return thin
 
 def photo_detail(photo,scale=None,groups=None):
@@ -115,6 +120,7 @@ def photo_detail(photo,scale=None,groups=None):
         for j in range(groups.shape[2]):
             share=groups[:,:,j]*fg
             if share.sum()<200:continue
+            tone=rgb@np.array([.2126,.7152,.0722],np.float32);share=share*(tone>.55*np.median(tone[share>.5]) if (share>.5).sum()>200 else 1)
             parts=[spread(rgb[:,:,k],share,sigma) for k in range(3)];take=(groups[:,:,j]*parts[0][1])[:,:,None]
             low+=np.stack([p[0] for p in parts],-1)*take;total+=take
         low=np.where(total>1e-3,low/np.maximum(total,1e-3),rgb)
@@ -123,8 +129,8 @@ def photo_detail(photo,scale=None,groups=None):
         for j in range(groups.shape[2]):
             share=groups[:,:,j]*fg
             if share.sum()<200:continue
-            m,known=spread(light,share,max(3.,size*CAST_SHADOW_SCALE));middle+=m*groups[:,:,j]*known;share_sum+=groups[:,:,j]*known
-        ratio=np.clip(ratio*np.exp(-CAST_SHADOW_SHARE*middle/np.maximum(share_sum,1e-3))[:,:,None],.4,1.8)
+            m,known=spread(light,share*(np.abs(light)<.4),max(3.,size*CAST_SHADOW_SCALE))      # a frame or handle is not a shadow;middle+=m*groups[:,:,j]*known;share_sum+=groups[:,:,j]*known
+        ratio=np.clip(ratio*np.exp(-CAST_SHADOW_SHARE*middle/np.maximum(share_sum,1e-3))[:,:,None],.4,1.5)
     inner=distance_transform_edt(fg);fade=np.clip((inner-3)/6,0,1)[:,:,None]
     return np.where(fg[:,:,None],1+(ratio-1)*fade,1.).astype(np.float32)
 

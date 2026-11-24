@@ -248,11 +248,8 @@ def generate(prompt, profile, out, status):
             "Use multiple meaningful visible components with distinct roles; leave hollow spaces empty. "
             "Set supported=false if you cannot represent the object recognizably. User target: " + json.dumps(prompt,ensure_ascii=False) +
             "\nLocked sizeMm axes: " + json.dumps(locked))
-    # Photo-analysis ablations must not silently change saved text recipe semantics.
-    text_model=Path(profile['photoAnalysisModelRoot']).parent/'Qwen3-VL-4B-Instruct-GGUF'
-    profile=dict(profile,photoAnalysisParallel=1,photoAnalysisModelRoot=str(text_model),
-        photoAnalysisModel=str(text_model/'Qwen3VL-4B-Instruct-Q4_K_M.gguf'),
-        photoAnalysisProjector=str(text_model/'mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf'))
+    from comfy_runtime import model_path
+    profile=dict(profile,photoAnalysisModel=str(model_path(profile,'photoModel')),photoAnalysisProjector=str(model_path(profile,'photoProjector')))
     status('ローカルAIを準備しています…')
     with Analyzer(profile,out) as analyzer:
         failure=''
@@ -297,5 +294,5 @@ def generate(prompt, profile, out, status):
             except ValueError as e:
                 if attempt: raise
                 failure='\nYour previous JSON was invalid: '+str(e)+'. Correct envelope containment, keep requested features.'
-    return dict(format='yohaku-text-geometry',version=2,prompt=prompt,generator='Qwen3-VL-4B / assembly-v2',
+    return dict(format='yohaku-text-geometry',version=2,prompt=prompt,generator='Gemma-4-12B / assembly-v2',
                 specifiedAxes=sorted(locked),recipe=recipe)

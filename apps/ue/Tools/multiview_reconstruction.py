@@ -70,19 +70,9 @@ def owned_photo_progress(photos,chosen):
     return summary+' 側面・背面の形状は推定です。'
 
 def reconstruct(job,profile,out,status):
-    from reviewed_reconstruction import prepare_reviewed,reconstruct as reconstruct_reviewed
-    reviewed=prepare_reviewed(job,out,status)
-    if reviewed:
-        reconstruct_reviewed(job,profile,out,status,*reviewed)
-        return False
-    from multiview_photos import collect,SINGLE_WARNING
+    from multiview_photos import collect
     from multiview_cache import reuse,remember
     all_photos,chosen=collect(job,profile,out,status)
-    from reviewed_reconstruction import match,reconstruct as reconstruct_reviewed
-    bound=match(job,all_photos)
-    if bound:
-        reconstruct_reviewed(job,profile,out,status,all_photos,bound)
-        return False
     if job['source']['productId'].startswith('own-'):
         original_status=status
         coverage=owned_photo_progress(all_photos,chosen)

@@ -198,13 +198,15 @@ def resample(kind,rgb,alpha,others):
 MISSING_MIN_FRACTION=.02    # share of the product's pixels: a part (thin legs are ~4%), not a knot or a label
 MISSING_CHROMA_DISTANCE=20. # Lab a*b* distance from every identified material: another colour, not its shadow
 MISSING_MIN_REGION=.005     # the largest connected region of it, share of the product's pixels
-DARK_LIGHTNESS=22.;DARK_CHROMA=9.;DARK_SHARE=.01;DARK_REGION=.003
+DARK_LIGHTNESS=28.;DARK_CHROMA=9.;DARK_SHARE=.01;DARK_REGION=.003
 def add_dark_parts(samples,rgb,fg,rejected):
     """Thin black legs and frames are too narrow for the answer's sample box (LUNAM, TRON) and, beside a pale material,
     too close in colour direction to count as another colour family."""
     from scipy.ndimage import binary_opening,label as connected
     if len(samples)>=4 or np.min(hue_chroma(np.array([s['meanRgb'] for s in samples],np.float64))[0][:,0])<DARK_LIGHTNESS+14:return samples
-    lab,_,chroma=hue_chroma(rgb[fg].astype(np.float64));dark=(lab[:,0]<DARK_LIGHTNESS)&(chroma<DARK_CHROMA)
+    lab,_,chroma=hue_chroma(rgb[fg].astype(np.float64));colour=rgb[fg];saturation=1-colour.min(1)/np.maximum(colour.max(1),.01)
+    # Black paint is neutral; the deep shadow of leather or wood keeps its hue even when almost black.
+    dark=(lab[:,0]<DARK_LIGHTNESS)&(chroma<DARK_CHROMA)&(saturation<.4)
     if dark.mean()<DARK_SHARE:return samples
     mask=np.zeros(fg.shape,bool);mask[fg]=dark;mask=binary_opening(mask,iterations=1);regions,count=connected(mask)
     if not count or np.max(np.bincount(regions.ravel())[1:])<DARK_REGION*fg.sum():return samples
@@ -445,7 +447,7 @@ def board_tile(strip):
     tile=np.stack([np.asarray(_I.fromarray(tile[:,:,k].astype(np.float32)).resize((size,size),_I.BILINEAR)) for k in range(3)],-1)
     return np.clip(tile,0,1).astype(np.float32),board.shape[1]   # tile, photo pixels it spans
 
-EXEMPLAR_MAX_CONTRAST=.13
+EXEMPLAR_MAX_CONTRAST=.13;BASE_LEVELS=(.55,.75)
 def photo_exemplar(region,positions,exemplar_views,base,ratio_median,max_half=192,kind=None):
     """Largest axis-aligned rectangle of this material in the photo that saw most of it, delit with the
     same detail ratio as the visible faces, quilted into a seamless tile. Returns (tile, tile size in mm)."""
@@ -748,7 +750,10 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
             visible=observed[trusted]
             # (Tested in ADR-039: adding the shallow, top-lit colour to the base made the photo match worse on every
             # camera; a top's extra brightness is lighting, which the app adds again.)
-            base=np.median(visible,axis=0) if len(visible)>=256 else np.mean(tile.reshape(-1,3),axis=0)
+            # Shade darkens more texels than highlights brighten: the colour itself is a little above the middle.
+            if len(visible)>=256:
+                level=visible@np.array([.2126,.7152,.0722]);low,high=np.quantile(level,BASE_LEVELS);base=np.median(visible[(level>=low)&(level<=high)],axis=0)
+            else:base=np.mean(tile.reshape(-1,3),axis=0)
             # The lighting blur also averages neighbouring materials (dark legs beside fabric), biasing
             # this material's ratio; renormalize so its visible ratio has median 1 per channel.
             ratios=detail[trusted]

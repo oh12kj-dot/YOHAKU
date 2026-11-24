@@ -57,7 +57,7 @@ bool FTextModels::DecodeRecipe(const FString &Json, FAsset &Out, FString &Error)
     if (!O->TryGetStringField(TEXT("format"), Format) || Format != TEXT("yohaku-text-geometry") ||
         !O->TryGetNumberField(TEXT("version"), Version) || (Version != 1 && Version != 2) ||
         !O->TryGetStringField(TEXT("prompt"), Prompt) || Prompt.Len() < 1 || Prompt.Len() > 1000 ||
-        !O->TryGetStringField(TEXT("generator"), Generator) || Generator != (Version == 1 ? TEXT("Qwen3-VL-4B / primitives-v1") : TEXT("Qwen3-VL-4B / assembly-v2")) ||
+        !O->TryGetStringField(TEXT("generator"), Generator) || (Version == 1 ? Generator != TEXT("Qwen3-VL-4B / primitives-v1") : Generator != TEXT("Qwen3-VL-4B / assembly-v2") && Generator != TEXT("Gemma-4-12B / assembly-v2")) ||
         !O->TryGetArrayField(TEXT("specifiedAxes"), Axes) || Axes->Num() > 3 || !O->TryGetObjectField(TEXT("recipe"), R) ||
         !Keys(*R, {TEXT("supported"),TEXT("name"),TEXT("note"),TEXT("sizeMm"),TEXT("parts")})) return false;
     TSet<int32> Specified;
