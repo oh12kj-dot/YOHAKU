@@ -500,9 +500,7 @@ bool ARoomController::InputKey(const FInputKeyEventArgs &Params)
         return Handled;
     if (bGenerationFocus)
     {
-        // The focus panel is modal: Esc returns to the room, nothing else reaches it.
-        if (Key == EKeys::Escape && Params.Event == IE_Pressed)
-            SetGenerationFocus(false);
+        // The focus panel is modal while generating: nothing reaches the room behind it.
         return true;
     }
     if (bShowOwnFurniture)
@@ -1270,13 +1268,14 @@ void ARoomController::PlayerTick(float Dt)
                 ReadyModelAt = FPlatformTime::Seconds();
         }
     }
-    // Local AI and the 3D view share one GPU. The user keeps placing furniture and walking while generating, so
-    // the view stays interactive (30 fps cap, as before); slow AI is handled by progress-based waits in the
-    // workers. Only when YOHAKU is in the background (nothing to see) or behind the photo dialog does the 3D
-    // view stop drawing. -YohakuRenderWhileGenerating keeps it drawing for measurements.
+    // Local AI and the 3D view share one 8 GB GPU. The generation models (ADR-043) need almost all of it: with the
+    // view drawing, a cut-out took 80 s instead of 2 s. Focus mode is therefore not optional while generating.
+    // -YohakuRenderWhileGenerating keeps the view drawing for measurements.
     const bool Generating = Research && Research->HasGenerationWork();
     const bool Background = !FApp::IsUnattended() && !FSlateApplication::Get().IsActive() &&
                             !FParse::Param(FCommandLine::Get(), TEXT("YohakuRenderWhileGenerating"));
+    if (Generating && !bGenerationFocus && !FApp::IsUnattended() && !FParse::Param(FCommandLine::Get(), TEXT("YohakuRenderWhileGenerating")))
+        SetGenerationFocus(true);
     if (bGenerationFocus && !Generating)
         SetGenerationFocus(false); // done: back to the room, where the ready / failure card waits
     if (GEngine && GEngine->GameViewport)
@@ -2131,6 +2130,15 @@ void ARoomController::RegisterOwnFurniture()
     OwnStatus.Reset();
     bShowOwnFurniture = false;
     FSlateApplication::Get().SetAllUserFocusToGameViewport();
+}
+void ARoomController::StopGeneration()
+{
+    if (!Research || !Research->HasGenerationWork() || !AskYesNo(TEXT("生成を中止しますか？
+途中までの結果は使えません。予約済みの生成もすべて中止します。")))
+        return;
+    TArray<FGuid> Ids;
+    for (const auto &Job : Research->GenerationQueue().Entries()) Ids.Add(Job.Id);
+    for (const auto &Id : Ids) Research->CancelGeneration(Id);
 }
 void ARoomController::SetGenerationFocus(bool bOn)
 {

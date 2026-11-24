@@ -1331,7 +1331,7 @@ void SRoomEditor::Construct(const FArguments &Args)
                   return C.IsValid() && C->bShowShortcuts ? EVisibility::Visible : EVisibility::Collapsed;
               })[ShortcutPanel(C)]] +
               SOverlay::Slot()[SNew(SBorder).Visibility_Lambda([C]() {
-                  return C.IsValid() && C->bGenerationFocus && !C->bShowBrowser ? EVisibility::Visible : EVisibility::Collapsed;
+                  return C.IsValid() && C->bGenerationFocus && !C->bShowBrowser && !C->bShowResearch ? EVisibility::Visible : EVisibility::Collapsed;
               }).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.04f, .06f, .10f, 1.f))
                   .OnMouseButtonDown_Lambda([](const FGeometry &, const FPointerEvent &) { return FReply::Handled(); })
                   .HAlign(HAlign_Center).VAlign(VAlign_Center)
@@ -1340,7 +1340,7 @@ void SRoomEditor::Construct(const FArguments &Args)
                           SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Font(YohakuUI::Font(18, true)).ColorAndOpacity(Ink)
                               .Text(FText::FromString(TEXT("生成に集中しています")))] +
                           SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 14)[SNew(STextBlock).Font(YohakuUI::Font(10)).ColorAndOpacity(Muted)
-                              .AutoWrapText(true).Text(FText::FromString(TEXT("3D表示を止めて、GPUを生成に回しています。終わると自動で部屋に戻ります。")))] +
+                              .AutoWrapText(true).Text(FText::FromString(TEXT("家具の生成はGPUをほぼすべて使うため、終わるまで3D表示を止めています。終わると自動で部屋に戻ります。")))] +
                           SVerticalBox::Slot().AutoHeight()[SNew(SBox).HeightOverride(6)[
                               SNew(SProgressBar).Percent(TOptional<float>()).FillColorAndOpacity(Accent)]] +
                           SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)[SNew(STextBlock).Font(YohakuUI::Font(12)).ColorAndOpacity(Ink)
@@ -1359,8 +1359,10 @@ void SRoomEditor::Construct(const FArguments &Args)
                                        if (C.IsValid()) C->OpenProductBrowser(FString());
                                    })] +
                                SHorizontalBox::Slot().AutoWidth()
-                                   [Button(TEXT("編集に戻る（Esc）"), [C]() { if (C.IsValid()) C->SetGenerationFocus(false); },
-                                           TEXT("生成は続けたまま、部屋の編集に戻ります"))]]]]]] +
+                                   [Button(TEXT("商品を追加"), [C]() { if (C.IsValid()) C->OpenProduct(); }, TEXT("続けて生成する商品を予約します"))] +
+                               SHorizontalBox::Slot().AutoWidth().Padding(8, 0, 0, 0)
+                                   [Button(TEXT("生成を中止"), [C]() { if (C.IsValid()) C->StopGeneration(); },
+                                           TEXT("生成と予約をすべて中止して、部屋に戻ります"))]]]]]] +
               SOverlay::Slot()[SNew(SBorder).Visibility_Lambda([C]() {
                   return C.IsValid() && C->bShowOwnFurniture ? EVisibility::Visible : EVisibility::Collapsed;
               }).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.05f, .08f, .14f, .45f))

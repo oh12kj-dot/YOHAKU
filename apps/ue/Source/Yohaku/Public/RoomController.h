@@ -269,6 +269,7 @@ class YOHAKU_API ARoomController : public APlayerController
     bool bGenerationFocus = false;
     double GenerationFocusStarted = 0;
     void SetGenerationFocus(bool bOn);
+    void StopGeneration();
     // Tab hides every panel and overlay so only the room is on screen; Tab or Esc brings them back.
     bool bHideInterface = false;
     void ToggleInterface();

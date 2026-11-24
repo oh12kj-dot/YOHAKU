@@ -397,7 +397,8 @@ bool MaterialSynthesis(const TSharedPtr<FJsonObject> &Manifest, const TSharedPtr
 {
     const TSharedPtr<FJsonObject> *Root, *Texture, *Appearance, *RecipeSynth, *QualitySynth, *Plan, *Inputs;
     FString Mode, Id, Digest; bool Projected = true;
-    const bool Evidenced=Manifest->GetNumberField(TEXT("version"))>=10;
+    const double ManifestVersion=Manifest->GetNumberField(TEXT("version"));
+    const bool Evidenced=ManifestVersion>=10&&ManifestVersion!=13;
     if (!Manifest->TryGetObjectField(TEXT("materialSynthesis"), Root) || (*Root)->Values.Num() != 4 ||
         !(*Root)->TryGetStringField(TEXT("mode"), Mode) || Mode != (Evidenced ? TEXT("photo-evidenced-material-v2") : TEXT("photo-sampled-material-v1")) ||
         !(*Root)->TryGetStringField(TEXT("sourceId"), Id) || !Match(Id, TEXT("^[0-9a-f]{32}$")) ||
@@ -545,7 +546,7 @@ bool UpholsteryRecipe(const FString &Directory,const TSharedPtr<FJsonObject> &Ma
     }
     return true;
 }
-bool MultiviewInputs(const FString &Directory, const TSharedPtr<FJsonObject> &O, const FProductVariant &Variant, bool Single = false, bool Fallback = false, bool V8 = false, bool Synth = false)
+bool MultiviewInputs(const FString &Directory, const TSharedPtr<FJsonObject> &O, const FProductVariant &Variant, bool Single = false, bool Fallback = false, bool V8 = false, bool Synth = false, bool Trellis = false)
 {
     const TSharedPtr<FJsonObject> *Inputs;
     const TArray<TSharedPtr<FJsonValue>> *Photos, *Geometry, *Texture;
@@ -620,7 +621,17 @@ bool MultiviewInputs(const FString &Directory, const TSharedPtr<FJsonObject> &O,
     const TArray<TSharedPtr<FJsonValue>> *Actual;
     if (!Conditioning->TryGetArrayField(TEXT("inputs"), Actual) || Actual->Num() != Photos->Num()) return false;
     FVector Shape;
-    if (!Vec(Conditioning->TryGetField(TEXT("embeddingShape")), Shape) || Shape != FVector(1, 1370 * Photos->Num(), V8 ? 1024 : 1536)) return false;
+    if (Trellis)
+    {
+        // The exact model files of every role that made the shape.
+        const TSharedPtr<FJsonObject> *Models; double Form = 0; FString Sha;
+        if (!Conditioning->TryGetNumberField(TEXT("version"), Form) || Form != 2 || !Conditioning->TryGetObjectField(TEXT("models"), Models) ||
+            (*Models)->Values.Num() != 4) return false;
+        for (const auto &Expect : TArray<TPair<FString, FString>>{{TEXT("segmenter"), TEXT("9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154")}, {TEXT("shape"), TEXT("d01952ad137213f6a868f86b6b877026276f84af5eec23069217475a0bad3a31")},
+                                                                  {TEXT("shapeVae"), TEXT("de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4")}, {TEXT("shapeVision"), TEXT("5cb785e458de7c460579082418af81f5c62380c181599344bdc60898c63468ee")}})
+            if (!(*Models)->TryGetStringField(Expect.Key, Sha) || Sha != Expect.Value) return false;
+    }
+    else if (!Vec(Conditioning->TryGetField(TEXT("embeddingShape")), Shape) || Shape != FVector(1, 1370 * Photos->Num(), V8 ? 1024 : 1536)) return false;
     double LatentPositions;
     if (V8 && (!Conditioning->TryGetNumberField(TEXT("latentPositions"), LatentPositions) || LatentPositions != 4096)) return false;
     TSet<FString> ActualIds;
@@ -652,7 +663,8 @@ bool ManifestUncached(const FString &Directory, const FString &ExpectedId, const
     double Version = 0;
     O->TryGetNumberField(TEXT("version"), Version);
     const bool Parametric = Version == 11 || Version == 12;
-    const bool Synth = Version == 9 || Version == 10 || Parametric;
+    const bool Trellis = Version == 13; // ADR-043: TRELLIS.2 shape with its relief in the normal map
+    const bool Synth = Version == 9 || Version == 10 || Parametric || Trellis;
     const TSharedPtr<FJsonObject> *DeclaredGenerator; FString DeclaredName;
     const bool QualityShape = Version == 8 || (Synth && O->TryGetObjectField(TEXT("generator"), DeclaredGenerator) &&
         (*DeclaredGenerator)->TryGetStringField(TEXT("name"), DeclaredName) && DeclaredName == TEXT("Hunyuan3D-2.1"));
@@ -769,27 +781,27 @@ bool ManifestUncached(const FString &Directory, const FString &ExpectedId, const
         else
         {
         if (!O->TryGetObjectField(TEXT("generator"), Generator) || (*Generator)->Values.Num() != 3 ||
-            !(*Generator)->TryGetStringField(TEXT("name"), Name) || Name != (Parametric ? TEXT("Photo-reviewed-upholstery-v1") : QualityShape ? TEXT("Hunyuan3D-2.1") : Version >= 4 ? TEXT("Hunyuan3D-2mv") : TEXT("TripoSR")) ||
+            !(*Generator)->TryGetStringField(TEXT("name"), Name) || Name != (Parametric ? TEXT("Photo-reviewed-upholstery-v1") : Trellis ? TEXT("TRELLIS.2") : QualityShape ? TEXT("Hunyuan3D-2.1") : Version >= 4 ? TEXT("Hunyuan3D-2mv") : TEXT("TripoSR")) ||
             !(*Generator)->TryGetStringField(TEXT("sourceRevision"), Revision) ||
             (Parametric ? !Hash(Revision) : Revision != (Version >= 4 ? TEXT("b5cc8830279eae909a59de030af1e50761c36751") : TEXT("107cefdc244c39106fa830359024f6a2f1c78871"))) ||
             !(*Generator)->TryGetStringField(TEXT("checkpointRevision"), ModelRevision) ||
-            ModelRevision != (Parametric ? TEXT("not-applicable") : QualityShape ? TEXT("0b94677654c57bb9a6b6845cd7b704ccf551d327") : Version >= 4 ? TEXT("3a761b539b29fe4ff64714813aa9560fd66f5de0") : TEXT("5b521936b01fbe1890f6f9baed0254ab6351c04a")) ||
-            (!Parametric && Checkpoint != (QualityShape ? TEXT("6b519fc7242f78e9b5f47ea4d55668fe3d944a2d27332f4ca68d29a6ff603f5e") : Version >= 4 ? TEXT("d36f5881bcdc56726b73e517cd444c13c60732431622da7268145355c8d38e9c") : TEXT("429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee"))) ||
+            ModelRevision != (Parametric ? TEXT("not-applicable") : Trellis ? TEXT("430a9d09b2416687018c8fe8edced2ad4858a439") : QualityShape ? TEXT("0b94677654c57bb9a6b6845cd7b704ccf551d327") : Version >= 4 ? TEXT("3a761b539b29fe4ff64714813aa9560fd66f5de0") : TEXT("5b521936b01fbe1890f6f9baed0254ab6351c04a")) ||
+            (!Parametric && Checkpoint != (Trellis ? TEXT("d01952ad137213f6a868f86b6b877026276f84af5eec23069217475a0bad3a31") : QualityShape ? TEXT("6b519fc7242f78e9b5f47ea4d55668fe3d944a2d27332f4ca68d29a6ff603f5e") : Version >= 4 ? TEXT("d36f5881bcdc56726b73e517cd444c13c60732431622da7268145355c8d38e9c") : TEXT("429e2c6b22a0923967459de24d67f05962b235f79cde6b032aa7ed2ffcd970ee"))) ||
             !O->TryGetStringField(TEXT("recipeHash"), RecipeHash) || !Hash(RecipeHash) ||
             !O->TryGetStringField(TEXT("qualityHash"), QualityHash) || !Hash(QualityHash) ||
             !O->TryGetObjectField(TEXT("settings"), Settings) || (*Settings)->Values.Num() != 6 ||
             !(*Settings)->TryGetNumberField(TEXT("resolution"), Resolution) ||
-            (Parametric ? Resolution != 0 : QualityShape ? Resolution != 256 : (Resolution != 128 && Resolution != 192 && Resolution != 256)) ||
+            (Parametric ? Resolution != 0 : Trellis ? Resolution != 512 : QualityShape ? Resolution != 256 : (Resolution != 128 && Resolution != 192 && Resolution != 256)) ||
             !(*Settings)->TryGetNumberField(TEXT("seed"), Seed) || !FMath::IsFinite(Seed) || Seed < 0 || Seed > 2147483647 ||
             Seed != FMath::FloorToDouble(Seed) || !(*Settings)->TryGetNumberField(TEXT("meshTargetFaces"), Faces) ||
             Faces != 50000 || !(*Settings)->TryGetNumberField(TEXT("collisionLeaves"), Leaves) || Leaves != 256 ||
             !(*Settings)->TryGetNumberField(TEXT("textureResolution"), TextureResolution) ||
-            (QualityShape ? TextureResolution != 1024 : (TextureResolution != 1024 && TextureResolution != 2048)) ||
+            (QualityShape ? TextureResolution != 1024 : Trellis ? TextureResolution != 2048 : (TextureResolution != 1024 && TextureResolution != 2048)) ||
             !(*Settings)->TryGetStringField(TEXT("materialProfile"), MaterialProfile) ||
-            (Synth ? MaterialProfile != (Version >= 10 ? TEXT("photo-evidenced-material-v2") : TEXT("photo-sampled-material-v1")) : Version >= 4 ? MaterialProfile != TEXT("multiview-projection") : (MaterialProfile != TEXT("estimated") && MaterialProfile != TEXT("fabric-metal"))))
+            (Synth ? MaterialProfile != (Version >= 10 && !Trellis ? TEXT("photo-evidenced-material-v2") : TEXT("photo-sampled-material-v1")) : Version >= 4 ? MaterialProfile != TEXT("multiview-projection") : (MaterialProfile != TEXT("estimated") && MaterialProfile != TEXT("fabric-metal"))))
             return Fail();
         }
-        if (Version >= 4 && !MultiviewInputs(Directory, O, *V, SingleMode, Version == 7 || (Version == 8 && O->HasField(TEXT("appearanceFallback"))), QualityShape, Synth)) return Fail();
+        if (Version >= 4 && !MultiviewInputs(Directory, O, *V, SingleMode, Version == 7 || (Version == 8 && O->HasField(TEXT("appearanceFallback"))), QualityShape, Synth, Trellis)) return Fail();
         if (!O->TryGetObjectField(TEXT("materials"), Materials) || (*Materials)->Values.Num() != 4)
             return Fail();
         for (const auto &Entry : TArray<TPair<FString, FString *>>{{TEXT("baseColor"), &A.BaseColorFile},
@@ -909,7 +921,7 @@ bool ManifestUncached(const FString &Directory, const FString &ExpectedId, const
     A.SourceUrl = Product.SourceUrl;
     A.ProductId = Product.ProductId; A.ProductName = Product.Name;
     A.VariantId = V->Id; A.VariantName = V->Name; A.GeneratedAt = Time;
-    A.GeneratorName = Version == 12 ? TEXT("局所形状・縫製・詳細素材 v12") : Version == 11 ? TEXT("写真確認済みの部品再構成 v11") : Synth ? TEXT("写真由来の素材生成") : QualityShape ? TEXT("Hunyuan3D-2.1") : Version == 7 ? TEXT("1方向生成・表面色推定") : Version == 6 ? TEXT("全高は形状比から推定した写真生成") : Version == 1 ? TEXT("Hunyuan3D") : Version == 2 ? TEXT("TripoSR") : Version == 3 ? TEXT("写真参照による形状再構成") : Version == 5 ? TEXT("1方向生成・背面/側面は推定") : TEXT("複数写真による3D生成");
+    A.GeneratorName = Trellis ? TEXT("TRELLIS.2 の形と写真の表面") : Version == 12 ? TEXT("局所形状・縫製・詳細素材 v12") : Version == 11 ? TEXT("写真確認済みの部品再構成 v11") : Synth ? TEXT("写真由来の素材生成") : QualityShape ? TEXT("Hunyuan3D-2.1") : Version == 7 ? TEXT("1方向生成・表面色推定") : Version == 6 ? TEXT("全高は形状比から推定した写真生成") : Version == 1 ? TEXT("Hunyuan3D") : Version == 2 ? TEXT("TripoSR") : Version == 3 ? TEXT("写真参照による形状再構成") : Version == 5 ? TEXT("1方向生成・背面/側面は推定") : TEXT("複数写真による3D生成");
     A.MeshFile = Directory / TEXT("mesh.json");
     A.ImageFile = Directory / TEXT("source-image.bin");
     A.ImageHash = ImageHash;
@@ -1001,25 +1013,19 @@ bool Runtime(FString &Python, FString &WorkingRoot, FString &Checkpoint)
     TSharedPtr<FJsonObject> O;
     if (!ObjectFile(Profile(), 16384, O))
         return false;
-    FString Generator, ModelRoot, Packages, Transformers, Segmentation, VisionRoot;
+    FString Generator, Packages, Simplification, Models, PhotoModel, Projector, Server;
     if (!O->TryGetStringField(TEXT("python"), Python) || !O->TryGetStringField(TEXT("generator"), Generator) ||
-        Generator != TEXT("Hunyuan3D-2mv") || !O->TryGetStringField(TEXT("comfyRoot"), WorkingRoot) ||
-        !O->TryGetStringField(TEXT("multiviewCheckpoint"), Checkpoint) || !O->TryGetStringField(TEXT("photoAnalysisModelRoot"), VisionRoot) ||
-        !O->TryGetStringField(TEXT("triposrPackages"), Packages) ||
-        !O->TryGetStringField(TEXT("triposrTransformers"), Transformers) ||
-        !O->TryGetStringField(TEXT("segmentationModelRoot"), Segmentation))
+        Generator != TEXT("TRELLIS.2") || !O->TryGetStringField(TEXT("comfyRoot"), WorkingRoot) ||
+        !O->TryGetStringField(TEXT("localModels"), Models) || !O->TryGetStringField(TEXT("triposrPackages"), Packages) ||
+        !O->TryGetStringField(TEXT("simplificationPackages"), Simplification) ||
+        !O->TryGetStringField(TEXT("photoAnalysisModel"), PhotoModel) || !O->TryGetStringField(TEXT("photoAnalysisProjector"), Projector) ||
+        !O->TryGetStringField(TEXT("photoAnalysisServer"), Server))
         return false;
-    FString Backend, PhotoModel, Projector, Server;
-    const bool Quantized = O->TryGetStringField(TEXT("photoAnalysisBackend"), Backend) && Backend == TEXT("llama.cpp");
-    const bool PhotoReady = Quantized
-        ? O->TryGetStringField(TEXT("photoAnalysisModel"), PhotoModel) && O->TryGetStringField(TEXT("photoAnalysisProjector"), Projector) &&
-              O->TryGetStringField(TEXT("photoAnalysisServer"), Server) && IFileManager::Get().FileExists(*PhotoModel) &&
-              IFileManager::Get().FileExists(*Projector) && IFileManager::Get().FileExists(*Server)
-        : IFileManager::Get().FileExists(*(VisionRoot / TEXT("model.safetensors")));
-    return PhotoReady && IFileManager::Get().FileExists(*Python) && IFileManager::Get().FileExists(*Checkpoint) &&
-           IFileManager::Get().FileExists(*(WorkingRoot / TEXT("comfy_extras/nodes_hunyuan3d.py"))) &&
-           IFileManager::Get().DirectoryExists(*Packages) && IFileManager::Get().DirectoryExists(*Transformers) &&
-           IFileManager::Get().FileExists(*(Segmentation / TEXT("u2netp.onnx")));
+    Checkpoint = WorkingRoot / TEXT("models/diffusion_models/trellis_2_int8_convrot.safetensors");
+    for (const FString &File : {Python, PhotoModel, Projector, Server, Checkpoint, WorkingRoot / TEXT("comfy_extras/nodes_trellis2.py"),
+                                WorkingRoot / TEXT("models/vae/trellis_2_shape_vae_bf16.safetensors"), WorkingRoot / TEXT("models/clip_vision/dino_v3_vit_l.safetensors"), WorkingRoot / TEXT("models/background_removal/birefnet.safetensors")})
+        if (!IFileManager::Get().FileExists(*File)) return false;
+    return IFileManager::Get().DirectoryExists(*Packages) && IFileManager::Get().DirectoryExists(*Simplification);
 }
 
 } // namespace
