@@ -215,6 +215,8 @@ def add_missing_families(samples,rgb,alpha,job,rejected):
     regions,count=connected(mask)
     if not count or np.max(np.bincount(regions.ravel())[1:])<MISSING_MIN_REGION*fg.sum():return samples
     colour=np.median(rgb[mask],axis=0)
+    if shadow_of(colour,samples):
+        rejected.append(dict(kind='other',reason='dark-region-is-shadow-of-identified-material'));return samples
     _,_,c=hue_chroma(colour[None].astype(np.float64))
     woody=plausible('wood',colour) and c[0]>=NEUTRAL_CHROMA['wood']
     samples=[dict(s) for s in samples]
@@ -237,6 +239,32 @@ def add_missing_families(samples,rgb,alpha,job,rejected):
             added='colour-family-missing-from-answer'))
     rejected.append(dict(kind=kind,reason='added: photographed colour family missing from the material answer',share=round(float(far.mean()),3)))
     return samples
+
+SAME_COLOUR=8.      # CIELAB: two samples this close cannot be told apart on the surface
+def merge_same_colour(samples,rejected):
+    """One white mattress answered as both 'fabric' and 'other' splits into patches: keep the more specific kind."""
+    from multiview_photos import srgb_to_lab
+    kept=list(samples)
+    for s in samples:
+        if s['kind']!='other':continue
+        lab=srgb_to_lab(np.asarray(s['meanRgb'],np.float64)[None])[0]
+        twin=next((o for o in kept if o is not s and o['kind']!='other' and np.linalg.norm(srgb_to_lab(np.asarray(o['meanRgb'],np.float64)[None])[0]-lab)<SAME_COLOUR),None)
+        if twin is not None:kept.remove(s);rejected.append(dict(kind='other',reason='same-colour-as-'+twin['kind']))
+    return kept
+
+SHADOW_HUE=30.;SHADOW_CHROMA=8.;SHADOW_LIGHTNESS=28.     # a dark wood part (walnut) is lighter than this
+def shadow_of(colour,samples):
+    """A dark patch with the hue of an identified material is that material in shadow (the apron under a tabletop)."""
+    from multiview_photos import srgb_to_lab
+    lab=lambda c:srgb_to_lab(np.asarray(c,np.float64)[None])[0]
+    a=lab(colour)
+    if np.hypot(a[1],a[2])<SHADOW_CHROMA or a[0]>SHADOW_LIGHTNESS:return False
+    for s in samples:
+        b=lab(s['meanRgb'])
+        if np.hypot(b[1],b[2])<SHADOW_CHROMA or a[0]>=b[0]:continue
+        turn=np.degrees(np.arctan2(a[2],a[1])-np.arctan2(b[2],b[1]))
+        if abs((turn+180)%360-180)<SHADOW_HUE:return True
+    return False
 
 def validate_samples(samples,rgb,alpha,rejected):
     accepted=[]
@@ -309,8 +337,8 @@ def prepare(job,profile,out,photo,status):
                 light=values@np.array([.2126,.7152,.0722]);values=values[(light>=np.quantile(light,.3))&(light<=np.quantile(light,.9))]
                 samples.append(dict(kind=row['kind'],samplePixels=[],sampleSha256='',meanRgb=np.median(values,axis=0).tolist(),
                     tileScaleMm=PARAMETERS[row['kind']][3],status='colour-estimate-insufficient-sample'))
-    samples=validate_samples(samples,np.asarray(image,np.float32)/255,rgba[:,:,3],rejected)
-    if samples:samples=add_missing_families(samples,np.asarray(image,np.float32)/255,rgba[:,:,3],job,rejected)
+    samples=merge_same_colour(validate_samples(samples,np.asarray(image,np.float32)/255,rgba[:,:,3],rejected),rejected)
+    if samples:samples=merge_same_colour(add_missing_families(samples,np.asarray(image,np.float32)/255,rgba[:,:,3],job,rejected),rejected)
     if not samples:
         # Without an answer, the product text names the material (オーク → wood) and the photo still shows its
         # texture: sample the largest colour family instead of returning a flat colour.

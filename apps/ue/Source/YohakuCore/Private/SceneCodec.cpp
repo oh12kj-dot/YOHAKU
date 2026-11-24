@@ -6,9 +6,9 @@ namespace Yohaku
 namespace
 {
 using Object = TSharedPtr<FJsonObject>;
-bool Keys(const Object &O, std::initializer_list<const TCHAR *> Names)
+bool Keys(const Object &O, std::initializer_list<const TCHAR *> Names, const TCHAR *Extra = nullptr)
 {
-    if (!O || O->Values.Num() != int32(Names.size()))
+    if (!O || O->Values.Num() != int32(Names.size()) + (Extra ? 1 : 0) || (Extra && !O->HasField(Extra)))
         return false;
     for (auto K : Names)
         if (!O->HasField(K))
@@ -125,7 +125,9 @@ FString Encode(const FScene &S)
     O->SetStringField(TEXT("format"), TEXT("yohaku-local-study"));
     // v8: door type, ceiling light / on-off, room-wide light switch. v9: pendant shape. v10: light diameter, wall switch.
     const bool HasPrices = S.Items.ContainsByPredicate([](const FItem &Item) { return Item.PriceYen >= 0; });
-    O->SetNumberField(TEXT("version"), HasPrices ? 11 : 10);
+    const auto IsLocked = [](const auto &Entity) { return Entity.bPositionLocked; };
+    const bool HasLocks = S.Items.ContainsByPredicate(IsLocked) || S.Openings.ContainsByPredicate(IsLocked);
+    O->SetNumberField(TEXT("version"), HasLocks ? 12 : HasPrices ? 11 : 10);
     TArray<TSharedPtr<FJsonValue>> Rooms, Openings, Assets, Items, Columns, Lights;
     for (const auto &R : S.Rooms)
     {
@@ -171,6 +173,7 @@ FString Encode(const FScene &S)
         R->SetBoolField(TEXT("swingInward"), P.SwingInward);
         R->SetBoolField(TEXT("closed"), P.Closed);
         R->SetStringField(TEXT("doorType"), DoorTypeKey(P.DoorType));
+        if (HasLocks) R->SetBoolField(TEXT("positionLocked"), P.bPositionLocked);
         Openings.Add(Value(R));
     }
     for (const auto &A : S.Assets)
@@ -192,7 +195,8 @@ FString Encode(const FScene &S)
         R->SetNumberField(TEXT("zMm"), I.Z);
         R->SetNumberField(TEXT("yawRad"), I.Yaw);
         R->SetNumberField(TEXT("baseHeightMm"), I.BaseHeight);
-        if (HasPrices) R->SetNumberField(TEXT("priceYen"), I.PriceYen);
+        if (HasPrices || HasLocks) R->SetNumberField(TEXT("priceYen"), I.PriceYen);
+        if (HasLocks) R->SetBoolField(TEXT("positionLocked"), I.bPositionLocked);
         Items.Add(Value(R));
     }
     for (const auto &C : S.Columns)
@@ -283,7 +287,7 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
         if (!Legacy(O, S, E, Resolver))
             return false;
     }
-    else if (Version == 2 || Version == 3 || Version == 4 || Version == 5 || Version == 6 || Version == 7 || Version == 8 || Version == 9 || Version == 10 || Version == 11)
+    else if (Version == 2 || Version == 3 || Version == 4 || Version == 5 || Version == 6 || Version == 7 || Version == 8 || Version == 9 || Version == 10 || Version == 11 || Version == 12)
     {
         const bool RootKeys = Version == 2 ? Keys(O, {TEXT("format"), TEXT("version"), TEXT("rooms"), TEXT("openings"),
                                                       TEXT("assets"), TEXT("furniture")})
@@ -366,7 +370,7 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
                 !(Version >= 8
                   ? Keys(R, {TEXT("id"), TEXT("wallId"), TEXT("otherWallId"), TEXT("kind"), TEXT("offsetMm"), TEXT("widthMm"),
                        TEXT("heightMm"), TEXT("sillMm"), TEXT("hingeAtEnd"), TEXT("swingInward"), TEXT("windowType"), TEXT("closed"),
-                       TEXT("doorType")})
+                       TEXT("doorType")}, Version >= 12 ? TEXT("positionLocked") : nullptr)
                   : Version >= 7
                   ? Keys(R, {TEXT("id"), TEXT("wallId"), TEXT("otherWallId"), TEXT("kind"), TEXT("offsetMm"), TEXT("widthMm"),
                        TEXT("heightMm"), TEXT("sillMm"), TEXT("hingeAtEnd"), TEXT("swingInward"), TEXT("windowType"), TEXT("closed")})
@@ -383,6 +387,7 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
                 !R->TryGetBoolField(TEXT("hingeAtEnd"), P.HingeAtEnd) ||
                 !R->TryGetBoolField(TEXT("swingInward"), P.SwingInward))
                 return false;
+            if (Version >= 12 && !R->TryGetBoolField(TEXT("positionLocked"), P.bPositionLocked)) return false;
             if (Version >= 7 && !R->TryGetBoolField(TEXT("closed"), P.Closed))
                 return false;
             P.Kind = Kind == TEXT("door") ? EOpeningKind::Door : EOpeningKind::Window;
@@ -413,7 +418,8 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
             FItem I;
             if (!Row(V, R) ||
                 !(Version >= 11 ? Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("assetVersionId"), TEXT("xMm"), TEXT("zMm"),
-                                           TEXT("yawRad"), TEXT("baseHeightMm"), TEXT("priceYen")})
+                                           TEXT("yawRad"), TEXT("baseHeightMm"), TEXT("priceYen")},
+                                          Version >= 12 ? TEXT("positionLocked") : nullptr)
                   : Version >= 6 ? Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("assetVersionId"), TEXT("xMm"), TEXT("zMm"), TEXT("yawRad"), TEXT("baseHeightMm")})
                     : Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("assetVersionId"), TEXT("xMm"), TEXT("zMm"), TEXT("yawRad")})) ||
                 !Id(R, TEXT("id"), I.Id) || !Id(R, TEXT("roomId"), I.RoomId) ||
@@ -421,6 +427,7 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
                 !R->TryGetNumberField(TEXT("zMm"), I.Z) || !R->TryGetNumberField(TEXT("yawRad"), I.Yaw))
                 return false;
             if (Version >= 6 && !R->TryGetNumberField(TEXT("baseHeightMm"), I.BaseHeight)) return false;
+            if (Version >= 12 && !R->TryGetBoolField(TEXT("positionLocked"), I.bPositionLocked)) return false;
             if (Version >= 11)
             {
                 double Price = 0;

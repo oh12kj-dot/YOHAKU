@@ -86,6 +86,8 @@ class YOHAKU_API ARoomController : public APlayerController
     bool bWallPreviewValid = false;
     TOptional<Yohaku::FScene> WallPreview;
     void ClearSelection();
+    bool IsSelectedPositionLocked() const;
+    void ToggleSelectedPositionLock();
     TArray<FGuid> FurnitureSelection;
     TOptional<FVector> MeasureStart, MeasureEnd;
     bool MeasurePoint(FVector &Out) const;

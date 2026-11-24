@@ -32,17 +32,94 @@ GRAZE_MIN_FACING=.05    # ~3 degrees: below this a surface spans too few photo p
 GRAZE_RAMP=.08
 DETAIL_MODE='photo-colour-detail-v2'
 DETAIL_SCALE=.12
-def photo_detail(photo,scale=None):
+def facing_weights(camera,v,triangles,vertex_normals,shape):
+    """Per pixel, how much the surface seen there faces each of the six axis directions (soft, H,W,6). Light differs
+    between faces (a table's apron lies in its top's shadow), so it is divided out face by face, not across edges."""
+    from photo_camera import project
+    xy,depth=project(v,camera);ids=_face_buffer(np.ascontiguousarray(np.column_stack([xy,1/depth]),np.float64),np.ascontiguousarray(triangles,np.int64),int(shape[0]),int(shape[1]))
+    n=vertex_normals[np.asarray(triangles)].mean(1);n/=np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-9)
+    w=np.concatenate([np.maximum(n,0),np.maximum(-n,0)],axis=1)**3;w/=np.maximum(w.sum(1,keepdims=True),1e-9)
+    out=np.zeros((*shape,6),np.float32);out[ids>=0]=w[ids[ids>=0]]
+    # Outline pixels the mesh misses by a little take the weights of the nearest covered pixel.
+    near=distance_transform_edt(ids<0,return_distances=False,return_indices=True);return out[near[0],near[1]]
+
+@njit(cache=False)
+def _face_buffer(p,triangles,height,width):
+    z=np.full((height,width),-np.inf);ids=np.full((height,width),-1,np.int64)
+    for t in range(len(triangles)):
+        a=p[triangles[t,0]];b=p[triangles[t,1]];c=p[triangles[t,2]]
+        xmin=max(0,int(min(a[0],b[0],c[0])));xmax=min(width-1,int(np.ceil(max(a[0],b[0],c[0]))))
+        ymin=max(0,int(min(a[1],b[1],c[1])));ymax=min(height-1,int(np.ceil(max(a[1],b[1],c[1]))))
+        if xmin>xmax or ymin>ymax:continue
+        den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
+        if abs(den)<1e-9:continue
+        for y in range(ymin,ymax+1):
+            for x in range(xmin,xmax+1):
+                wa=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den;wb=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den;wc=1-wa-wb
+                if wa>=0 and wb>=0 and wc>=0:
+                    d=wa*a[2]+wb*b[2]+wc*c[2]
+                    if d>z[y,x]:z[y,x]=d;ids[y,x]=t
+    return ids
+
+MIRROR_REACH=.008;MIRROR_NORMAL=.8
+def mirror_sources(positions,normals,source,wanted,axis,size):
+    """For unseen texels, the photographed texel at the mirrored place of the same surface: (wanted indices, source indices).
+    The shape itself decides: without a matching mirrored surface (an arm on one side only) nothing is copied."""
+    from scipy.spatial import cKDTree
+    s=np.flatnonzero(source.ravel());t=np.flatnonzero(wanted.ravel())
+    if len(s)<500 or not len(t):return t[:0],t[:0]
+    p=positions.reshape(-1,3);n=normals.reshape(-1,3);flip=np.ones(3);flip[axis]=-1
+    keep=s[::max(1,len(s)//600000)]
+    distance,near=cKDTree(p[keep]).query(p[t]*flip,workers=-1,distance_upper_bound=MIRROR_REACH*size)
+    ok=np.isfinite(distance);ok[ok]&=np.sum(n[t[ok]]*flip*n[keep[near[ok]]],axis=1)>MIRROR_NORMAL
+    return t[ok],keep[near[ok]]
+
+LIGHT_REDUCTION=4       # light is smooth: its average is computed on a smaller copy of the photo
+CAST_SHADOW_SCALE=.04;CAST_SHADOW_SHARE=.5      # half of the shade at this scale (edges of cast shadows) is taken out too
+def photo_detail(photo,scale=None,groups=None):
     """Multiplicative per-channel detail (H,W,3): grain, creases, seams and, with a wider scale, board/hide
     colour variation. Variation wider than `scale` x object size is treated as lighting and divided out.
-    The silhouette rim never contributes."""
+    The silhouette rim never contributes. groups: soft per-pixel shares (H,W,K) of surfaces whose light is averaged
+    separately (by facing and material), so a tabletop does not darken its apron and wood does not tint white cloth."""
     alpha=photo[:,:,3];fg=alpha>.8;rgb=photo[:,:,:3]
-    ys,xs=np.where(fg);sigma=max(4.,max(np.ptp(xs),np.ptp(ys))*(DETAIL_SCALE if scale is None else scale))
-    weight=gaussian_filter(fg.astype(np.float32),sigma)
-    low=np.stack([gaussian_filter(rgb[:,:,k]*fg,sigma) for k in range(3)],-1)/np.maximum(weight,1e-3)[:,:,None]
-    ratio=np.clip(rgb/np.maximum(low,.02),.4,1.8)
+    ys,xs=np.where(fg);size=max(np.ptp(xs),np.ptp(ys));sigma=max(4.,size*(DETAIL_SCALE if scale is None else scale))
+    if groups is None:
+        weight=np.maximum(gaussian_filter(fg.astype(np.float32),sigma),1e-3)
+        low=np.stack([gaussian_filter(rgb[:,:,k]*fg,sigma)/weight for k in range(3)],-1)
+        ratio=np.clip(rgb/np.maximum(low,.02),.4,1.8)
+    else:
+        q=LIGHT_REDUCTION;h,w=fg.shape;small=lambda a:a[:h//q*q,:w//q*q].reshape(h//q,q,w//q,q).mean((1,3))
+        def spread(values,share,width):
+            area=gaussian_filter(small(share),width/q);full=gaussian_filter(small(values*share),width/q)/np.maximum(area,1e-5)
+            grid=np.clip((np.arange(h)+.5)/q-.5,0,h//q-1),np.clip((np.arange(w)+.5)/q-.5,0,w//q-1);coords=np.meshgrid(*grid,indexing='ij')
+            return map_coordinates(full,coords,order=1),map_coordinates(area,coords,order=1)>1e-4
+        low=np.zeros_like(rgb);total=np.zeros((h,w,1),np.float32)
+        for j in range(groups.shape[2]):
+            share=groups[:,:,j]*fg
+            if share.sum()<200:continue
+            parts=[spread(rgb[:,:,k],share,sigma) for k in range(3)];take=(groups[:,:,j]*parts[0][1])[:,:,None]
+            low+=np.stack([p[0] for p in parts],-1)*take;total+=take
+        low=np.where(total>1e-3,low/np.maximum(total,1e-3),rgb)
+        ratio=np.clip(rgb/np.maximum(low,.02),.4,1.8)
+        light=np.log(np.maximum(ratio@np.array([.2126,.7152,.0722],np.float32),.05));middle=np.zeros((h,w),np.float32);share_sum=np.zeros((h,w),np.float32)
+        for j in range(groups.shape[2]):
+            share=groups[:,:,j]*fg
+            if share.sum()<200:continue
+            m,known=spread(light,share,max(3.,size*CAST_SHADOW_SCALE));middle+=m*groups[:,:,j]*known;share_sum+=groups[:,:,j]*known
+        ratio=np.clip(ratio*np.exp(-CAST_SHADOW_SHARE*middle/np.maximum(share_sum,1e-3))[:,:,None],.4,1.8)
     inner=distance_transform_edt(fg);fade=np.clip((inner-3)/6,0,1)[:,:,None]
     return np.where(fg[:,:,None],1+(ratio-1)*fade,1.).astype(np.float32)
+
+MATERIAL_SOFTNESS=12.
+def light_groups(photo,faces,material_plan):
+    """Facing shares split by the photographed material (colour direction only, so shade does not change the group)."""
+    from multiview_photos import srgb_to_lab
+    means=srgb_to_lab(np.array([s['meanRgb'] for s in material_plan['samples']],np.float64))
+    if len(means)<2:return faces
+    lab=srgb_to_lab(gaussian_filter(photo[:,:,:3],(1,1,0)).reshape(-1,3).astype(np.float64));weight=np.array([.25,1,1])
+    distance=np.linalg.norm((lab[:,None,:]-means[None])*weight,axis=2);share=np.exp(-((distance-distance.min(1,keepdims=True))/MATERIAL_SOFTNESS)**2*4);share/=share.sum(1,keepdims=True)
+    share=share.reshape(*photo.shape[:2],-1).astype(np.float32)
+    return np.concatenate([faces*share[:,:,k:k+1] for k in range(share.shape[2])],axis=2)
 
 def photo_local_colour(photo):
     """Foreground colour averaged over ~1.5% of the object: identifies the photographed material locally
@@ -265,7 +342,7 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         if material_plan is not None:
             # ADR-040: an other-angle photo has its own lighting; its broader light and shade (a shadow cast by a top's
             # overhang) painted a diagonal streak on Porto's panel. From it take only fine detail: grain and joints.
-            ratio=photo_detail(photo,EXTRA_DETAIL_SCALE if extra else None)
+            ratio=photo_detail(photo,EXTRA_DETAIL_SCALE if extra else None,light_groups(photo,facing_weights(camera,v,triangles,np.asarray(mesh.vertex_normals),photo.shape[:2]),material_plan) if register and camera is not None else None)
             # Another photo's white balance must not tint this surface: take only its lightness detail.
             if extra:ratio=np.repeat(detail_luminance(ratio)[:,:,None],3,axis=2)
             for k in range(3):detail[:,:,k][choose]=map_coordinates(ratio[:,:,k],coords,order=1,mode='constant',cval=1)[choose]
@@ -320,6 +397,21 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         for first,second in (('left','right'),('right','left')):
             if project_photo(len(photos),dict(row,view=first,textureOnly=True),image,True):
                 project_photo(len(photos),dict(row,view=second,textureOnly=True,mirrored=True),mirror,True);break
+    photographed=best>0
+    mirrored=dict(leftRight=0,frontBack=0,frontBackMaterialOnly=0)
+    if register and material_plan is not None:
+        size=float(np.ptp(v,axis=0).max())
+        def flat(a):return a.reshape(-1,*a.shape[2:])
+        def copy(t,s,fine):
+            for a in (colors,observed_low):flat(a)[t]=flat(observed_low)[s]
+            if fine:
+                flat(detail)[t]=flat(detail)[s];flat(best)[t]=flat(best)[s]*.9;flat(registered)[t]=flat(registered)[s]
+            else:flat(best)[t]=1e-3
+        t,s=mirror_sources(positions,normals,(best>0)&registered,valid&~(best>0),0,size);copy(t,s,True);mirrored['leftRight']=len(t)
+        # Front and back differ (doors, handles): their detail is never copied, only which material it is.
+        side=np.abs(normals[:,:,1])<.5;known=(best>0)&registered
+        t,s=mirror_sources(positions,normals,known&side,valid&~(best>0)&side,1,size);copy(t,s,True);mirrored['frontBack']=len(t)
+        t,s=mirror_sources(positions,normals,known,valid&~(best>0)&~side,1,size);copy(t,s,False);mirrored['frontBackMaterialOnly']=len(t)
     seen=best>0
     if material_plan is not None:
         from material_synthesis import generate_atlas
@@ -330,7 +422,7 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             shallow=dict(weight=np.clip((graze_facing-GRAZE_MIN_FACING)/GRAZE_RAMP,0,1)*(graze_facing>0),lightness=graze_lum,colour=graze_colour))
         contributions=[dict(id=p['id'],texels=int(np.sum(owner==i))) for i,p in enumerate(photos)]
         appearance=dict(contributions=contributions,coveredTexels=int(seen.sum()),inferredTexels=int(np.sum(valid&~seen)),
-            projection='material-identification-and-photo-colour-detail',photoDetail=DETAIL_MODE,cameras=camera_reports,synthesis=synthesis)
+            projection='material-identification-and-photo-colour-detail',photoDetail=DETAIL_MODE,cameras=camera_reports,mirroredTexels=mirrored,photographedTexels=int(photographed.sum()),synthesis=synthesis)
         return v,np.asarray(triangles,np.int64),np.column_stack((uv[:,0],1-uv[:,1])),appearance
     atomic_json(out/'surface-coverage-diagnostics.json',dict(covered=int(seen.sum()),total=int(valid.sum()),fraction=float(seen.sum()/max(1,valid.sum())),perPhoto=[int(np.sum(owner==i)) for i in range(len(photos))]))
     fraction=float(seen.sum()/max(1,valid.sum()))

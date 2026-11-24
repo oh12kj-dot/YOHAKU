@@ -1,7 +1,7 @@
 """generation-full.py OUT [product ...] : the whole worker pipeline (photo analysis to finished model) on the local test photos.
 Photos come from local-models/test-photos instead of the web; everything else is the app's own code."""
 from pathlib import Path
-import sys,json,time,hashlib,shutil,uuid,traceback,importlib.util
+import os,sys,json,time,hashlib,shutil,uuid,traceback,importlib.util
 spec=importlib.util.spec_from_file_location('study',Path(__file__).with_name('generation-study.py'));S=importlib.util.module_from_spec(spec);spec.loader.exec_module(S)
 def profile(out):
     p=S.profile();g=Path(p['localModels'])/'gemma-4-12b-it-qat-q4_0'
@@ -23,11 +23,23 @@ if __name__=='__main__':
     summary_file=root/'summary.json'
     for key,row in P.items():
         if want and not any(w.lower() in key.lower() for w in want):continue
-        out=root/key;shutil.rmtree(out,ignore_errors=True);out.mkdir(parents=True);began=time.time();marks=[]
+        out=root/key;redo=os.environ.get('SURFACE')=='1' and (out/'raw-shape.npz').exists()
+        if not redo:shutil.rmtree(out,ignore_errors=True)
+        out.mkdir(parents=True,exist_ok=True);began=time.time();marks=[]
         def status(text,state='running'):marks.append((round(time.time()-began,1),text))
         j=job(key,row);(out/'job.json').write_text(json.dumps(j,ensure_ascii=False),encoding='utf-8')
         try:
-            prof=profile(out);prof.pop('_cacheRoot',None);prof['_cacheRoot']='';MR.reconstruct(j,prof,out,status);error=''
+            prof=profile(out);prof.pop('_cacheRoot',None);prof.update(_cacheRoot='',_keepShape=True)
+            if redo:
+                # Surface stage only, on the kept shape and photo answers.
+                import numpy as np
+                for n in ('material-plan.json',):(out/n).unlink(missing_ok=True)
+                d=np.load(out/'raw-shape.npz');m=json.loads((out/'manifest.json').read_text(encoding='utf-8'));sel=json.loads((out/'photo-selection.json').read_text(encoding='utf-8'))['photos'];inputs=m['inputs']['photos']
+                cut=next((p.get('cutBox') for p in sel if p['id']==inputs[0]['id']),None);t=time.time()
+                a=MR.write_surface(j,out,d['vertices'],d['faces'],inputs,sel,status,prof,(d['highVertices'],d['highFaces']),json.loads((out/'shape-report.json').read_text(encoding='utf-8')),cut)
+                g=json.loads((out/'generation-statistics.json').read_text(encoding='utf-8'));g['appearance']=a;g['timings']['surface']=time.time()-t;(out/'generation-statistics.json').write_text(json.dumps(g),encoding='utf-8')
+            else:MR.reconstruct(j,prof,out,status)
+            error=''
         except Exception:error=traceback.format_exc();print(error,flush=True)
         summary=json.loads(summary_file.read_text(encoding='utf-8')) if summary_file.exists() else {}
         record=dict(seconds=round(time.time()-began,1),error=error[-1500:],stages=marks)

@@ -121,7 +121,7 @@ def generate(job,profile,out,status,all_photos,chosen):
     atomic_json(out/'shape-report.json',report)
     np.savez(out/'raw-shape.npz',vertices=v,faces=f,highVertices=high_v.astype(np.float32),highFaces=high_f.astype(np.int32))
     appearance=timed('surface',write_surface,job,out,v,f,inputs,all_photos,status,profile,(high_v,high_f),report,row.get('cutBox'))
-    (out/'raw-shape.npz').unlink()
+    if not profile.get('_keepShape'):(out/'raw-shape.npz').unlink()
     atomic_json(out/'generation-statistics.json',dict(seconds=time.perf_counter()-stage_started,timings=timings,shape=report,appearance=appearance))
 
 # ADR-039: every other whole-product photo of the same finish and configuration is texture evidence (never shape

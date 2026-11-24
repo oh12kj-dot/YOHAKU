@@ -88,13 +88,14 @@ struct FOpening
     double Offset = 500, Width = 800, Height = 2000, Sill = 0;
     bool HingeAtEnd = false, SwingInward = true;
     // Door shut in the saved layout (view/walk state, kept with the scene). Windows ignore it.
-    bool Closed = false;
+    bool Closed = false, bPositionLocked = false;
     bool operator==(const FOpening &B) const
     {
         return Id == B.Id && WallId == B.WallId && OtherWallId == B.OtherWallId && Kind == B.Kind && WindowType == B.WindowType &&
                DoorType == B.DoorType &&
                Offset == B.Offset && Width == B.Width && Height == B.Height && Sill == B.Sill &&
-               HingeAtEnd == B.HingeAtEnd && SwingInward == B.SwingInward && Closed == B.Closed;
+               HingeAtEnd == B.HingeAtEnd && SwingInward == B.SwingInward && Closed == B.Closed &&
+               bPositionLocked == B.bPositionLocked;
     }
 };
 YOHAKUCORE_API FOpening WindowDefaults(EWindowType Type);
@@ -144,11 +145,12 @@ struct FItem
     FGuid Id = FGuid::NewGuid(), RoomId = FGuid(0, 0, 0, 1);
     FString AssetId = TEXT("study-psf-v3-brown");
     double X = 2000, Z = 2000, Yaw = 0, BaseHeight = 0;
+    bool bPositionLocked = false;
     int32 PriceYen = -1; // -1 means unpriced; zero is an explicitly entered price.
     bool operator==(const FItem &B) const
     {
         return Id == B.Id && RoomId == B.RoomId && AssetId == B.AssetId && X == B.X && Z == B.Z && Yaw == B.Yaw && BaseHeight == B.BaseHeight &&
-               PriceYen == B.PriceYen;
+               PriceYen == B.PriceYen && bPositionLocked == B.bPositionLocked;
     }
 };
 struct FColumn
@@ -273,7 +275,8 @@ enum class EEditType : uint8
     MoveRoom,
     ToggleSwitch, // Target: a switch; every light of its room goes off if any is on, otherwise all go on
     MoveFurnitureSet,
-    SetFurniturePrice
+    SetFurniturePrice,
+    TogglePositionLock
 };
 struct FEdit
 {

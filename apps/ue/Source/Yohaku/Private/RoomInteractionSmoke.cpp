@@ -170,6 +170,12 @@ void ARoomController::RunInteractionSmokeTest()
     const FGuid Id = Selected;
     const Yohaku::FScene Original = Document.Get();
     Document.MarkSaved();
+    Selected = Id;
+    ToggleSelectedPositionLock();
+    Check(IsSelectedPositionLocked() && SelectedItem() && !BeginFurnitureMove(Id) && !HoldingFurniture(),
+          TEXT("Locked furniture stays selected without being picked up"));
+    ToggleSelectedPositionLock();
+    Check(!IsSelectedPositionLocked(), TEXT("Unlock keeps the furniture selected"));
     const int32 History = Document.UndoCount();
     Check(BeginFurnitureMove(Id) && HoldingFurniture(), TEXT("Click picks up existing furniture"));
     const double PickedYaw = Preview.Yaw;

@@ -64,5 +64,54 @@ bool FPlanningToolsTest::RunTest(const FString &)
     Replace.Item.AssetId = VariantId(EVariant::BlueGray);
     TestTrue(TEXT("Replacement clears price of the previous furniture"), Document.Commit(Replace, Error) &&
              Document.Get().Items[0].PriceYen == -1);
+    FEdit Door;
+    Door.Type = EEditType::Opening;
+    Door.Opening.WallId = Walls(Document.Get())[0].Id;
+    TestTrue(TEXT("Place door"), Document.Commit(Door, Error));
+    FEdit Window = Door;
+    Window.Opening.Id = FGuid::NewGuid();
+    Window.Opening.Kind = EOpeningKind::Window;
+    Window.Opening.Offset = 2000;
+    Window.Opening.Height = 900;
+    Window.Opening.Sill = 900;
+    TestTrue(TEXT("Place window"), Document.Commit(Window, Error));
+    FEdit Lock;
+    Lock.Type = EEditType::TogglePositionLock;
+    for (FGuid Id : {Original.Items[0].Id, Door.Opening.Id, Window.Opening.Id})
+    {
+        Lock.Target = Id;
+        TestTrue(TEXT("Lock targeted placement"), Document.Commit(Lock, Error));
+    }
+    TestTrue(TEXT("Locked furniture, doors and windows survive save and reload"),
+             Decode(Encode(Document.Get()), Loaded, Error) && Loaded == Document.Get() && Loaded.Items[0].bPositionLocked &&
+             Loaded.Openings[0].bPositionLocked && Loaded.Openings[1].bPositionLocked);
+    TestTrue(TEXT("Older saves leave furniture unlocked"), Decode(Encode(Original), Loaded, Error) &&
+             !Loaded.Items[0].bPositionLocked);
+    const FScene Locked = Document.Get();
+    Move.FurniturePoses = Locked.Items;
+    Move.FurniturePoses[0].X += 100;
+    TestFalse(TEXT("Group edit cannot move locked furniture"), Document.Commit(Move, Error));
+    TestTrue(TEXT("Rejected group edit preserves scene"), Document.Get() == Locked);
+    FEdit Single;
+    Single.Type = EEditType::Move;
+    Single.Target = Original.Items[0].Id;
+    Single.Item = Locked.Items[0];
+    Single.Item.Yaw += .2;
+    TestFalse(TEXT("Locked furniture cannot rotate"), Document.Commit(Single, Error));
+    Door.Opening.Offset += 100;
+    TestFalse(TEXT("Locked door cannot slide"), Document.Commit(Door, Error));
+    Window.Opening.Sill += 100;
+    TestFalse(TEXT("Locked window cannot change sill position"), Document.Commit(Window, Error));
+    Door.Opening = Locked.Openings[0];
+    Door.Opening.Closed = true;
+    TestTrue(TEXT("Locked door can still close"), Document.Commit(Door, Error) && Document.Get().Openings[0].Closed);
+    FEdit RoomMove;
+    RoomMove.Type = EEditType::MoveRoom;
+    RoomMove.RoomId = Locked.Rooms[0].Id;
+    RoomMove.Delta = {500, 0};
+    TestFalse(TEXT("Room move cannot shift locked placements"), Document.Commit(RoomMove, Error));
+    Lock.Target = Original.Items[0].Id;
+    TestTrue(TEXT("Unlock furniture"), Document.Commit(Lock, Error));
+    TestTrue(TEXT("Unlocked furniture can rotate"), Document.Commit(Single, Error));
     return true;
 }

@@ -21,7 +21,10 @@ class Model:
         I=lambda x:(x[f[i]]*b[...,None]).sum(1);nz=lambda x:torch.nn.functional.normalize(x,dim=1)
         u=I(s.UV);n=nz(I(s.N));t=I(s.T);t=nz(t-n*(t*n).sum(1,keepdim=True));w=I(s.B);w=nz(w-n*(w*n).sum(1,keepdim=True));m=sample(s.nm,u)*2-1
         return I(s.V),nz(t*m[:,:1]+w*m[:,1:2]+n*m[:,2:]),n,sample(s.base,u)
-def draw(P,N,C,cam,S,light,flat=False):
+def draw(P,N,C,cam,S,light,flat=False,G=None):
+    if G is not None:
+        # Back faces are not drawn (thin boards: the far side is within the depth tolerance).
+        k=((torch.tensor(np.array(cam['target'])+np.array(cam['normal'])*cam['distance'],device='cuda',dtype=torch.float32)-P)*G).sum(1)>0;P,N,C=P[k],N[k],C[k]
     R=torch.tensor(np.array([cam['right'],cam['up'],cam['normal']]),device='cuda',dtype=torch.float32);q=(P-torch.tensor(cam['target'],device='cuda',dtype=torch.float32))@R.T
     z=cam['distance']-q[:,2];x=cam['center'][0]+cam['focal']*q[:,0]/z;y=cam['center'][1]-cam['focal']*q[:,1]/z
     k=(x>=1)&(x<S-2)&(y>=1)&(y<S-2);x,y,z,C,n=x[k].round().long(),y[k].round().long(),z[k],C[k],N[k]
@@ -43,9 +46,9 @@ def sheet(folder,S=640):
     bg=Image.new('RGB',(S,S),'white');bg.paste(sys_photo,(0,0),sys_photo);T.append(('写真',bg))
     if main.get('camera'):
         cam=dict(main['camera']);k=S/1024;cam['focal']*=k;cam['center']=[c*k for c in cam['center']];light=np.array(cam['normal'])*.6+np.array(cam['right'])*-.4+np.array([0,0,.7])
-        T.append(('同じ角度（色のみ）',draw(P,N,C,cam,S,light,True)));T.append(('同じ角度（光あり）',draw(P,N,C,cam,S,light)));T.append(('形だけ（法線あり）',draw(P,N,torch.full_like(C,.75),cam,S,light)))
+        T.append(('同じ角度（色のみ）',draw(P,N,C,cam,S,light,True,G)));T.append(('同じ角度（光あり）',draw(P,N,C,cam,S,light,False,G)));T.append(('形だけ（法線あり）',draw(P,N,torch.full_like(C,.75),cam,S,light,False,G)))
     for name,az,el in (('右前',35,18),('左前',-35,18),('後ろ',180,15),('上',0,70)):
-        cam=orbit(m.v,az,el,S);light=np.array(cam['normal'])*.6+np.array(cam['right'])*-.4+np.array([0,0,.7]);T.append((name,draw(P,N,C,cam,S,light)))
+        cam=orbit(m.v,az,el,S);light=np.array(cam['normal'])*.6+np.array(cam['right'])*-.4+np.array([0,0,.7]);T.append((name,draw(P,N,C,cam,S,light,False,G)))
     s=Image.new('RGB',(S*4,(S+26)*((len(T)+3)//4)),'white');d=ImageDraw.Draw(s)
     for i,(t,im) in enumerate(T):s.paste(im,((i%4)*S,(i//4)*(S+26)+26));d.text(((i%4)*S+6,(i//4)*(S+26)+2),folder.name+' '+t,(0,0,0),font=F)
     s.save(folder/'sheet.png');return s

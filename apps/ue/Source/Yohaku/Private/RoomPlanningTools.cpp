@@ -1,6 +1,26 @@
 #include "RoomController.h"
 #include "SceneProjection.h"
 
+bool ARoomController::IsSelectedPositionLocked() const
+{
+    if (const auto *Item = SelectedItem()) return Item->bPositionLocked;
+    const auto *Opening = Document.Get().Openings.FindByPredicate(
+        [&](const Yohaku::FOpening &O) { return O.Id == SelectedOpening; });
+    return Opening && Opening->bPositionLocked;
+}
+
+void ARoomController::ToggleSelectedPositionLock()
+{
+    const FGuid Id = SelectedItem() ? Selected : SelectedOpening;
+    if (!Id.IsValid()) return;
+    Cancel(); // Restore the saved position if the click originally picked up an unlocked object.
+    Yohaku::FEdit Edit;
+    Edit.Type = Yohaku::EEditType::TogglePositionLock;
+    Edit.Target = Id;
+    if (Execute(Edit))
+        Notice = IsSelectedPositionLocked() ? TEXT("配置をロックしました") : TEXT("配置ロックを解除しました");
+}
+
 bool ARoomController::MeasurePoint(FVector &Out) const
 {
     FHitResult Hit;
@@ -35,6 +55,13 @@ bool ARoomController::FurnitureSetDown(bool bToggle)
 
     if (Item && FurnitureSelection.Num() >= 2 && FurnitureSelection.Contains(Item->Id))
     {
+        if (Document.Get().Items.ContainsByPredicate([&](const Yohaku::FItem &SelectedFurniture) {
+                return SelectedFurniture.bPositionLocked && FurnitureSelection.Contains(SelectedFurniture.Id);
+            }))
+        {
+            Notice = TEXT("配置をロックした家具が含まれています。移動するには選択から外すかロックを解除してください");
+            return true;
+        }
         FVector2D Floor;
         if (FloorPoint(Floor))
             FurnitureGroupStart = Floor;

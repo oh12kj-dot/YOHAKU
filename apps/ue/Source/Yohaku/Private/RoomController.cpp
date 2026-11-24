@@ -1013,7 +1013,7 @@ const Yohaku::FAsset *ARoomController::PreviewAsset() const
 bool ARoomController::BeginFurnitureMove(FGuid Id)
 {
     const auto *Item = Document.Get().Items.FindByPredicate([&](const auto &I) { return I.Id == Id; });
-    if (!Item)
+    if (!Item || Item->bPositionLocked)
         return false;
     Cancel();
     Selected = Id;
@@ -1541,6 +1541,7 @@ void ARoomController::Duplicate()
     auto Copy = *I;
     Cancel();
     Copy.Id = FGuid::NewGuid();
+    Copy.bPositionLocked = false;
     Preview = Copy;
     Tool = ERoomTool::Place;
     Notice = TEXT("左クリックで複製を配置 / 右クリックで回転 / Escで取消");
@@ -1889,14 +1890,13 @@ void ARoomController::AddOpening(Yohaku::EOpeningKind Kind)
         Notice = TEXT("開口を作る壁を選択してください");
         return;
     }
-    Yohaku::FOpening O;
-    if (SelectedOpening.IsValid())
-        O.Id = SelectedOpening;
+    const auto *Current = Document.Get().Openings.FindByPredicate([&](const auto &V) { return V.Id == SelectedOpening; });
+    Yohaku::FOpening O = Current ? *Current : Yohaku::FOpening();
     O.WallId = SelectedWall;
+    O.OtherWallId.Invalidate();
     O.Kind = Kind;
     O.WindowType = Kind == Yohaku::EOpeningKind::Window ? OpeningWindowType : Yohaku::EWindowType::Generic;
     // Editing a placed door keeps its style; a new one uses the chosen style.
-    const auto *Current = Document.Get().Openings.FindByPredicate([&](const auto &V) { return V.Id == SelectedOpening; });
     O.DoorType = Kind == Yohaku::EOpeningKind::Window ? Yohaku::EDoorType::Hinged : Current ? Current->DoorType : DraftDoorType;
     O.Offset = OpeningOffset;
     O.Width = OpeningWidth;

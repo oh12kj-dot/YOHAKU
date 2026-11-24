@@ -201,7 +201,7 @@ struct FWideNumberInterface : TDefaultNumericTypeInterface<double>
     }
 };
 TSharedRef<SWidget> Field(const FString &Label, TFunction<double()> Get, TFunction<void(double)> Set, double Min,
-                          double Max, double Step = 10)
+                          double Max, double Step = 10, TFunction<bool()> Enabled = {})
 {
     static const TSharedRef<INumericTypeInterface<double>> Wide = MakeShared<FWideNumberInterface>();
     return SNew(SHorizontalBox) +
@@ -210,6 +210,7 @@ TSharedRef<SWidget> Field(const FString &Label, TFunction<double()> Get, TFuncti
            SHorizontalBox::Slot().AutoWidth()[SNew(SBox).WidthOverride(
                108)[SNew(SSpinBox<double>)
                         .Style(&EditorSpinStyle())
+                        .IsEnabled_Lambda([Enabled]() { return !Enabled || Enabled(); })
                         .Font(YohakuUI::Font())
                         .MinValue(Min)
                         .MaxValue(Max)
@@ -577,7 +578,8 @@ TSharedRef<SWidget> ShortcutPanel(TWeakObjectPtr<ARoomController> C)
                        {TEXT("Tab"), TEXT("画面表示を隠す・戻す")}, {TEXT("F11 / Alt+Enter"), TEXT("全画面表示")}}},
         {TEXT("道具"), {{TEXT("H"), TEXT("選択")}, {TEXT("B"), TEXT("壁を描く")}, {TEXT("K"), TEXT("削除の道具")},
                        {TEXT("E"), TEXT("同じものを選ぶ")}, {TEXT("Delete"), TEXT("選んだものを削除")}}},
-        {TEXT("家具"), {{TEXT("ドラッグ"), TEXT("移動して置く")}, {TEXT("クリック→クリック"), TEXT("持ち上げて置く")},
+        {TEXT("家具"), {{TEXT("Ctrl+クリック"), TEXT("家具を複数選択・解除")},
+                       {TEXT("ドラッグ"), TEXT("移動して置く（複数選択時はまとめて移動）")}, {TEXT("クリック→クリック"), TEXT("持ち上げて置く")},
                        {TEXT("R / Shift+R"), TEXT("15°回転")}, {TEXT("右クリック"), TEXT("45°回転")},
                        {TEXT("Shift+クリック"), TEXT("続けて置く")}, {TEXT("Alt（押している間）"), TEXT("グリッド・壁への吸着を解除")}}},
         {TEXT("建築"), {{TEXT("ドラッグ中に数字"), TEXT("長さをcmで指定・Enterで確定")}, {TEXT("部屋: 数字 X 数字"), TEXT("幅と奥行を指定")},
@@ -817,8 +819,6 @@ TSharedRef<SWidget> PlanningToolsMenu(TWeakObjectPtr<ARoomController> C)
         if (C.IsValid()) C->SetTool(ERoomTool::Measure);
         FSlateApplication::Get().DismissAllMenus();
     }, TEXT("床・壁・家具の2点をクリックして測ります"))];
-    Box->AddSlot().AutoHeight().Padding(4)[Text(TEXT("Ctrl＋クリックで家具を選択・解除"), 11)];
-    Box->AddSlot().AutoHeight().Padding(4, 0, 4, 4)[Text(TEXT("選択済みの家具からドラッグしてまとめて移動"), 10)];
     const int32 Count = C.IsValid() ? C->FurnitureSelection.Num() : 0;
     if (Count >= 2)
     {
@@ -1736,6 +1736,7 @@ TSharedRef<SWidget> SRoomEditor::BuildRoomInspector()
 TSharedRef<SWidget> SRoomEditor::BuildFurnitureInspector()
 {
     const auto C = Controller;
+    const auto CanMove = [C]() { return C.IsValid() && !C->IsSelectedPositionLocked(); };
     auto Box = SNew(SVerticalBox);
     Box->AddSlot().AutoHeight()
         [SNew(STextBlock).ColorAndOpacity(Ink).AutoWrapText(true).Font(YohakuUI::Font(15)).Text_Lambda([C]() {
@@ -1758,6 +1759,9 @@ TSharedRef<SWidget> SRoomEditor::BuildFurnitureInspector()
         const auto *I=C.IsValid()?C->SelectedItem():nullptr; const auto *A=I?C->Document.Get().Asset(I->AssetId):nullptr;
         if (A) { FString Error; if (!Yohaku::OpenProductPage(A->SourceUrl,Error)) C->Notice=Error; }
     })]];
+    Box->AddSlot().AutoHeight().Padding(0, 4)[Check(TEXT("配置をロック"),
+        [C]() { return C.IsValid() && C->IsSelectedPositionLocked(); },
+        [C](bool) { if (C.IsValid()) C->ToggleSelectedPositionLock(); })];
     auto Actions = SNew(SHorizontalBox);
     Actions->AddSlot().FillWidth(1)[Button(TEXT("複製"), [C]() {
         if (C.IsValid())
@@ -1835,8 +1839,9 @@ TSharedRef<SWidget> SRoomEditor::BuildFurnitureInspector()
     auto Fine = SNew(SVerticalBox);
     Fine->AddSlot().AutoHeight().Padding(0, 5)[Field(TEXT("床からの高さ cm"), [C]() {
         const auto *P = C.IsValid() ? C->SelectedItem() : nullptr; return P ? P->BaseHeight / 10 : 0.;
-    }, [C](double V) { if (C.IsValid()) C->SetFurnitureHeight(V); }, 0, 3000, 1)];
-    Fine->AddSlot().AutoHeight()[Button(TEXT("床に置く（高さ0cm）"), [C]() { if (C.IsValid()) C->SetFurnitureHeight(0); })];
+    }, [C](double V) { if (C.IsValid()) C->SetFurnitureHeight(V); }, 0, 3000, 1, CanMove)];
+    Fine->AddSlot().AutoHeight()[SNew(SBox).IsEnabled_Lambda(CanMove)[
+        Button(TEXT("床に置く（高さ0cm）"), [C]() { if (C.IsValid()) C->SetFurnitureHeight(0); })]];
     for (int32 I = 0; I < 3; ++I)
         Fine->AddSlot().AutoHeight().Padding(0, 4)[Field(
             I == 0   ? TEXT("横位置 cm")
@@ -1852,7 +1857,7 @@ TSharedRef<SWidget> SRoomEditor::BuildFurnitureInspector()
                         C->EditPose(I == 0 ? V * 10 : P->X, I == 1 ? V * 10 : P->Z,
                                     I == 2 ? V : FMath::RadiansToDegrees(P->Yaw));
             },
-            I == 2 ? -360 : -10000, I == 2 ? 360 : 10000, I == 2 ? 15 : 10)];
+            I == 2 ? -360 : -10000, I == 2 ? 360 : 10000, I == 2 ? 15 : 10, CanMove)];
     Fine->AddSlot().AutoHeight().Padding(0, 6)[Check(
         TEXT("選んだ壁との距離を保って交換"), [C]() { return C.IsValid() && C->bKeepWallDistance; },
         [C](bool V) {
@@ -1898,13 +1903,17 @@ TSharedRef<SWidget> SRoomEditor::BuildFurnitureInspector()
 TSharedRef<SWidget> SRoomEditor::BuildOpeningInspector()
 {
     const auto C = Controller;
+    const auto CanMove = [C]() { return C.IsValid() && !C->IsSelectedPositionLocked(); };
     auto Box = SNew(SVerticalBox);
     Box->AddSlot().AutoHeight()[SNew(STextBlock).Font(YohakuUI::Font(17, true)).ColorAndOpacity(Ink).Text_Lambda([C]() {
         const auto *O = C.IsValid() ? C->Document.Get().Openings.FindByPredicate([&](const auto &V) { return V.Id == C->SelectedOpening; }) : nullptr;
         if (!O) return FText::FromString(TEXT("窓・ドア"));
         return FText::FromString(O->Kind == Yohaku::EOpeningKind::Window ? Yohaku::WindowTypeName(O->WindowType) : Yohaku::DoorTypeName(O->DoorType));
     })];
-    Box->AddSlot().AutoHeight().Padding(0, 8)[SNew(SVerticalBox).Visibility_Lambda([C]() {
+    Box->AddSlot().AutoHeight().Padding(0, 4)[Check(TEXT("配置をロック"),
+        [C]() { return C.IsValid() && C->IsSelectedPositionLocked(); },
+        [C](bool) { if (C.IsValid()) C->ToggleSelectedPositionLock(); })];
+    Box->AddSlot().AutoHeight().Padding(0, 8)[SNew(SVerticalBox).IsEnabled_Lambda(CanMove).Visibility_Lambda([C]() {
         const auto *O = C.IsValid() ? C->Document.Get().Openings.FindByPredicate([&](const auto &V) { return V.Id == C->SelectedOpening; }) : nullptr;
         return O && O->Kind == Yohaku::EOpeningKind::Window ? EVisibility::Visible : EVisibility::Collapsed;
     }) + SVerticalBox::Slot().AutoHeight()[WindowTypeSelector(C)] + SVerticalBox::Slot().AutoHeight().Padding(0, 6)[
@@ -1950,7 +1959,8 @@ TSharedRef<SWidget> SRoomEditor::BuildOpeningInspector()
                     C->OpeningSill = V;
                 Apply();
             },
-            I == 0 || I == 3 ? 0 : 30, I == 0 ? 3000 : 500)];
+            I == 0 || I == 3 ? 0 : 30, I == 0 ? 3000 : 500, 10,
+            [CanMove, I]() { return (I == 1 || I == 2) || CanMove(); })];
     auto DoorControls = SNew(SVerticalBox).Visibility_Lambda([C]() {
         const auto *O = C.IsValid() ? C->Document.Get().Openings.FindByPredicate([&](const auto &V) { return V.Id == C->SelectedOpening; }) : nullptr;
         return O && O->Kind == Yohaku::EOpeningKind::Door ? EVisibility::Visible : EVisibility::Collapsed;

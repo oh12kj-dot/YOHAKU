@@ -386,7 +386,7 @@ bool ARoomController::HandleArchitectureDown(FVector2D P)
         ClearSelection();
         SelectOpening(Opening);
         const auto *O = Document.Get().Openings.FindByPredicate([&](const auto &V) { return V.Id == Opening; });
-        if (O)
+        if (O && !O->bPositionLocked)
         {
             OpeningDraft = *O;
             Tool = O->Kind == Yohaku::EOpeningKind::Door ? ERoomTool::PlaceDoor : ERoomTool::PlaceWindow;

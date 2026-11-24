@@ -313,6 +313,46 @@ bool Validate(const FScene &S, FString &Error)
     Error.Reset();
     return true;
 }
+namespace
+{
+bool PreservesLockedPositions(const FScene &Before, const FScene &After, FString &Error)
+{
+    for (const FItem &Old : Before.Items)
+        if (Old.bPositionLocked)
+        {
+            const FItem *Next = After.Items.FindByPredicate([&](const FItem &Item) { return Item.Id == Old.Id; });
+            if (Next && (Old.X != Next->X || Old.Z != Next->Z || Old.BaseHeight != Next->BaseHeight || Old.Yaw != Next->Yaw))
+            {
+                Error = TEXT("移動するには家具の配置ロックを解除してください");
+                return false;
+            }
+        }
+    if (!Before.Openings.ContainsByPredicate([](const FOpening &Opening) { return Opening.bPositionLocked; }))
+        return true;
+
+    const auto BeforeWalls = Walls(Before), AfterWalls = Walls(After);
+    for (const FOpening &Old : Before.Openings)
+        if (Old.bPositionLocked)
+        {
+            const FOpening *Next = After.Openings.FindByPredicate([&](const FOpening &Opening) { return Opening.Id == Old.Id; });
+            if (!Next) continue;
+            const auto *OldWall = BeforeWalls.FindByPredicate([&](const FWallSegment &Wall) { return Wall.Id == Old.WallId; });
+            const auto *NewWall = AfterWalls.FindByPredicate([&](const FWallSegment &Wall) { return Wall.Id == Next->WallId; });
+            if (!OldWall || !NewWall) return false;
+            const FVector2D OldDirection = (OldWall->B - OldWall->A).GetSafeNormal();
+            const FVector2D NewDirection = (NewWall->B - NewWall->A).GetSafeNormal();
+            const FVector2D OldStart = OldWall->A + OldDirection * Old.Offset;
+            const FVector2D NewStart = NewWall->A + NewDirection * Next->Offset;
+            if (!OldStart.Equals(NewStart, .001) || !OldDirection.Equals(NewDirection, .000001) || Old.Sill != Next->Sill)
+            {
+                Error = TEXT("移動するにはドア・窓の配置ロックを解除してください");
+                return false;
+            }
+        }
+    return true;
+}
+} // namespace
+
 bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
 {
     After = Before;
@@ -324,7 +364,7 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
     };
     if (E.Type == EEditType::DrawWall || E.Type == EEditType::EraseWall || E.Type == EEditType::PaintCells ||
         E.Type == EEditType::PaintRoomWalls || E.Type == EEditType::MoveRoom)
-        return ApplyBuildEdit(Before, E, After, Error);
+        return ApplyBuildEdit(Before, E, After, Error) && PreservesLockedPositions(Before, After, Error);
     switch (E.Type)
     {
     case EEditType::Room: {
@@ -503,7 +543,11 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
     case EEditType::Opening: {
         auto *O = After.Openings.FindByPredicate([&](const FOpening &V) { return V.Id == E.Opening.Id; });
         if (O)
+        {
+            const bool bLocked = O->bPositionLocked;
             *O = E.Opening;
+            O->bPositionLocked = bLocked;
+        }
         else
             After.Openings.Add(E.Opening);
         break;
@@ -552,6 +596,14 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         }
         break;
     }
+    case EEditType::TogglePositionLock:
+        if (At != INDEX_NONE)
+            After.Items[At].bPositionLocked = !After.Items[At].bPositionLocked;
+        else if (auto *Opening = After.Openings.FindByPredicate([&](const FOpening &O) { return O.Id == E.Target; }))
+            Opening->bPositionLocked = !Opening->bPositionLocked;
+        else
+            return false;
+        break;
     case EEditType::SetFurniturePrice:
         if (At == INDEX_NONE || E.Item.PriceYen < -1)
             return false;
@@ -568,6 +620,7 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         {
             auto I = After.Items[At];
             I.Id = E.Item.Id;
+            I.bPositionLocked = false;
             I.X = E.Item.X;
             I.Z = E.Item.Z;
             After.Items.Add(I);
@@ -658,7 +711,7 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             return Room && FloorCellPolygon(*Room, C.X, C.Z).Num() < 3;
         });
     if (!PreservesFurnitureSupport(Before, After, Error)) return false;
-    return Validate(After, Error);
+    return Validate(After, Error) && PreservesLockedPositions(Before, After, Error);
 }
 bool FDocument::Commit(const FEdit &E, FString &Error)
 {
