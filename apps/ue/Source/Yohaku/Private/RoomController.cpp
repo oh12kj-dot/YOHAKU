@@ -349,6 +349,11 @@ void ARoomController::BeginPlay()
     {
         // Check: one text generation completes inside the running app (the real GPU sharing), within the
         // worker's own limits. Run with -YohakuTextModelRoot on a scratch folder so the library is untouched.
+        FTimerHandle Begin, Before;
+        GetWorldTimerManager().SetTimer(Before, FTimerDelegate::CreateWeakLambda(this, [TextSmokeResult]() {
+            FScreenshotRequest::RequestScreenshot(TextSmokeResult + TEXT(".before.png"), false, false);
+        }), 12, false);
+        GetWorldTimerManager().SetTimer(Begin, FTimerDelegate::CreateWeakLambda(this, [this, TextSmokeResult]() {
         const double Started = FPlatformTime::Seconds();
         FString Error;
         FString Prompt = TEXT("木製の本棚");
@@ -366,8 +371,18 @@ void ARoomController::BeginPlay()
             FFileHelper::SaveStringToFile(FString::Printf(TEXT("%s seconds=%.0f status=%s error=%s"), Ok ? TEXT("PASS") : TEXT("FAIL"),
                                                           FPlatformTime::Seconds() - Started, Jobs.IsEmpty() ? TEXT("") : *Jobs[0].Status, *Error),
                                           *TextSmokeResult, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
-            FPlatformMisc::RequestExit(false);
+            // The view must look as before once focus gave its memory back.
+            static bool bLeaving = false;
+            if (bLeaving)
+                return;
+            bLeaving = true;
+            FTimerHandle Shot, Quit;
+            GetWorldTimerManager().SetTimer(Shot, FTimerDelegate::CreateWeakLambda(this, [TextSmokeResult]() {
+                FScreenshotRequest::RequestScreenshot(TextSmokeResult + TEXT(".after.png"), false, false);
+            }), 12, false);
+            GetWorldTimerManager().SetTimer(Quit, FTimerDelegate::CreateWeakLambda(this, []() { FPlatformMisc::RequestExit(false); }), 16, false);
         }), 1, true);
+        }), 15, false);
     }
     if (bSmoke)
     {
@@ -1280,7 +1295,7 @@ void ARoomController::PlayerTick(float Dt)
         SetGenerationFocus(false); // done: back to the room, where the ready / failure card waits
     if (GEngine && GEngine->GameViewport)
         GEngine->GameViewport->bDisableWorldRendering =
-            Generating && (bGenerationFocus || (bShowResearch && Research->LocalGeneration.Busy()) || Background);
+            Generating && ((bGenerationFocus && FPlatformTime::Seconds() - GenerationFocusStarted > 2.) || (!bGenerationFocus && (bShowResearch && Research->LocalGeneration.Busy())) || (!bGenerationFocus && Background));
     if (GEngine && Generating)
     {
         if (!bGenerationFrameLimit)
@@ -2139,6 +2154,33 @@ void ARoomController::StopGeneration()
     for (const auto &Job : Research->GenerationQueue().Entries()) Ids.Add(Job.Id);
     for (const auto &Id : Ids) Research->CancelGeneration(Id);
 }
+// The 3D view keeps about 2.5 GB of the 8 GB card even while it is not drawing, and the generator then runs several
+// times slower. Turning the large features off and drawing a few small frames makes the renderer give them back.
+void ARoomController::ReleaseViewMemory(bool bOn)
+{
+    if (!bOn)
+    {
+        for (const auto &Saved : FocusRenderSettings)
+            if (auto *Var = IConsoleManager::Get().FindConsoleVariable(*Saved.Key))
+                Var->SetWithCurrentPriority(*Saved.Value);
+        FocusRenderSettings.Reset();
+        return;
+    }
+    FString List = TEXT("r.DynamicGlobalIlluminationMethod=0,r.ReflectionMethod=0,r.Shadow.Virtual.Enable=0,r.ShadowQuality=0,r.ScreenPercentage=10,")
+                   TEXT("r.RenderTargetPoolMin=0,r.Streaming.PoolSize=1,r.Nanite.Streaming.StreamingPoolSize=32,r.AntiAliasingMethod=0,r.VolumetricFog=0,r.DistanceFieldAO=0");
+    FParse::Value(FCommandLine::Get(), TEXT("YohakuFocusSettings="), List, false); // measurements only
+    TArray<FString> Rows;
+    List.ParseIntoArray(Rows, TEXT(","));
+    for (const auto &Row : Rows)
+    {
+        FString Name, Value;
+        if (auto *Var = Row.Split(TEXT("="), &Name, &Value) ? IConsoleManager::Get().FindConsoleVariable(*Name) : nullptr)
+        {
+            FocusRenderSettings.Add(Name, Var->GetString());
+            Var->SetWithCurrentPriority(*Value);
+        }
+    }
+}
 void ARoomController::SetGenerationFocus(bool bOn)
 {
     if (bOn && !(Research && Research->HasGenerationWork()))
@@ -2146,6 +2188,7 @@ void ARoomController::SetGenerationFocus(bool bOn)
     if (bOn == bGenerationFocus)
         return;
     bGenerationFocus = bOn;
+    ReleaseViewMemory(bOn);
     if (bOn)
     {
         Cancel();

@@ -2,13 +2,14 @@
 
 更新: 2026-11-22。ユーザーの「続けて」は元の残1〜4を含む継続。UE5の編集時から写実的に配置し、アプリ側で商品寸法を調査する要求を維持。今回の改善を商品正式採用/全受入完了とは扱わない。
 
-## 3Dモデル作成の再設計（2026-11-24、ADR-043第9節＝最終実装案・承認待ち・アプリ未組み込み・未コミット）
+## 3Dモデル作成の再設計（2026-11-25、ADR-043、ブランチ `model-redesign` にコミット済み・未プッシュ・通常版は未変更）
 
-- 決定: 写真を読む=Gemma 4 12B QAT（`local-models/bench/gemma4-12b`）、切り抜き=BiRefNet（重なりはSAM 3.1）、焦点距離=MoGe-3、形=TRELLIS.2 int8 512→張り直し256→5万面＋法線マップ2048の1種類だけ（選択機能は見送り、案はADR 9.7）。
-- 法線マップは5商品で実物を確認（4096で焼き込み→中央値5→2048、`artifacts/model-redesign-study/normal-map`・`nmap.py`）。PSFの縫い目は薄くしか戻らない。開いた辺が4〜372本（穴ふさぎが必要）。アプリの画面・UEの接線では未確認。
-- 現行の失敗の主因は切り抜き。最大の未確認は、新しい形でカメラが写真に合うか。
-- 旧モデル（Hunyuan3D-2mv・Qwen3-VL-4B・isnet/u2netp、約8.1GB）は切り替え後、ユーザー承認で削除。Qwen3-VL-4Bは「文章から家具」（`local_text_geometry.py`）でも使用中。ADDAY・SALA背面はHunyuan3Dの方が良かったため、直ることが条件。
-- 次: 承認後、ADR 9.6の段階0（コミットは要承認）→1 写真と切り抜き→2 形と法線→3 色→4 組み込み→5 確認・削除→6 必要な箱ものだけ部品化。
+- 流れ: BiRefNet切り抜き→Gemma 4 12Bで写真判定と素材→TRELLIS.2（構造・形・色）→張り直し256・5万面→写真に合うカメラ→掲載寸法→色の場で素材を割り当て写真で色と細部→法線マップ2048。実装の結果・実測・残る問題は ADR-043 第10節。
+- パッケージ: `build/redesign-pending/Windows`（Shipping）。自動試験40成功（EvidenceManifestは専用引数が必要）、interaction 107・Smoke 28・Reload 4、アプリ内生成4商品・文章から家具・手持ち写真に合格。
+- 新しい設定: `local-models/runtime-new.json`（`tools/setup-generation.py --output`）。通常版の `%LOCALAPPDATA%/Yohaku/LocalGeneration/runtime.json` は旧設定のまま。旧アプリと新設定、新アプリと旧設定は組み合わせられない（同時に切り替える）。
+- 20商品の画像: `local-models/result-1..4.jpg`（ユーザーの写真を含むためコミット禁止）。元データ `local-models/final2`・`g2`・`g3`、アプリ内 `local-models/live`。
+- 要承認（未実施）: 1) 通常版への反映（`build/windows`＋`runtime.json`）、2) 旧モデル（Hunyuan3D-2mv 4.9GB・Qwen3-VL-4B 3.0GB・isnet/u2netp 0.2GB）と使わなかったSAM 3.1（1.7GB）・MoGe-3（0.7GB）の削除。反映前に消さない。
+- 反映後の候補: 段階6（MERAKI・noraなど箱ものの部品化）、DEMIの桟、ガラスの透明。
 
 ## アプリ内ブラウザで商品を追加（FLYMEe・unico）（2026-11-22、通常版へ反映済み・未コミット）
 

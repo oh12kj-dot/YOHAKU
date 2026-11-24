@@ -268,6 +268,9 @@ class YOHAKU_API ARoomController : public APlayerController
     // Ends with Esc / the button, or by itself when nothing is left to generate.
     bool bGenerationFocus = false;
     double GenerationFocusStarted = 0;
+    // Renderer settings put back when focus ends (the 3D view hands its GPU memory to the generator meanwhile).
+    TMap<FString, FString> FocusRenderSettings;
+    void ReleaseViewMemory(bool bOn);
     void SetGenerationFocus(bool bOn);
     void StopGeneration();
     // Tab hides every panel and overlay so only the room is on screen; Tab or Esc brings them back.

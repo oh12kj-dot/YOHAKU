@@ -626,9 +626,10 @@ bool MultiviewInputs(const FString &Directory, const TSharedPtr<FJsonObject> &O,
         // The exact model files of every role that made the shape.
         const TSharedPtr<FJsonObject> *Models; double Form = 0; FString Sha;
         if (!Conditioning->TryGetNumberField(TEXT("version"), Form) || Form != 2 || !Conditioning->TryGetObjectField(TEXT("models"), Models) ||
-            (*Models)->Values.Num() != 4) return false;
+            (*Models)->Values.Num() != 5) return false;
         for (const auto &Expect : TArray<TPair<FString, FString>>{{TEXT("segmenter"), TEXT("9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154")}, {TEXT("shape"), TEXT("d01952ad137213f6a868f86b6b877026276f84af5eec23069217475a0bad3a31")},
-                                                                  {TEXT("shapeVae"), TEXT("de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4")}, {TEXT("shapeVision"), TEXT("5cb785e458de7c460579082418af81f5c62380c181599344bdc60898c63468ee")}})
+                                                                  {TEXT("shapeVae"), TEXT("de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4")}, {TEXT("shapeVision"), TEXT("5cb785e458de7c460579082418af81f5c62380c181599344bdc60898c63468ee")},
+                                                                  {TEXT("textureVae"), TEXT("714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e")}})
             if (!(*Models)->TryGetStringField(Expect.Key, Sha) || Sha != Expect.Value) return false;
     }
     else if (!Vec(Conditioning->TryGetField(TEXT("embeddingShape")), Shape) || Shape != FVector(1, 1370 * Photos->Num(), V8 ? 1024 : 1536)) return false;
