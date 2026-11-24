@@ -2133,8 +2133,7 @@ void ARoomController::RegisterOwnFurniture()
 }
 void ARoomController::StopGeneration()
 {
-    if (!Research || !Research->HasGenerationWork() || !AskYesNo(TEXT("生成を中止しますか？
-途中までの結果は使えません。予約済みの生成もすべて中止します。")))
+    if (!Research || !Research->HasGenerationWork() || !AskYesNo(TEXT("生成を中止しますか？\n途中までの結果は使えません。予約済みの生成もすべて中止します。")))
         return;
     TArray<FGuid> Ids;
     for (const auto &Job : Research->GenerationQueue().Entries()) Ids.Add(Job.Id);

@@ -1366,7 +1366,7 @@ bool FLocalModels::Publish(const FString &Job, FAsset &Out, FString &Error)
             CopyNames.Add(Photo->AsObject()->GetStringField(TEXT("file")));
             CopyNames.Add(Photo->AsObject()->GetStringField(TEXT("processedFile")));
         }
-        if (ManifestObject->GetNumberField(TEXT("version"))>=10)
+        if (const double Form = ManifestObject->GetNumberField(TEXT("version")); Form >= 10 && Form != 13)
         {
             TSharedPtr<FJsonObject> Recipe;
             if (!ObjectFile(Job/TEXT("recipe.json"),1024*1024,Recipe)) return false;
