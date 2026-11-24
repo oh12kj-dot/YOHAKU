@@ -65,9 +65,8 @@ class Materials(unittest.TestCase):
   with tempfile.TemporaryDirectory() as temp:
    out=Path(temp);rgb=np.full((32,32,3),100,np.uint8);image=Image.fromarray(rgb);image.save(out/'source.png')
    rgba=np.dstack((rgb,np.full((32,32),255,np.uint8)))
-   fake=types.SimpleNamespace(new_session=lambda *a,**k:None,remove=lambda *a,**k:Image.fromarray(rgba))
    photo=dict(file='source.png',id='p',sha256=hashlib.sha256((out/'source.png').read_bytes()).hexdigest())
-   with patch('quantized_photo.Analyzer',Analyzer),patch.dict(sys.modules,rembg=fake):
+   with patch('quantized_photo.Analyzer',Analyzer),patch('photo_preparation.cutout',return_value=(Image.fromarray(rgba),{})):
     result=prepare(dict(source=dict(dimensions=dict(widthMm=1000))),dict(segmentationModelRoot=temp),out,photo,lambda _:None)
    self.assertEqual(result['samples'][0]['samplePixels'],[])
    self.assertEqual(result['samples'][0]['status'],'colour-estimate-insufficient-sample')
@@ -115,9 +114,26 @@ class SampleValidation(unittest.TestCase):
   with tempfile.TemporaryDirectory() as temp:
    out=Path(temp);rgb=np.full((32,32,3),100,np.uint8);Image.fromarray(rgb).save(out/'source.png')
    rgba=np.dstack((rgb,np.full((32,32),255,np.uint8)))
-   fake=types.SimpleNamespace(new_session=lambda *a,**k:None,remove=lambda *a,**k:Image.fromarray(rgba))
    photo=dict(file='source.png',id='p',sha256=hashlib.sha256((out/'source.png').read_bytes()).hexdigest())
-   with patch('quantized_photo.Analyzer',Analyzer),patch.dict(sys.modules,rembg=fake):
+   with patch('quantized_photo.Analyzer',Analyzer),patch('photo_preparation.cutout',return_value=(Image.fromarray(rgba),{})):
     prepare(dict(source=dict(dimensions=dict(widthMm=1000))),dict(segmentationModelRoot=temp),out,photo,lambda _:None)
   self.assertGreaterEqual(limits[0],600)
+class Families(unittest.TestCase):
+ def sample(self,kind,rgb):return dict(kind=kind,samplePixels=[],sampleSha256='',meanRgb=list(rgb),tileScaleMm=200,status='observed-interior-sample')
+ def test_one_surface_is_one_material(self):
+  from material_synthesis import merge_same_colour
+  kinds=lambda *rows:[s['kind'] for s in merge_same_colour([self.sample(*r) for r in rows],[])]
+  self.assertEqual(kinds(('other',(.96,.96,.96)),('fabric',(.97,.97,.97))),['fabric'])          # a white mattress
+  self.assertEqual(kinds(('wood',(.66,.61,.55)),('fabric',(.69,.64,.57))),['fabric'])            # a wood box drawn on beige cloth
+  self.assertEqual(kinds(('wood',(.75,.63,.45)),('fabric',(.85,.84,.82))),['wood','fabric'])     # a chair with a cloth seat
+ def test_black_legs_are_found_but_shadow_is_not(self):
+  from material_synthesis import add_dark_parts
+  rgb=np.full((100,100,3),[.91,.85,.74],np.float32);fg=np.ones((100,100),bool);cream=[self.sample('fabric',(.91,.85,.74))]
+  legs=rgb.copy();legs[60:,20:26]=[.05,.05,.05];self.assertEqual(len(add_dark_parts(cream,legs,fg,[])),2)
+  shade=rgb.copy();shade[60:,20:26]=[.08,.04,.02];self.assertEqual(len(add_dark_parts(cream,shade,fg,[])),1)
+  self.assertEqual(len(add_dark_parts([self.sample('other',(.2,.2,.2))],legs,fg,[])),1)
+ def test_dark_region_with_the_same_hue_is_shadow(self):
+  from material_synthesis import shadow_of
+  wood=[self.sample('wood',(.79,.59,.35))]
+  self.assertTrue(shadow_of([.17,.09,.02],wood));self.assertFalse(shadow_of([.21,.22,.23],wood));self.assertFalse(shadow_of([.40,.26,.15],wood))
 if __name__=='__main__':unittest.main()

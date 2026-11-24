@@ -60,14 +60,8 @@ def bake_shape_normals(v,f,uv,high_v,high_f,out):
     return report
 
 def owned_photo_progress(photos,chosen):
-    summary=f'登録写真{len(photos)}枚を確認。形状入力は{len(chosen)}方向です。'
-    if len(chosen)>1:
-        return summary
-    if len(photos)>1:
-        if all(row.get('eligible') and row['assessment']['view']=='front' for row in photos):
-            return summary+' 同じ正面方向に分類されたため、正面写真を1枚使います。'
-        return summary+' 別方向の全体写真を確定できず、正面写真を1枚使います。'
-    return summary+' 側面・背面の形状は推定です。'
+    usable=sum(bool(row.get('eligible')) for row in photos)
+    return f'登録写真{len(photos)}枚を確認。形は写真1枚から作り、角度が合った写真（最大{max(0,usable-1)}枚）は表面にも使います。'
 
 def reconstruct(job,profile,out,status):
     from multiview_photos import collect

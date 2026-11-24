@@ -86,8 +86,9 @@ class Evidence(unittest.TestCase):
  def test_other_angle_photos_are_texture_candidates_only_when_same_product(self):
   from multiview_reconstruction import texture_only_photos
   ok=dict(same_product=True,same_finish=True,same_configuration=True,whole_object=True,confidence=.95,view='front')
-  photos=[dict(id='a',file='a',assessment=ok),dict(id='b',file='b',assessment=dict(ok,same_finish=False)),
-   dict(id='c',file='c',assessment=dict(ok,confidence=.98,view='back')),dict(id='d',file='d',assessment=dict(ok,whole_object=False)),
+  plain=lambda x:dict(cutEdges=0,backgroundDeviation=x)
+  photos=[dict(id='a',file='a',assessment=ok,foregroundReview=plain(50)),dict(id='b',file='b',assessment=dict(ok,same_finish=False)),
+   dict(id='c',file='c',assessment=dict(ok,view='back'),foregroundReview=plain(0)),dict(id='cut',file='x',assessment=ok,foregroundReview=dict(cutEdges=2,backgroundDeviation=0)),dict(id='d',file='d',assessment=dict(ok,whole_object=False)),
    dict(id='used',file='u',assessment=ok)]
   chosen=texture_only_photos(photos,[dict(id='used')])
   self.assertEqual([p['id'] for p in chosen],['c','a'])

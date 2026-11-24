@@ -1,7 +1,6 @@
 """Bounded gallery collection and local visual assessment of real product photographs."""
 from pathlib import Path
 import hashlib,json,re,urllib.request,time
-import math
 from concurrent.futures import ThreadPoolExecutor
 
 ASSOCIATION_PROMPT=('Compare the REFERENCE PHOTO with the CANDIDATE PHOTO. '
@@ -14,33 +13,10 @@ WHOLE_PROMPT=('Look at the edges of this photo and at the product. whole_object:
     'is inside the photo and large enough to judge its shape; false if any end is cut off or hidden behind people or other furniture, or it is a close-up of a detail, a material sample, a drawing with dimension lines or only a part.')
 BOX_PROMPT='Give the bounding box of this whole product only, excluding every other object, in coordinates relative to the image from 0 to 1000 as [y_min, x_min, y_max, x_max].'
 
-VIEWS=('front','left','back','right')
 SINGLE_MODE='single-view-fallback'
 SINGLE_WARNING='1方向の正面写真から生成。背面・側面の形状と材質は推定です。'
-CABINET_FEATURE_PROMPT='Look at this cabinet. Are drawer fronts or cupboard doors visible, or is this a single solid rear backing panel? Return visual observations only.'
 
-def cabinet_panel_view(source,reference_features,features,foreground):
-    """Corroborate a plain cabinet panel against physical front/end proportions.
-
-    A narrow end has no handedness evidence; never turn it into an invented left/right input.
-    """
-    if not re.search(r'board|cabinet|chest|ボード|キャビネット|チェスト|箪笥',source['name'],re.I):return None
-    if not reference_features or not (reference_features.get('drawer_fronts') or reference_features.get('cupboard_doors')) or reference_features.get('solid_back_panel'):return None
-    if not features or features.get('drawer_fronts') or features.get('cupboard_doors') or not features.get('solid_back_panel'):return None
-    bounds=foreground.get('bounds',[])
-    if len(bounds)!=4 or foreground.get('cutEdges',4)!=0:return None
-    width=source['dimensions']['widthMm'];depth=source['dimensions']['depthMm'];height=source['dimensions']['heightMm']
-    if width/depth<1.4:return None
-    aspect=(bounds[2]-bounds[0]+1)/(bounds[3]-bounds[1]+1)
-    front_error=abs(math.log(aspect/(width/height)));end_error=abs(math.log(aspect/(depth/height)))
-    if front_error<math.log(1.25) and end_error-front_error>.35:return 'back'
-    if end_error<math.log(1.25) and front_error-end_error>.35:return 'unknown'
-    return None
-SIDE_BASIS='studio-silhouette-depth-proportion-and-finish-color'
-SIDE_REASON='studio-side-profile-recorded-not-2mv-input'
 STUDIO_BACKGROUND_DEVIATION=12.0
-SIDE_PROPORTION_TOLERANCE=.12
-PROPORTION_SEPARATION=.25
 
 def srgb_to_lab(rgb):
     """sRGB (0..1, N x 3) to CIELAB, D65 white."""
@@ -74,59 +50,6 @@ def finish_color_match(reference,review):
     total=math.dist(a,b);chroma=math.dist(a[1:],b[1:])
     return total<=FINISH_DELTA_E and chroma<=FINISH_CHROMA_DELTA
 
-def studio_proportion(source,review):
-    """'side' when an uncut studio silhouette matches listed depth/height and clearly not width/height; 'broad' for the converse.
-
-    Only meaningful when width and depth differ enough to separate the two proportions.
-    """
-    import math
-    if not review or review.get('cutEdges',4)!=0 or 'aspect' not in review:return None
-    if review.get('backgroundDeviation',1e9)>STUDIO_BACKGROUND_DEVIATION:return None
-    d=source['dimensions'];aspect=review['aspect']
-    if not aspect>0:return None
-    broad=abs(math.log(aspect/(d['widthMm']/d['heightMm'])));narrow=abs(math.log(aspect/(d['depthMm']/d['heightMm'])))
-    if narrow<=SIDE_PROPORTION_TOLERANCE and broad-narrow>=PROPORTION_SEPARATION:return 'side'
-    if broad<=SIDE_PROPORTION_TOLERANCE and narrow-broad>=PROPORTION_SEPARATION:return 'broad'
-    return None
-
-VIEW_PROPORTION_REASON='view-label-disagrees-with-listed-proportions'
-VIEW_PROPORTION_LIMIT=.5
-def view_proportion_mismatch(source,row):
-    """True when the outline aspect cannot be the labelled view of an object with the listed size
-    (|log| difference above 0.5, i.e. a factor 1.65; a slightly oblique front stays well inside)."""
-    import math
-    view=row.get('assessment',{}).get('view');review=row.get('foregroundReview') or {}
-    aspect=review.get('aspect');d=source.get('dimensions') or {}
-    if view not in VIEWS or not aspect or review.get('cutEdges') or not all(d.get(k) for k in ('widthMm','depthMm','heightMm')):return False
-    reference=(d['widthMm'] if view in ('front','back') else d['depthMm'])/d['heightMm']
-    return abs(math.log(aspect/reference))>VIEW_PROPORTION_LIMIT
-
-def side_candidate(source,row,reference_review):
-    """A studio side profile the VLM rejected or mislabeled, with the selected finish confirmed visually and by colour."""
-    if row.get('reason') not in ('','visual-association-or-view-unresolved','end-view-handedness-unresolved'):return False
-    if caption_view(row.get('caption','')):return False
-    assessment=row.get('assessment') or {}
-    if assessment.get('same_finish') is not True:return False
-    if not finish_color_match(reference_review,row.get('foregroundReview')):return False
-    return studio_proportion(source,row.get('foregroundReview'))=='side'
-
-CABINET_NAME=r'board|cabinet|chest|ボード|キャビネット|チェスト|箪笥'
-def studio_front_candidates(source,photos,primary,reference_review):
-    """Plain-background uncut fronts of the selected finish, when the main photo itself is staged."""
-    if not reference_review or reference_review.get('backgroundDeviation',0)<=STUDIO_BACKGROUND_DEVIATION:return []
-    rows=[]
-    for row in photos:
-        review=row.get('foregroundReview') or {};assessment=row.get('assessment') or {}
-        if row.get('sha256')==primary['sha256'] or not row.get('eligible') or assessment.get('view')!='front':continue
-        if review.get('cutEdges',4)!=0 or review.get('backgroundDeviation',1e9)>STUDIO_BACKGROUND_DEVIATION:continue
-        if not finish_color_match(reference_review,review) or studio_proportion(source,review)=='side':continue
-        rows.append(row)
-    # Straight-on fronts first: listed width/height proportion, then left-right silhouette symmetry.
-    return sorted(rows,key=lambda r:(studio_proportion(source,r['foregroundReview'])=='broad',r['foregroundReview'].get('mirrorIoU',0)),reverse=True)
-
-def analysis_device(cuda_available,total_vram):
-    # Keep the editor's resident render resources out of WDDM GPU paging.
-    return 'cuda' if cuda_available and total_vram>=12*1024**3 else 'cpu'
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs): return None
 
@@ -167,12 +90,6 @@ def caption_rejection(caption,variant,variants):
     for other in variants:
         if other['id']!=variant['id'] and other['name']!=variant['name'] and any(f'{p}：{other["name"]}' in caption for p in ['ウッド','カラー','張地']):return 'different-variant-caption'
     return ''
-
-def caption_view(caption):
-    # The page's explicit view label is stronger evidence than an estimated VLM view.
-    for label,view in [('背面|後面|後ろ姿','back'),('正面|前面全体','front'),('左側面','left'),('右側面','right')]:
-        if re.fullmatch(r'(?:'+label+r')(?:イメージ|画像|写真)?[。.]?',caption.strip()):return view
-    return None
 
 def configuration_rejection(reference_caption,candidate_caption):
     def fields(text):return dict(re.findall(r'([^：、]+)：([^、]+)',text))
