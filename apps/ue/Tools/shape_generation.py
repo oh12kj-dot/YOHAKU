@@ -217,6 +217,17 @@ def back_relief(v,f):
     share=float(marked.sum()/max(1,both.sum()));repeats=float((marked&binary_dilation(rf,iterations=BACK_NEAR)).sum()/max(1,marked.sum()))
     return dict(share=round(share,4),repeats=round(repeats,3),inner=round(float(ib.mean()),4),copied=bool(share>=BACK_SHARE and repeats>=BACK_REPEATS and ib.mean()>=BACK_INNER))
 
+STAND_BAND=.02;STAND_MARGIN=.05
+def stands(v,f):
+    """Whether the shape's centre of mass lies over what touches the floor, as a share of its smaller side (a table whose
+    rear legs end in the air does not stand). Furniture that really hangs on a wall never decides between candidates."""
+    from scipy.spatial import ConvexHull,QhullError
+    v=np.asarray(v,np.float64);low,span=v.min(0),np.ptp(v,axis=0);a,b,c=v[f[:,0]],v[f[:,1]],v[f[:,2]];area=np.linalg.norm(np.cross(b-a,c-a),axis=1)
+    centre=((a+b+c)/3*area[:,None]).sum(0)/area.sum();touching=v[v[:,2]<low[2]+STAND_BAND*span[2]][:,:2]
+    try:hull=ConvexHull(touching)
+    except (QhullError,ValueError):return False,-1.
+    margin=float(-(hull.equations[:,:2]@centre[:2]+hull.equations[:,2]).max()/max(min(span[:2]),1e-9));return margin>=STAND_MARGIN,round(margin,3)
+
 def is_soft(out):
     """Upholstery has seams and folds on every side; only hard furniture is checked for a copied front."""
     import json
@@ -236,20 +247,21 @@ def generate(rgba,profile,dims,out,status=lambda text:None):
         pose=_log(timings,'camera',lambda:fit_mesh(photo,upright(low_v),low_f,azimuth_limit=180,prefer_near=True,accept_outer=True))
         iou=float(pose.get('fullMeshSilhouetteIoU') or pose.get('metrics',{}).get('iou') or 0)
         tries.append(dict(attempt=attempt,accepted=bool(pose['accepted']),reason=pose['reason'],iou=round(iou,4),azimuthDegrees=pose.get('azimuthDegrees'),timings=timings,mesh=mesh_report))
-        fits=bool(pose['accepted']) and not pose.get('openingsDiffer');rank=(fits,bool(pose['accepted']),iou)
+        standing,margin=stands(upright(low_v),low_f);tries[-1]['standMargin']=margin
+        fits=bool(pose['accepted']) and not pose.get('openingsDiffer') and standing;rank=(fits,bool(pose['accepted']) and not pose.get('openingsDiffer'),standing,bool(pose['accepted']),iou)
         back=dict(copied=False) if soft else _log(timings,'back',lambda:back_relief(rotate(low_v,turns(pose.get('azimuthDegrees',0.),np.ptp(low_v,axis=0),dims)),low_f));tries[-1]['back']=back
         good=fits and iou>=min(GOOD_IOU,pose.get('iouFloor',1)+.04)
         # Between shapes that both match the photo, the one whose back repeats the front least.
-        both=best is not None and fits and best[0][0];close=both and iou>best[0][2]-BACK_IOU and best[0][2]>iou-BACK_IOU
+        both=best is not None and fits and best[0][0];close=both and abs(iou-best[0][-1])<BACK_IOU
         better=best is None or (back.get('share',0)<best_back.get('share',0) if close and best_back['copied'] else rank>best[0])
         if better:best_back=back;best_good=good;best=(rank,raw_v,raw_f,field,low_v,low_f,pose,attempt)
         if best_good and not best_back['copied']:break
-        if attempt+1<ATTEMPTS:status('背面が正面と同じ形になったため、別の候補を生成しています' if best_good else '形が写真と合わないため、別の候補を生成しています')
+        if attempt+1<ATTEMPTS:status('背面が正面と同じ形になったため、別の候補を生成しています' if best_good else '脚や底が床に届いていない形になったため、別の候補を生成しています' if not standing else '形が写真と合わないため、別の候補を生成しています')
     _,raw_v,raw_f,field,low_v,low_f,pose,attempt=best
     high_v,high_f=to_editor(raw_v.numpy(),raw_f.numpy())
     span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);field=dict(field,points=rotate(field['points'][:,[0,2,1]],turn).astype(np.float32));span=np.ptp(low_v,axis=0)
     ratio=np.log(span/np.asarray(dims,float));ratio-=np.median(ratio)
     report=dict(generator=GENERATOR,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,backMayRepeatFront=bool(best_back['copied']),attempts=tries,quarterTurns=turn,
-        matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),photoIoU=round(best[0][2],4),photoReason=pose['reason'],
+        matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),stands=tries[attempt]['standMargin']>=STAND_MARGIN,photoIoU=round(best[0][-1],4),photoReason=pose['reason'],
         proportionLogDifference=np.round(ratio,3).tolist(),proportionsAgree=bool(np.abs(ratio).max()<=PROPORTION_LIMIT))
     return low_v,low_f,high_v,high_f,field,report

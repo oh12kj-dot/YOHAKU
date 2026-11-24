@@ -688,7 +688,11 @@ def guided_materials(guide,samples):
     """The generator's materials, each with the photographed colour and, where one matches, the photo's own sample."""
     import surface_colour as SC
     found,observed=guide['materials'],guide['observed'];kinds=SC.kinds(found,observed,samples)
-    guide['labels'],keep=SC.merge_shades(guide['labels'],found,observed,kinds);found,observed,kinds=[[x[i] for i in keep] for x in (found,observed,kinds)];guide.update(materials=found,observed=observed)
+    guide['labels'],keep,index=SC.merge_shades(guide['labels'],found,observed,kinds,samples);found,observed,kinds=[[x[i] for i in keep] for x in (found,observed,kinds)]
+    # The merged material's colour comes from its whole photographed area, not from the shade alone.
+    if len(keep)<len(index) and guide.get('shown') is not None:
+        photo,best=guide['shown'];observed=SC.observed(photo,index[best],photo[:,:,3]>.8,len(keep))
+    guide.update(materials=found,observed=observed)
     light=np.array([.2126,.7152,.0722])
     gains=[float(np.clip((o@light)/max(float(np.asarray(f['rgb'])@light),.02),*GAIN_RANGE)) for f,o in zip(found,observed) if o is not None and float(np.asarray(f['rgb'])@light)>.08]
     gain=float(np.median(gains)) if gains else 1.;rows=[];taken=set()

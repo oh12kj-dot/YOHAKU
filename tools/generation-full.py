@@ -7,12 +7,22 @@ def profile(out):
     p=S.profile();g=Path(p['localModels'])/'gemma-4-12b-it-qat-q4_0'
     p.update(generator='TRELLIS.2',photoAnalysisModel=str(g/'gemma-4-12b-it-qat-q4_0.gguf'),photoAnalysisProjector=str(g/'mmproj-gemma-4-12b-it-qat-q4_0.gguf'),photoAnalysisModelRoot=str(g))
     return p
+def listing_note(name):
+    """The app's own reading of the product page (which part a listed height measures), as the app passes it."""
+    path=Path(os.environ['LOCALAPPDATA'])/'Yohaku/ProductCandidates/candidates.yohaku.json'
+    def walk(o):
+        if isinstance(o,dict):
+            if 'alternateConfiguration' in o and ' '.join(str(o.get('name','')).split())==' '.join(name.split()):yield o['alternateConfiguration']
+            for v in o.values():yield from walk(v)
+        elif isinstance(o,list):
+            for v in o:yield from walk(v)
+    return next(walk(json.loads(path.read_text(encoding='utf-8-sig'))),'') if path.exists() else ''
 def job(key,row):
     images=[dict(id=hashlib.md5(f'{key}{i}'.encode()).hexdigest(),url=f'local://{key}/{i}',caption='') for i in range(len(row['photos']))]
     dims=row['row'].get('dims') or row['row']['dimensions'];main=S.MAIN.get(key,0)
     variant=dict(id='v',name=row['row'].get('variant') or '木製',imageUrl=images[main]['url'],images=images)
     return dict(candidateId=str(uuid.UUID(hashlib.md5(key.encode()).hexdigest())),variantId='v',assetId='study-mv-'+hashlib.md5(key.encode()).hexdigest(),seed=42,
-        source=dict(productId='study-'+key,name=row['name'].replace('\r\n',' '),dimensions=dims,variants=[variant],alternateConfiguration='',retrievedAt=''))
+        source=dict(productId='study-'+key,name=row['name'].replace('\r\n',' '),dimensions=dims,variants=[variant],alternateConfiguration=listing_note(row['name']),retrievedAt=''))
 if __name__=='__main__':
     root=Path(sys.argv[1]).resolve();want=sys.argv[2:]
     import multiview_photos,multiview_reconstruction as MR

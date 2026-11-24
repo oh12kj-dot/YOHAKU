@@ -162,7 +162,11 @@ def write_surface(job,out,v,f,inputs,all_photos,status,profile,high,shape_report
     review=[]
     if not shape_report['matchesPhoto']:review.append('生成した形の輪郭が写真と合っていません')
     if shape_report.get('openingsDiffer'):review.append('細い桟やすき間が写真どおりに再現できていません')
-    if not shape_report['proportionsAgree'] and not fit:review.append('縦横の比が掲載寸法と15%以上違う形を、寸法に合わせて伸縮しています')
+    if not shape_report.get('stands',True):review.append('脚や底の一部が床に届いていません')
+    if not shape_report['proportionsAgree'] and not fit:
+        # Which listed measure disagrees, and what the photographed shape would give: it may be a partial measure.
+        gap=np.asarray(shape_report['proportionLogDifference'],float);k=int(np.argmax(np.abs(gap)));size=[source['dimensions'][n] for n in ('widthMm','depthMm','heightMm')][k]
+        review.append(f'掲載の{"幅奥高"[k]}{"" if k==0 else ("行" if k==1 else "さ")}{size/10:.1f}cmに対し、写真から作った形の比では約{size*np.exp(gap[k])/10:.1f}cmです（形は掲載寸法に合わせて伸縮しています）')
     if shape_report['attempts'][shape_report['chosenAttempt']]['mesh']['openEdges']:review.append('形に穴が残っています')
     if not calibrated:review.append('写真の撮影角度を確定できず、模様の位置は推定です')
     if review:summary='【下書き】'+'。'.join(review)+'。 '+summary

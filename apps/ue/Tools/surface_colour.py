@@ -124,9 +124,11 @@ def observed(photo,best,foreground,count):
         out.append(np.median(values[(level>=low)&(level<=high)],axis=0))
     return out
 
-SAME_MATERIAL=20.;SAME_HUE=18.
-def merge_shades(labels,found,seen_colour,kind_list):
-    """One wood in light and in shade is one wood: the generator leaves some shade inside boxes and under tops."""
+SAME_MATERIAL=20.;SAME_HUE=18.;ONE_WOOD_LIGHTNESS=45.;UNSEEN_SHARE=.05
+def merge_shades(labels,found,seen_colour,kind_list,samples=()):
+    """One wood in light and in shade is one wood: the generator leaves some shade inside boxes and under tops. Where the
+    photo answers know a single wood, every wood of its hue is that wood."""
+    one_wood=sum(s['kind']=='wood' for s in samples)==1
     target=list(range(len(found)))
     colours=np.array([c if c is not None else f['rgb'] for c,f in zip(seen_colour,found)],np.float64);L=lab(colours);hue=np.degrees(np.arctan2(L[:,2],L[:,1]));chroma=np.hypot(L[:,1],L[:,2])
     for i in range(1,len(found)):
@@ -134,12 +136,17 @@ def merge_shades(labels,found,seen_colour,kind_list):
             if target[j]!=j or kind_list[i][0]!=kind_list[j][0] or kind_list[i][0] not in ('wood','fabric','leather'):continue
             turn=abs((hue[i]-hue[j]+180)%360-180)
             alike=(turn<SAME_HUE and min(chroma[i],chroma[j])>=6) or max(chroma[i],chroma[j])<6
+            if alike and one_wood and kind_list[i][0]=='wood' and abs(L[i,0]-L[j,0])<ONE_WOOD_LIGHTNESS:target[i]=j;break
             if alike and np.linalg.norm((L[i]-L[j])*np.array([LIGHTNESS,1,1]))<SAME_MATERIAL and abs(L[i,0]-L[j,0])<26:target[i]=j;break
+    # A large neutral area no photo shows (the underside of a wooden top) is the wood around it, not an invented plastic.
+    if kind_list[0][0]=='wood':
+        for i in range(1,len(found)):
+            if target[i]==i and kind_list[i]==('plastic',None) and seen_colour[i] is None and found[i]['share']>=UNSEEN_SHARE:target[i]=0
     keep=[i for i in range(len(found)) if target[i]==i];index=np.array([keep.index(target[i]) for i in range(len(found))])
     merged=labels.copy();merged[labels>=0]=index[labels[labels>=0]]
     for i,j in enumerate(target):
         if i!=j:found[j]['share']+=found[i]['share']
-    return merged,keep
+    return merged,keep,index
 
 def kinds(found,seen_colour,samples,text_kind=None):
     """What each material is made of. Photo answers are matched by colour; the generator's metallic value decides metal."""

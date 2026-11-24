@@ -380,7 +380,7 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
                 else:
                     shown=SC.photo_labels(guide['labels'],positions,valid,lambda p:project(p,camera),zbuffer,max(np.max(dims)*.01/np.min(depth)**2,1e-8),photo[:,:,3]>.8,len(guide['materials']))
                     if shown is not None:
-                        if not texture_only and not any(c is not None for c in guide['observed']):guide['observed']=SC.observed(photo,shown[1],photo[:,:,3]>.8,len(guide['materials']))
+                        if not texture_only and not any(c is not None for c in guide['observed']):guide['observed']=SC.observed(photo,shown[1],photo[:,:,3]>.8,len(guide['materials']));guide['shown']=(photo,shown[1])
                         groups=np.concatenate([groups*shown[0][:,:,k:k+1] for k in range(shown[0].shape[2])],axis=2)
             ratio=photo_detail(photo,EXTRA_DETAIL_SCALE if extra else None,groups)
             # Another photo's white balance must not tint this surface: take only its lightness detail.

@@ -55,6 +55,28 @@ class Normals(unittest.TestCase):
         rng=np.random.default_rng(1);n=rng.normal(size=(16,16,3));n[...,2]=np.abs(n[...,2])+1;n/=np.linalg.norm(n,axis=-1,keepdims=True);flat=np.zeros_like(n);flat[...,2]=1
         np.testing.assert_allclose(SN.combine(n*.5+.5,flat*.5+.5),n*.5+.5,atol=1e-6);np.testing.assert_allclose(SN.combine(flat*.5+.5,n*.5+.5),n*.5+.5,atol=1e-6)
 
+class Choice(unittest.TestCase):
+    def table(self,rear):
+        parts=[trimesh.creation.box((1,.6,.05),trimesh.transformations.translation_matrix((0,0,.7)))]
+        for x in (-.45,.45):
+            for y in (-.25,.25):
+                low=0 if y>0 else rear;parts.append(trimesh.creation.box((.05,.05,.7-low),trimesh.transformations.translation_matrix((x,y,(.7+low)/2))))
+        m=trimesh.util.concatenate(parts);return m.vertices,m.faces
+    def test_a_table_with_rear_legs_in_the_air_does_not_stand(self):
+        self.assertTrue(SG.stands(*self.table(0.))[0]);ok,margin=SG.stands(*self.table(.5));self.assertFalse(ok);self.assertLess(margin,0)
+    def test_a_pedestal_stands(self):
+        m=trimesh.util.concatenate([trimesh.creation.box((.4,.4,.05)),trimesh.creation.box((.05,.05,.7),trimesh.transformations.translation_matrix((0,0,.35))),trimesh.creation.box((.8,.8,.05),trimesh.transformations.translation_matrix((0,0,.7)))])
+        self.assertTrue(SG.stands(m.vertices,m.faces)[0])
+    def merge(self,samples,second,kinds,seen=True):
+        import surface_colour as SC
+        found=[dict(share=.7,rgb=[.36,.2,.1]),dict(share=.3,rgb=second)]
+        return SC.merge_shades(np.array([[0,1]]),found,[np.array([.36,.2,.1]),np.array(second) if seen else None],kinds,samples)[1]
+    def test_one_photographed_wood_joins_its_lit_shade(self):
+        one=[dict(kind='wood')];kinds=[('wood',0),('wood',0)]
+        self.assertEqual(self.merge(one,[.72,.49,.3],kinds),[0]);self.assertEqual(self.merge(one*2,[.72,.49,.3],kinds),[0,1])
+    def test_an_unseen_plain_underside_joins_the_wood_but_a_seen_plastic_stays(self):
+        one=[dict(kind='wood')];kinds=[('wood',0),('plastic',None)]
+        self.assertEqual(self.merge(one,[.5,.5,.5],kinds,False),[0]);self.assertEqual(self.merge(one,[.5,.5,.5],kinds),[0,1])
 class Camera(unittest.TestCase):
     def test_fast_distance_is_exact(self):
         from scipy.ndimage import distance_transform_edt,binary_erosion
