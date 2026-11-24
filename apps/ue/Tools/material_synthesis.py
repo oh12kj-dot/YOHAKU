@@ -681,7 +681,26 @@ def shallow_needed(normals,parts,photographed):
 MINORITY_MARGIN=2.        # ADR-041: the minority must be this many times nearer than the photographed majority
 MINORITY_REACH=.05        # ADR-041: share of the object's size: the far side of a leg is within this
 SHALLOW_KINDS=('wood',)   # planar boards: shallow-view streaks run along the board like its grain
-def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=None,detail_weight=None,observed_low=None,exemplar_views=None,surface_parts=None,colour_override=None,shallow=None,near_occlusion=None,seen_facing=None):
+FINE_TILE=3.;FINE_SHARE=.5
+PLAIN_KINDS=('plastic','other','glass');PLAIN_MAX=1.03
+GAIN_RANGE=(.75,1.35)
+def guided_materials(guide,samples):
+    """The generator's materials, each with the photographed colour and, where one matches, the photo's own sample."""
+    import surface_colour as SC
+    found,observed=guide['materials'],guide['observed'];kinds=SC.kinds(found,observed,samples)
+    guide['labels'],keep=SC.merge_shades(guide['labels'],found,observed,kinds);found,observed,kinds=[[x[i] for i in keep] for x in (found,observed,kinds)];guide.update(materials=found,observed=observed)
+    light=np.array([.2126,.7152,.0722])
+    gains=[float(np.clip((o@light)/max(float(np.asarray(f['rgb'])@light),.02),*GAIN_RANGE)) for f,o in zip(found,observed) if o is not None and float(np.asarray(f['rgb'])@light)>.08]
+    gain=float(np.median(gains)) if gains else 1.;rows=[];taken=set()
+    for f,o,(kind,j) in zip(found,observed,kinds):
+        rgb=np.asarray(o) if o is not None else np.clip(np.asarray(f['rgb'])*gain,0,1)
+        sample=samples[j] if j is not None and j not in taken and samples[j]['samplePixels'] else None
+        if sample is not None:taken.add(j)
+        rows.append(dict(kind=kind,samplePixels=sample['samplePixels'] if sample else [],sampleSha256=sample['sampleSha256'] if sample else '',meanRgb=[float(x) for x in rgb],
+            tileScaleMm=sample['tileScaleMm'] if sample else PARAMETERS[kind][3],status=sample['status'] if sample else 'colour-estimate-insufficient-sample',roughness=f['roughness']))
+    return rows
+
+def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=None,detail_weight=None,observed_low=None,exemplar_views=None,surface_parts=None,colour_override=None,shallow=None,near_occlusion=None,seen_facing=None,guide=None):
     """Transfer MATERIAL IDs from observations; sample synthesized tiles in object space."""
     from scipy.spatial import cKDTree
     from scipy.ndimage import map_coordinates
@@ -689,14 +708,15 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
     path=Path(out)/source['file']
     if hashlib.sha256(path.read_bytes()).hexdigest()!=plan['sourceSha256']:raise ValueError('素材サンプルの出典ハッシュが一致しません。')
     with Image.open(path) as image:rgb=np.asarray(ImageOps.exif_transpose(image).convert('RGB'),np.float32)/255
-    materials=plan['samples'];means=np.array([s['meanRgb'] for s in materials])
+    materials=plan['samples'] if guide is None else guided_materials(guide,plan['samples']);means=np.array([s['meanRgb'] for s in materials])
     assignments=np.zeros(valid.shape,np.int32)
     # Chromaticity and a small luminance term prevent shadow alone changing material identity.
     def features(a):
         l=np.maximum(np.mean(a,axis=-1,keepdims=True),.03)
         return np.concatenate((a/l,np.log(l)*.15),axis=-1)
     region_evidence=[];part_report=None
-    if seen.any():
+    if guide is not None:assignments[valid]=guide['labels'][valid]
+    elif seen.any():
         distances=np.sum((features(observed[seen])[:,None,:]-features(means)[None,:,:])**2,axis=2)
         # Metal/glass is a strong optical claim (mirror-like). When the colour evidence cannot tell such a
         # sample from another one (USM: white panel, frame and glass all sampled at 0.95), it must not win ties.
@@ -757,9 +777,10 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
     colors=np.zeros((*valid.shape,3),np.float32);height=np.zeros(valid.shape,np.float32)
     roughness=np.full(valid.shape,.65,np.float32);metallic=np.zeros(valid.shape,np.float32);sheen=np.zeros(valid.shape,np.float32)
     effective=np.zeros(valid.shape,np.float32)   # photo detail weight after continuation
-    fine_detail=fine_photo_detail(detail,valid,positions) if detail is not None else None
+    fine_detail=fine_photo_detail(detail,valid,positions) if detail is not None and guide is None else None
     counts=[];tiles=[];missed_texels=0;conflict_texels=0;exemplar_reports=[];grain_turns=[]
     from multiview_photos import srgb_to_lab
+    from surface_colour import lit_levels
     def photographed_base(i):
         visible=observed[valid&(assignments==i)&seen&(detail_weight>.5)] if detail is not None else []
         return np.median(visible,axis=0) if len(visible)>=256 else np.asarray(materials[i]['meanRgb'],np.float32)
@@ -774,6 +795,8 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
         return ((hue>MISSED_MATERIAL_DELTA_E*.8)&~(same&(darker>0)))|((darker>MISSED_MATERIAL_DELTA_E)&~same)
     for i,sample in enumerate(materials):
         area=valid&(assignments==i);kind=sample['kind'];rough,metal,bump,scale=PARAMETERS[kind]
+        if guide is not None:rough=float(np.clip((rough+sample['roughness'])/2,.1,.95))
+        if not area.any():continue
         if sample['samplePixels']:
             x0,y0,x1,y1=sample['samplePixels'];patch=rgb[y0:y1,x0:x1]
             digest=hashlib.sha256(np.uint8(np.rint(patch*255)).tobytes()).hexdigest()
@@ -792,7 +815,7 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
             # camera; a top's extra brightness is lighting, which the app adds again.)
             # Shade darkens more texels than highlights brighten: the colour itself is a little above the middle.
             if len(visible)>=256:
-                level=visible@np.array([.2126,.7152,.0722]);low,high=np.quantile(level,BASE_LEVELS);base=np.median(visible[(level>=low)&(level<=high)],axis=0)
+                level=visible@np.array([.2126,.7152,.0722]);low,high=np.quantile(level,lit_levels(level,BASE_LEVELS) if guide is not None else BASE_LEVELS);base=np.median(visible[(level>=low)&(level<=high)],axis=0)
             else:base=np.mean(tile.reshape(-1,3),axis=0)
             # The lighting blur also averages neighbouring materials (dark legs beside fabric), biasing
             # this material's ratio; renormalize so its visible ratio has median 1 per channel.
@@ -820,19 +843,28 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
                 uv[axes==2]=points[axes==2][:,(1,0)];grain_turns.append(kind)
         coords=(uv/tile_scale*np.array([tile.shape[1]-1,tile.shape[0]-1])).T[::-1]
         c=np.stack([map_coordinates(tile[:,:,k],coords,order=1,mode='grid-wrap') for k in range(3)],axis=1)
-        h=(c@np.array([.2126,.7152,.0722])-float(np.mean(tile)))*bump
+        if guide is not None and kind=='wood' and detail is not None:
+            # Unseen wood: the generator's own boards, grain and knots, with the fine pores of the photographed wood.
+            fine=tile@np.array([.2126,.7152,.0722]);fine=fine/np.maximum(gaussian_filter(fine,FINE_TILE,mode='wrap'),.02)
+            fine=map_coordinates(fine,coords,order=1,mode='grid-wrap')
+            c=fit_gamut(np.asarray(base)[None]*guide['grain'][area]*(1+FINE_SHARE*(fine-1))[:,None])
+        h=(c@np.array([.2126,.7152,.0722])-float(np.mean(c@np.array([.2126,.7152,.0722]) if guide is not None and len(c) else tile)))*bump
         if detail is not None:
             # Visible faces: the photographed grain, creases and seams on the material's own colour.
             # The ratio is lighting-normalized, so it adds no baked illumination or background.
             w=detail_weight[area][:,None].copy();d=detail[area]/ratio_median;c_tile=c
+            # A plain surface has no pale pattern of its own: a brightening toward its border is the photo's light.
+            if guide is not None and kind in PLAIN_KINDS:d=np.minimum(d,PLAIN_MAX)
             # Wood only: on fabric and leather the mirrored or copied detail is mostly the light and shade of folds
             # (TRON: pale smears on the seat).
-            if surface_parts is not None and kind in TRANSFER_KINDS:
+            # With the generator's colours these are not needed, and they dragged shade and fittings onto tops and fronts
+            # (SALA, MERAKI, Porto).
+            if guide is None and surface_parts is not None and kind in TRANSFER_KINDS:
                 w,d=through_detail(positions[area],normals[area],surface_parts['map'][area],w,d,colour_override[area] if colour_override is not None else None,fine_detail[area] if fine_detail is not None else None,(clean_photo(observed_low[area],seen[area]) if observed_low is not None else np.ones(int(area.sum()),bool))&(~near_occlusion[area] if near_occlusion is not None else True),exemplar_views['view'][area] if exemplar_views else None)
                 w,d=continue_detail(positions[area],normals[area],surface_parts['map'][area],w,d)
             effective[area]=w[:,0]
             c=c*(1-w)+fit_gamut(base*d)*w
-            if shallow is not None and kind in SHALLOW_KINDS:
+            if guide is None and shallow is not None and kind in SHALLOW_KINDS:
                 # Lightness only: boards, knots and streaks along the surface, over the synthesized fine grain.
                 # Capped: real board/knot detail is subtle (about +-10%); stronger values are stretched edge highlights.
                 g=(np.minimum(shallow['weight'][area],SHALLOW_MAX_WEIGHT)*(1-w[:,0]))[:,None]
@@ -852,7 +884,7 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
                 # photographed colour matches NO identified material, the photo wins. Where it matches ANOTHER
                 # identified material, this texel saw that material through a small registration error (seat
                 # colour on a thin leg); neither its colour nor its photo detail belongs here.
-                missed=confident&far&elsewhere;conflict=confident&far&~elsewhere
+                missed=confident&far&elsewhere&(guide is None);conflict=confident&far&~elsewhere
                 # Other-angle photos differ in exposure and white balance: their raw colour never overrides.
                 if colour_override is not None:missed&=colour_override[area]
                 c[missed]=np.clip(observed[area][missed],0,1);missed_texels+=int(missed.sum())
@@ -882,7 +914,7 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
         data[~valid]=data[nearest[0][~valid],nearest[1][~valid]]
         Image.fromarray(np.uint8(np.rint(np.clip(data[::-1],0,1)*255))).save(Path(out)/(name+'.png'))
     from reconstruction_recipe import atomic_json
-    atomic_json(Path(out)/'material-region-diagnostics.json',dict(regionEvidence=region_evidence,tileSynthesis='overlap-quilting-minimum-cut',photoExemplars=exemplar_reports,photographedColourOverrideTexels=missed_texels,otherMaterialPhotoTexels=conflict_texels,surfaceParts=part_report,horizontalGrainTurned=grain_turns,contrastMatch=match_reports))
+    atomic_json(Path(out)/'material-region-diagnostics.json',dict(regionEvidence=region_evidence,tileSynthesis='overlap-quilting-minimum-cut',photoExemplars=exemplar_reports,photographedColourOverrideTexels=missed_texels,otherMaterialPhotoTexels=conflict_texels,surfaceParts=part_report,horizontalGrainTurned=grain_turns,contrastMatch=match_reports,generatedMaterials=guide and [dict(g,kind=s['kind'],meanRgb=[float(x) for x in s['meanRgb']],sampled=bool(s['samplePixels'])) for g,s in zip(guide['materials'],materials)]))
     return dict(mode=MODE,plan=plan,regions=counts,photoRgbProjected=False,
-        materialAssignment='visible-colour-family-and-nearest-3d-region' if seen.any() else 'dominant-material-estimate',
+        materialAssignment='generated-colour-and-photo-materials' if guide is not None else 'visible-colour-family-and-nearest-3d-region' if seen.any() else 'dominant-material-estimate',
         observedMaterialTexels=int(seen.sum()),inferredMaterialTexels=int(np.sum(valid&~seen)))

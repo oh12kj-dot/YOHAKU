@@ -129,7 +129,8 @@ def photo_detail(photo,scale=None,groups=None):
         for j in range(groups.shape[2]):
             share=groups[:,:,j]*fg
             if share.sum()<200:continue
-            m,known=spread(light,share*(np.abs(light)<.4),max(3.,size*CAST_SHADOW_SCALE))      # a frame or handle is not a shadow;middle+=m*groups[:,:,j]*known;share_sum+=groups[:,:,j]*known
+            # A frame or handle is not a shadow.
+            m,known=spread(light,share*(np.abs(light)<.4),max(3.,size*CAST_SHADOW_SCALE));middle+=m*groups[:,:,j]*known;share_sum+=groups[:,:,j]*known
         ratio=np.clip(ratio*np.exp(-CAST_SHADOW_SHARE*middle/np.maximum(share_sum,1e-3))[:,:,None],.4,1.5)
     inner=distance_transform_edt(fg);fade=np.clip((inner-3)/6,0,1)[:,:,None]
     return np.where(fg[:,:,None],1+(ratio-1)*fade,1.).astype(np.float32)
@@ -215,7 +216,7 @@ def _depth_buffer_reference(px,py,depth,triangles,shape,perspective):
         region[inside]=np.maximum(region[inside],(wa*a[2]+wb*b[2]+wc*c[2])[inside])
     return zbuffer
 
-def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None,register=False):
+def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None,register=False,field=None):
     """register: ADR-043 camera registration. Every photo is fitted to the finished mesh from any side; the shape photo
     prefers the front, and a photo that fits two sides alike is decided by the pattern it shares with the shape photo."""
     assert len(photos)==1 if single_view else len(photos)>=2
@@ -239,6 +240,11 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
     valid=coverage.astype(bool);colors=np.zeros((*coverage.shape,3),np.float32);best=np.zeros(coverage.shape,np.float32);owner=np.full(coverage.shape,-1,np.int32)
     primary=np.zeros(coverage.shape,bool)
     graze_facing=np.zeros(coverage.shape,np.float32);graze_lum=np.ones(coverage.shape,np.float32);graze_colour=np.zeros((*coverage.shape,3),np.float32)
+    guide=None
+    if field is not None and material_plan is not None:
+        import surface_colour as SC
+        extent=float(np.ptp(v,axis=0).max());generated=SC.sample(field,positions,normals,valid,extent);guide_labels,found=SC.materials(generated,positions,valid,extent)
+        guide=dict(labels=guide_labels,materials=found,observed=[None]*len(found),grain=SC.grain(generated,guide_labels,positions,normals,valid,extent))
     camera_reports=[];detail=np.ones((*coverage.shape,3),np.float32);observed_low=np.zeros((*coverage.shape,3),np.float32);registered=np.zeros(coverage.shape,bool)
     near_occlusion=np.zeros(coverage.shape,bool);seen_facing=np.zeros(coverage.shape,np.float32)
     source_xy=np.full((*coverage.shape,2),np.nan,np.float32);source_view=np.full(coverage.shape,-1,np.int32);views=[]
@@ -367,7 +373,16 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         if material_plan is not None:
             # ADR-040: an other-angle photo has its own lighting; its broader light and shade (a shadow cast by a top's
             # overhang) painted a diagonal streak on Porto's panel. From it take only fine detail: grain and joints.
-            ratio=photo_detail(photo,EXTRA_DETAIL_SCALE if extra else None,light_groups(photo,facing_weights(camera,v,triangles,np.asarray(mesh.vertex_normals),photo.shape[:2]),material_plan) if register and camera is not None else None)
+            groups=None
+            if register and camera is not None:
+                groups=facing_weights(camera,v,triangles,np.asarray(mesh.vertex_normals),photo.shape[:2])
+                if guide is None:groups=light_groups(photo,groups,material_plan)
+                else:
+                    shown=SC.photo_labels(guide['labels'],positions,valid,lambda p:project(p,camera),zbuffer,max(np.max(dims)*.01/np.min(depth)**2,1e-8),photo[:,:,3]>.8,len(guide['materials']))
+                    if shown is not None:
+                        if not texture_only and not any(c is not None for c in guide['observed']):guide['observed']=SC.observed(photo,shown[1],photo[:,:,3]>.8,len(guide['materials']))
+                        groups=np.concatenate([groups*shown[0][:,:,k:k+1] for k in range(shown[0].shape[2])],axis=2)
+            ratio=photo_detail(photo,EXTRA_DETAIL_SCALE if extra else None,groups)
             # Another photo's white balance must not tint this surface: take only its lightness detail.
             if extra:ratio=np.repeat(detail_luminance(ratio)[:,:,None],3,axis=2)
             for k in range(3):detail[:,:,k][choose]=map_coordinates(ratio[:,:,k],coords,order=1,mode='constant',cval=1)[choose]
@@ -428,10 +443,12 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         size=float(np.ptp(v,axis=0).max())
         # A seat or top seen too shallowly for its pattern still shows its colour (KAINO's fabric seat became wood).
         shallow_seen=valid&~(best>0)&(graze_facing>=GRAZE_MIN_FACING)
+        if guide is not None:shallow_seen[:]=False
         for a in (colors,observed_low):a[shallow_seen]=graze_colour[shallow_seen]
         best[shallow_seen]=1e-3;mirrored['shallowMaterialOnly']=int(shallow_seen.sum())
         def flat(a):return a.reshape(-1,*a.shape[2:])
         def copy(t,s,fine):
+            if guide is not None:same=flat(guide['labels'])[t]==flat(guide['labels'])[s];t,s=t[same],s[same]
             for a in (colors,observed_low):flat(a)[t]=flat(observed_low)[s]
             if fine:
                 flat(detail)[t]=flat(detail)[s];flat(best)[t]=flat(best)[s]*.9;flat(registered)[t]=flat(registered)[s]
@@ -441,15 +458,18 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         side=np.abs(normals[:,:,1])<.5;known=(best>2e-3)&registered
         t,s=mirror_sources(positions,normals,known&side,valid&~(best>0)&side,1,size);copy(t,s,True);mirrored['frontBack']=len(t)
         # Only for boards (a bed's head and foot): a cabinet's back is not what its doors are made of.
-        t,s=mirror_sources(positions,normals,known,valid&~(best>0)&~side,1,size);thin=thin_boards(positions,normals,valid,t,size)
-        copy(t[thin],s[thin],False);mirrored['frontBackMaterialOnly']=int(thin.sum())
+        t,s=mirror_sources(positions,normals,known,valid&~(best>0)&~side&(guide is None),1,size);thin=thin_boards(positions,normals,valid,t,size)
+        if len(t):copy(t[thin],s[thin],False)
+        mirrored['frontBackMaterialOnly']=int(thin.sum())
     seen=best>0
     if material_plan is not None:
         from material_synthesis import generate_atlas
-        from surface_parts import face_parts,part_map
-        labels,fraction,parts_report=face_parts(v,np.asarray(triangles,np.int64))
-        parts=dict(map=part_map(np.asarray(triangles,np.int64),uv,resolution,labels),fraction=fraction,report=parts_report)
-        synthesis=generate_atlas(positions,normals,valid,colors,seen,material_plan,out,photos,detail=detail,detail_weight=np.clip(best/.2,0,1)*registered,observed_low=observed_low,exemplar_views=dict(xy=source_xy,view=source_view,views=views),surface_parts=parts,colour_override=primary,near_occlusion=near_occlusion,seen_facing=seen_facing,
+        parts=None
+        if guide is None:
+            from surface_parts import face_parts,part_map
+            labels,fraction,parts_report=face_parts(v,np.asarray(triangles,np.int64))
+            parts=dict(map=part_map(np.asarray(triangles,np.int64),uv,resolution,labels),fraction=fraction,report=parts_report)
+        synthesis=generate_atlas(positions,normals,valid,colors,seen,material_plan,out,photos,detail=detail,detail_weight=np.clip(best/.2,0,1)*registered,observed_low=observed_low,exemplar_views=dict(xy=source_xy,view=source_view,views=views),surface_parts=parts,colour_override=primary,near_occlusion=near_occlusion,seen_facing=seen_facing,guide=guide,
             shallow=dict(weight=np.clip((graze_facing-GRAZE_MIN_FACING)/GRAZE_RAMP,0,1)*(graze_facing>0),lightness=graze_lum,colour=graze_colour))
         contributions=[dict(id=p['id'],texels=int(np.sum(owner==i))) for i,p in enumerate(photos)]
         appearance=dict(contributions=contributions,coveredTexels=int(seen.sum()),inferredTexels=int(np.sum(valid&~seen)),

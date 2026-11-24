@@ -429,7 +429,7 @@ bool MaterialSynthesis(const TSharedPtr<FJsonObject> &Manifest, const TSharedPtr
     if (!(*RecipeSynth)->TryGetStringField(TEXT("mode"), SynthMode) || SynthMode != Mode ||
         !(*RecipeSynth)->TryGetBoolField(TEXT("photoRgbProjected"), Projected) || Projected ||
         !(*RecipeSynth)->TryGetStringField(TEXT("materialAssignment"), Assignment) ||
-        (Evidenced ? Assignment != TEXT("verified-region-and-local-detail") : (Assignment != TEXT("visible-colour-family-and-nearest-3d-region") && Assignment != TEXT("dominant-material-estimate"))) ||
+        (Evidenced ? Assignment != TEXT("verified-region-and-local-detail") : (Assignment != TEXT("generated-colour-and-photo-materials") && Assignment != TEXT("visible-colour-family-and-nearest-3d-region") && Assignment != TEXT("dominant-material-estimate"))) ||
         !(*RecipeSynth)->HasTypedField<EJson::Array>(TEXT("regions")) ||
         !(*RecipeSynth)->TryGetNumberField(TEXT("observedMaterialTexels"), Observed) || !FMath::IsFinite(Observed) || Observed < 0 || Observed != FMath::FloorToDouble(Observed) ||
         !(*RecipeSynth)->TryGetNumberField(TEXT("inferredMaterialTexels"), Inferred) || !FMath::IsFinite(Inferred) || Inferred < 0 || Inferred != FMath::FloorToDouble(Inferred) ||

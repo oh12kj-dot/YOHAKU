@@ -23,8 +23,8 @@ if __name__=='__main__':
     summary_file=root/'summary.json'
     for key,row in P.items():
         if want and not any(w.lower() in key.lower() for w in want):continue
-        out=root/key;redo=os.environ.get('SURFACE')=='1' and (out/'raw-shape.npz').exists()
-        if not redo:shutil.rmtree(out,ignore_errors=True)
+        out=root/key;redo=os.environ.get('SURFACE')=='1' and (out/'raw-shape.npz').exists();reshape=os.environ.get('SURFACE')=='2' and (out/'photo-selection.json').exists()
+        if not redo and not reshape:shutil.rmtree(out,ignore_errors=True)
         out.mkdir(parents=True,exist_ok=True);began=time.time();marks=[]
         def status(text,state='running'):marks.append((round(time.time()-began,1),text))
         j=job(key,row);(out/'job.json').write_text(json.dumps(j,ensure_ascii=False),encoding='utf-8')
@@ -36,8 +36,14 @@ if __name__=='__main__':
                 for n in ('material-plan.json',):(out/n).unlink(missing_ok=True)
                 d=np.load(out/'raw-shape.npz');m=json.loads((out/'manifest.json').read_text(encoding='utf-8'));sel=json.loads((out/'photo-selection.json').read_text(encoding='utf-8'))['photos'];inputs=m['inputs']['photos']
                 cut=next((p.get('cutBox') for p in sel if p['id']==inputs[0]['id']),None);t=time.time()
-                a=MR.write_surface(j,out,d['vertices'],d['faces'],inputs,sel,status,prof,(d['highVertices'],d['highFaces']),json.loads((out/'shape-report.json').read_text(encoding='utf-8')),cut)
+                a=MR.write_surface(j,out,d['vertices'],d['faces'],inputs,sel,status,prof,(d['highVertices'],d['highFaces'],dict(points=d['fieldPoints'],values=d['fieldValues'].astype(np.float32)/255)),json.loads((out/'shape-report.json').read_text(encoding='utf-8')),cut)
                 g=json.loads((out/'generation-statistics.json').read_text(encoding='utf-8'));g['appearance']=a;g['timings']['surface']=time.time()-t;(out/'generation-statistics.json').write_text(json.dumps(g),encoding='utf-8')
+            elif reshape:
+                # Shape and surface on the kept photo answers.
+                sel=json.loads((out/'photo-selection.json').read_text(encoding='utf-8'))['photos'];first=json.loads((out/'manifest.json').read_text(encoding='utf-8'))['inputs']['photos'][0]['id']
+                import hashlib as H
+                plan=out/'material-plan.json';m=json.loads(plan.read_text(encoding='utf-8'));m['analysis']['materialSamplingCodeHash']=H.sha256((Path(MR.__file__).parent/'material_synthesis.py').read_bytes()).hexdigest();plan.write_text(json.dumps(m),encoding='utf-8')
+                MR.generate(j,prof,out,status,sel,dict(front=next(p for p in sel if p['id']==first)))
             else:MR.reconstruct(j,prof,out,status)
             error=''
         except Exception:error=traceback.format_exc();print(error,flush=True)

@@ -39,12 +39,14 @@ def finish_surface(v,f,dims,inputs,out,single,status=lambda text:None,source=Non
         atomic_json(out/'shape-squaring.json',dict(squaring,applied=True,planes=squaring.get('planes',[])))
     elif SHAPE_SQUARING:atomic_json(out/'shape-squaring.json',dict(applied=False,reason='upholstered-material',kinds=soft))
     from multiview_texture import bake
+    to_fitted=lambda p:(np.asarray(p)@np.asarray(alignment['rotation'],np.float64)-origin)*scale
+    field=dict(relief[2],points=to_fitted(relief[2]['points'])) if relief is not None else None
     status('写真の形状と素材の領域を照合し、素材テクスチャを適用しています' if material_plan else '写真の撮影角度と遠近を調べ、面ごとに色と表面を再構成しています')
-    textured,f,uv,appearance=bake(v,f,inputs,out,resolution=resolution,single_view=single,alignment=alignment,dimensions=dims,projection_vertices=fitted,fit_mesh=fit_mesh,texture_photos=texture_photos,material_plan=material_plan,side_photos=side_photos if material_plan else None,register=relief is not None)
+    textured,f,uv,appearance=bake(v,f,inputs,out,resolution=resolution,single_view=single,alignment=alignment,dimensions=dims,projection_vertices=fitted,fit_mesh=fit_mesh,texture_photos=texture_photos,material_plan=material_plan,side_photos=side_photos if material_plan else None,register=relief is not None,field=field)
     v,f,uv,colors,removed=clean_surface(textured,f,uv,np.ones(textured.shape))
     if relief is not None:
         status('元の形の細かい凹凸を、表面の画像に移しています')
-        appearance['shapeNormals']=bake_shape_normals(v,f,uv,(np.asarray(relief[0])@np.asarray(alignment['rotation'],np.float64)-origin)*scale,relief[1],out)
+        appearance['shapeNormals']=bake_shape_normals(v,f,uv,to_fitted(relief[0]),relief[1],out)
     return v,f,uv,colors,removed,alignment,appearance
 
 def bake_shape_normals(v,f,uv,high_v,high_f,out):
@@ -99,12 +101,12 @@ def generate(job,profile,out,status,all_photos,chosen):
     prepared,_=normalized_foreground(rgba,512);name='prepared-'+row['id']+'.png';Image.fromarray(np.uint8(prepared*255)).save(out/name)
     inputs=[dict(id=row['id'],url=row['url'],caption=row['caption'],view='front',file=row['file'],sha256=row['sha256'],processedFile=name,
         processedSha256=hashlib.sha256((out/name).read_bytes()).hexdigest(),assessment=row['assessment'])]
-    atomic_json(out/'conditioning.json',dict(version=2,inputs=[dict(id=row['id'],sha256=row['sha256'],view='front')],models={role:MODELS[role]['sha256'] for role in ('segmenter','shape','shapeVae','shapeVision')}))
+    atomic_json(out/'conditioning.json',dict(version=2,inputs=[dict(id=row['id'],sha256=row['sha256'],view='front')],models={role:MODELS[role]['sha256'] for role in ('segmenter','shape','shapeVae','shapeVision','textureVae')}))
     dims=[job['source']['dimensions'][k] for k in ('widthMm','depthMm','heightMm')]
-    v,f,high_v,high_f,report=timed('shape',shape_generation.generate,rgba,profile,dims,out,status)
+    v,f,high_v,high_f,field,report=timed('shape',shape_generation.generate,rgba,profile,dims,out,status)
     atomic_json(out/'shape-report.json',report)
-    np.savez(out/'raw-shape.npz',vertices=v,faces=f,highVertices=high_v.astype(np.float32),highFaces=high_f.astype(np.int32))
-    appearance=timed('surface',write_surface,job,out,v,f,inputs,all_photos,status,profile,(high_v,high_f),report,row.get('cutBox'))
+    np.savez(out/'raw-shape.npz',vertices=v,faces=f,highVertices=high_v.astype(np.float32),highFaces=high_f.astype(np.int32),fieldPoints=field['points'],fieldValues=np.uint8(np.rint(np.clip(field['values'],0,1)*255)))
+    appearance=timed('surface',write_surface,job,out,v,f,inputs,all_photos,status,profile,(high_v,high_f,field),report,row.get('cutBox'))
     if not profile.get('_keepShape'):(out/'raw-shape.npz').unlink()
     atomic_json(out/'generation-statistics.json',dict(seconds=time.perf_counter()-stage_started,timings=timings,shape=report,appearance=appearance))
 
@@ -169,7 +171,7 @@ def write_surface(job,out,v,f,inputs,all_photos,status,profile,high,shape_report
     atomic_json(out/'recipe.json',dict(version=1,generator=generator,checkpointHash=model_hash,sourceRevision=COMFY_REV,reconstructionMode=mode,warning=SINGLE_WARNING,
         photoAnalysis=dict(model=execution['model'],revision=execution['revision'],checkpointHash=execution['checkpointHash'],viewStatus='estimated-unless-explicit-gallery-label',execution=execution),
         photos=all_photos,geometryInputIds=[p['id'] for p in inputs],texture=appearance,conditioningHash=sha('conditioning.json'),
-        alignment=alignment,sources={name:hashlib.sha256((Path(__file__).parent/name).read_bytes()).hexdigest() for name in ['photo_camera.py','mesh_alignment.py','quantized_photo.py','multiview_photos.py','multiview_reconstruction.py','multiview_texture.py','surface_parts.py','comfy_runtime.py','segmentation.py','shape_generation.py','surface_normals.py','mesh_photo_camera.py','material_synthesis.py','multiview_cache.py','texture_baker.py','reconstruction_recipe.py','local-3d-worker.py']}))
+        alignment=alignment,sources={name:hashlib.sha256((Path(__file__).parent/name).read_bytes()).hexdigest() for name in ['photo_camera.py','mesh_alignment.py','quantized_photo.py','multiview_photos.py','multiview_reconstruction.py','multiview_texture.py','surface_parts.py','surface_colour.py','comfy_runtime.py','segmentation.py','shape_generation.py','surface_normals.py','mesh_photo_camera.py','material_synthesis.py','multiview_cache.py','texture_baker.py','reconstruction_recipe.py','local-3d-worker.py']}))
     atomic_json(out/'quality.json',dict(version=1,status='unadopted-study',calibrated=False,reconstructionMode=mode,warning=SINGLE_WARNING,dimensions=dict(status='single-source-unverified',fittedSizeMm=dims.tolist(),officialResearch=dict(status='unverified',summary=summary)),review=review,shape=shape_report,
         geometry=dict(generator=generator,inputViews=[p['view'] for p in inputs],vertices=len(v),triangles=len(f),removedSubthresholdTriangles=removed,alignment=alignment),appearance=appearance))
     manifest=dict(format='yohaku-generated-study',version=MANIFEST_VERSION,id=job['assetId'],name=source['name']+' / '+variant['name']+' / 1方向生成（背面・側面は推定）',candidateId=job['candidateId'],source=source,variantId=variant['id'],imageUrl=variant['imageUrl'],imageHash=sha('source-image.bin'),

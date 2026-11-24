@@ -70,5 +70,14 @@
   "repo": "Comfy-Org/TRELLIS.2",
   "revision": "430a9d09b2416687018c8fe8edced2ad4858a439",
   "file": "clip_vision/dino_v3_vit_l.safetensors"
+ },
+ "textureVae": {
+  "root": "comfy",
+  "path": "models/vae/trellis_2_texture_vae_bf16.safetensors",
+  "bytes": 948461364,
+  "sha256": "714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e",
+  "repo": "Comfy-Org/TRELLIS.2",
+  "revision": "430a9d09b2416687018c8fe8edced2ad4858a439",
+  "file": "vae/trellis_2_texture_vae_bf16.safetensors"
  }
 }

@@ -4,7 +4,7 @@ import time
 import numpy as np
 import comfy_runtime
 GENERATOR='TRELLIS.2';RESOLUTION=512;REMESH=256;MAX_FACES=50000;TARGET_FACES=49000   # closing holes adds a few hundred
-SEEDS=dict(structure=56,shape=42)
+SEEDS=dict(structure=56,shape=42,texture=43)
 # Connected pieces below these shares of the largest piece's surface AND bounding diagonal are cut-out crumbs.
 CRUMB_AREA=.002;CRUMB_SPAN=.06
 SHREDDED=1.9                  # wrapped surface against its bounding box (sound products: 0.3-1.6)
@@ -47,7 +47,8 @@ def without_floor(voxels):
     return out
 
 def trellis(rgba,profile,status=lambda text:None,timings=None,attempt=0):
-    """Raw (vertices, faces) tensors in the model frame (Y up). `attempt` changes the random seeds."""
+    """Raw (vertices, faces) tensors and the colour of the surface voxels, in the model frame (Y up). `attempt` changes
+    the random seeds."""
     timings={} if timings is None else timings
     comfy_runtime.start(profile)
     import torch,nodes,comfy.sd,comfy.utils
@@ -57,12 +58,13 @@ def trellis(rgba,profile,status=lambda text:None,timings=None,attempt=0):
         def load():
             model=comfy.sd.load_diffusion_model(str(comfy_runtime.verified_path(profile,'shape')))
             vae=comfy.sd.VAE(sd=comfy.utils.load_torch_file(str(comfy_runtime.verified_path(profile,'shapeVae'))));vae.throw_exception_if_invalid()
-            return model,vae,clip_vision.load(str(comfy_runtime.verified_path(profile,'shapeVision')))
-        status('形の生成モデルを読み込んでいます');model,vae,vision=_log(timings,'load',load)
+            colour=comfy.sd.VAE(sd=comfy.utils.load_torch_file(str(comfy_runtime.verified_path(profile,'textureVae'))));colour.throw_exception_if_invalid()
+            return model,vae,colour,clip_vision.load(str(comfy_runtime.verified_path(profile,'shapeVision')))
+        status('形の生成モデルを読み込んでいます');model,vae,colour_vae,vision=_log(timings,'load',load)
         interval=lambda start:CS.CFGOverride.execute(model,1.,start,1.).args[0]
         structure_model=MA.ModelSamplingSD3().patch(MA.RescaleCFG().patch(interval(.667),.7)[0],5.)[0]
         shape_model=MA.RescaleCFG().patch(interval(.769),.5)[0]
-        sample=lambda m,seed,steps,p,q,latent:nodes.common_ksampler(m,seed,steps,7.5,'euler','normal',p,q,latent)[0]
+        sample=lambda m,seed,steps,p,q,latent,cfg=7.5:nodes.common_ksampler(m,seed,steps,cfg,'euler','normal',p,q,latent)[0]
         status('写真から立体の形を生成しています')
         p,q=_log(timings,'conditioning',lambda:T2.Trellis2Conditioning.execute(vision,square(rgba)).args)
         s0=_log(timings,'structure',lambda:sample(structure_model,SEEDS['structure']+attempt,12,p,q,T2.EmptyTrellis2LatentStructure.execute(1).args[0]))
@@ -72,12 +74,17 @@ def trellis(rgba,profile,status=lambda text:None,timings=None,attempt=0):
         voxels=type(fine)(torch.nn.functional.max_pool3d(fine.data[:,None],2,2,0)[:,0] if product is None else torch.from_numpy(product)[None].to(fine.data))
         p1,q1,latent=T2.Trellis2ShapeStage.execute(p,q,voxels).args
         s1=_log(timings,'shape',lambda:sample(shape_model,SEEDS['shape']+attempt,20,p1,q1,latent))
-        mesh,_=_log(timings,'shapeDecode',lambda:T2.VaeDecodeShapeTrellis.execute(s1,vae).args)
+        mesh,parts=_log(timings,'shapeDecode',lambda:T2.VaeDecodeShapeTrellis.execute(s1,vae).args)
+        status('立体全体の素材と色を調べています')
+        p2,q2,latent=T2.Trellis2TextureStage.execute(p1,q1,s1).args
+        s2=_log(timings,'colour',lambda:sample(model,SEEDS['texture']+attempt,12,p2,q2,latent,1.))
+        voxels=_log(timings,'colourDecode',lambda:T2.VaeDecodeTextureTrellis.execute(s2,colour_vae,parts).args[0])
+        field=dict(points=((voxels.data[:,-3:].float().cpu()+.5)/RESOLUTION-.5).numpy(),values=voxels.voxel_colors[:,:5].float().cpu().numpy())
         v=mesh.vertices[0].float().cpu();f=mesh.faces[0].long().cpu()
-        del mesh,model,vae,vision,structure_model,shape_model,p,q,p1,q1,latent,s0,s1,voxels
+        del mesh,parts,model,vae,colour_vae,vision,structure_model,shape_model,p,q,p1,q1,p2,q2,latent,s0,s1,s2,voxels
     comfy_runtime.release()
     if len(f)<1000 or not bool(torch.isfinite(v).all()):raise ValueError('形の生成結果が空です。')
-    return v,f
+    return v,f,field
 
 def pieces(v,f):
     """Connected component id per face and, per component, its surface area and bounding diagonal."""
@@ -188,26 +195,61 @@ def rotate(v,turn):
     c,s=[(1,0),(0,1),(-1,0),(0,-1)][turn%4];v=np.asarray(v)
     return np.column_stack([v[:,0]*c-v[:,1]*s,v[:,0]*s+v[:,1]*c,v[:,2]])
 
+BACK_GRID=256;BACK_RELIEF=.0025;BACK_JUMP=.06;BACK_RIM=5;BACK_NEAR=4
+BACK_SHARE=.1;BACK_REPEATS=.6;BACK_INNER=.05;BACK_IOU=.03
+def back_relief(v,f):
+    """How much of the rear surface carries relief, and how much of that repeats relief of the front at the same place
+    (a back generated as a second front, with its drawers and knobs). Editor frame, front toward +Y."""
+    from scipy.ndimage import binary_dilation,binary_erosion,gaussian_filter
+    v=np.asarray(v,np.float64);rng=np.random.default_rng(0);a,b,c=v[f[:,0]],v[f[:,1]],v[f[:,2]];area=np.linalg.norm(np.cross(b-a,c-a),axis=1);i=rng.choice(len(f),2000000,p=area/area.sum())
+    r=rng.random((len(i),2));q=np.sqrt(r[:,:1]);p=a[i]*(1-q)+b[i]*(q*(1-r[:,1:]))+c[i]*(q*r[:,1:])
+    low=v.min(0);size=float(max(np.ptp(v[:,0]),np.ptp(v[:,2])));pitch=size/BACK_GRID;nx,nz=[int(np.ceil(np.ptp(v[:,k])/pitch))+1 for k in (0,2)]
+    i=((p[:,0]-low[0])/pitch).astype(int).clip(0,nx-1)*nz+((p[:,2]-low[2])/pitch).astype(int).clip(0,nz-1)
+    back=np.full(nx*nz,np.inf);front=-back;np.minimum.at(back,i,p[:,1]);np.maximum.at(front,i,p[:,1])
+    def relief(level):
+        known=np.isfinite(level);level=np.where(known,level/size,0.);jump=np.zeros(known.shape,bool)
+        for axis in (0,1):
+            d=np.abs(np.diff(level,axis=axis))>BACK_JUMP;one,two=[slice(None)]*2,[slice(None)]*2;one[axis]=slice(None,-1);two[axis]=slice(1,None);jump[tuple(one)]|=d;jump[tuple(two)]|=d
+        inner=binary_erosion(known,iterations=BACK_RIM)&~binary_dilation(jump|~known,iterations=BACK_RIM)
+        weight=(known&~jump).astype(float);smooth=gaussian_filter(level*weight,4)/np.maximum(gaussian_filter(weight,4),1e-6)
+        return (np.abs(level-smooth)>BACK_RELIEF)&inner,inner
+    rb,ib=relief(back.reshape(nx,nz));rf,fi=relief(front.reshape(nx,nz));both=ib&fi;marked=rb&both
+    share=float(marked.sum()/max(1,both.sum()));repeats=float((marked&binary_dilation(rf,iterations=BACK_NEAR)).sum()/max(1,marked.sum()))
+    return dict(share=round(share,4),repeats=round(repeats,3),inner=round(float(ib.mean()),4),copied=bool(share>=BACK_SHARE and repeats>=BACK_REPEATS and ib.mean()>=BACK_INNER))
+
+def is_soft(out):
+    """Upholstery has seams and folds on every side; only hard furniture is checked for a copied front."""
+    import json
+    from pathlib import Path
+    plan=Path(out)/'material-plan.json'
+    return plan.exists() and any(s['kind'] in ('fabric','leather') for s in json.loads(plan.read_text(encoding='utf-8'))['samples'])
+
 def generate(rgba,profile,dims,out,status=lambda text:None):
-    """(vertices, faces, high vertices, high faces, report) in the editor frame, front toward +Y, one common scale."""
+    """(vertices, faces, high vertices, high faces, colour field, report) in the editor frame, front toward +Y, one common
+    scale."""
     from mesh_photo_camera import fit_mesh
     from photo_preparation import normalized_foreground
-    photo,_=normalized_foreground(rgba,1024);tries=[];best=None
+    photo,_=normalized_foreground(rgba,1024);tries=[];best=None;soft=is_soft(out)
     for attempt in range(ATTEMPTS):
-        timings={};raw_v,raw_f=trellis(rgba,profile,status,timings,attempt)
+        timings={};raw_v,raw_f,field=trellis(rgba,profile,status,timings,attempt)
         status('形の表面を整えています');rv,rf,mesh_report=rebuild(raw_v,raw_f,timings);low_v,low_f=to_editor(rv,rf)
         pose=_log(timings,'camera',lambda:fit_mesh(photo,upright(low_v),low_f,azimuth_limit=180,prefer_near=True,accept_outer=True))
         iou=float(pose.get('fullMeshSilhouetteIoU') or pose.get('metrics',{}).get('iou') or 0)
         tries.append(dict(attempt=attempt,accepted=bool(pose['accepted']),reason=pose['reason'],iou=round(iou,4),azimuthDegrees=pose.get('azimuthDegrees'),timings=timings,mesh=mesh_report))
         fits=bool(pose['accepted']) and not pose.get('openingsDiffer');rank=(fits,bool(pose['accepted']),iou)
-        if best is None or rank>best[0]:best=(rank,raw_v,raw_f,low_v,low_f,pose,attempt)
-        if fits and iou>=min(GOOD_IOU,pose.get('iouFloor',1)+.04):break
-        if attempt+1<ATTEMPTS:status('形が写真と合わないため、別の候補を生成しています')
-    _,raw_v,raw_f,low_v,low_f,pose,attempt=best
+        back=dict(copied=False) if soft else _log(timings,'back',lambda:back_relief(rotate(low_v,turns(pose.get('azimuthDegrees',0.),np.ptp(low_v,axis=0),dims)),low_f));tries[-1]['back']=back
+        good=fits and iou>=min(GOOD_IOU,pose.get('iouFloor',1)+.04)
+        # Between shapes that both match the photo, the one whose back repeats the front least.
+        both=best is not None and fits and best[0][0];close=both and iou>best[0][2]-BACK_IOU and best[0][2]>iou-BACK_IOU
+        better=best is None or (back.get('share',0)<best_back.get('share',0) if close and best_back['copied'] else rank>best[0])
+        if better:best_back=back;best_good=good;best=(rank,raw_v,raw_f,field,low_v,low_f,pose,attempt)
+        if best_good and not best_back['copied']:break
+        if attempt+1<ATTEMPTS:status('背面が正面と同じ形になったため、別の候補を生成しています' if best_good else '形が写真と合わないため、別の候補を生成しています')
+    _,raw_v,raw_f,field,low_v,low_f,pose,attempt=best
     high_v,high_f=to_editor(raw_v.numpy(),raw_f.numpy())
-    span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);span=np.ptp(low_v,axis=0)
+    span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);field=dict(field,points=rotate(field['points'][:,[0,2,1]],turn).astype(np.float32));span=np.ptp(low_v,axis=0)
     ratio=np.log(span/np.asarray(dims,float));ratio-=np.median(ratio)
-    report=dict(generator=GENERATOR,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,attempts=tries,quarterTurns=turn,
+    report=dict(generator=GENERATOR,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,backMayRepeatFront=bool(best_back['copied']),attempts=tries,quarterTurns=turn,
         matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),photoIoU=round(best[0][2],4),photoReason=pose['reason'],
         proportionLogDifference=np.round(ratio,3).tolist(),proportionsAgree=bool(np.abs(ratio).max()<=PROPORTION_LIMIT))
-    return low_v,low_f,high_v,high_f,report
+    return low_v,low_f,high_v,high_f,field,report
