@@ -4,6 +4,7 @@ Baked in the app's own frame: position-welded area normals and UV tangents (Gene
 import numpy as np
 BAKE_SCALE=2          # baked at twice the map size, despeckled there, then averaged down
 MEDIAN=5              # texels at the baked size; removes the generator's isolated speckles, keeps lines
+WIDE=9                 # texels of the finished map
 STEEP=.72             # encoded z: more than about 64 degrees from the surface
 CAGE=.005             # search distance, share of the bounding diagonal
 
@@ -47,12 +48,12 @@ def bake(v,f,uv,high_v,high_f,resolution,timings=None):
         image=MP._bake_normal_map(hv,hf,hn,v,np.ascontiguousarray(lf).astype(np.uint32),uv,torch.as_tensor(n,dtype=torch.float32),torch.as_tensor(np.column_stack([t,sign]),dtype=torch.float32),size,cage_distance=CAGE,ignore_backfaces=True)
     del hv,hf,hn;mm.soft_empty_cache()
     image=np.asarray(image,np.float32);image=np.stack([median_filter(image[...,k],MEDIAN) for k in range(3)],-1)
+    image=image.reshape(resolution,BAKE_SCALE,resolution,BAKE_SCALE,3).mean((1,3))
     # Gaps in the generator's surface (between slats) bake as dark dashes: a normal this far over is not relief.
     steep=image[...,2]<STEEP
     if steep.any():
-        wide=np.stack([median_filter(image[...,k],MEDIAN*3) for k in range(3)],-1);image[steep]=wide[steep]
+        wide=np.stack([median_filter(image[...,k],WIDE) for k in range(3)],-1);image[steep]=wide[steep]
         steep=image[...,2]<STEEP;image[steep]=[.5,.5,1.]
-    image=image.reshape(resolution,BAKE_SCALE,resolution,BAKE_SCALE,3).mean((1,3))
     vector=image*2-1;vector/=np.maximum(np.linalg.norm(vector,axis=-1,keepdims=True),1e-6)
     report=dict(bakeResolution=size,resolution=resolution,median=MEDIAN,seconds=round(time.perf_counter()-began,1),meanTiltDegrees=round(float(np.degrees(np.arccos(np.clip(vector[...,2],-1,1))).mean()),2))
     if timings is not None:timings['normalMap']=report['seconds']

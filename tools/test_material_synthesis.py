@@ -126,6 +126,14 @@ class Families(unittest.TestCase):
   self.assertEqual(kinds(('other',(.96,.96,.96)),('fabric',(.97,.97,.97))),['fabric'])          # a white mattress
   self.assertEqual(kinds(('wood',(.66,.61,.55)),('fabric',(.69,.64,.57))),['fabric'])            # a wood box drawn on beige cloth
   self.assertEqual(kinds(('wood',(.75,.63,.45)),('fabric',(.85,.84,.82))),['wood','fabric'])     # a chair with a cloth seat
+  weak=dict(self.sample('other',(.83,.78,.73)),relabelled='x');strong=dict(self.sample('fabric',(.87,.85,.84)),samplePixels=[0,0,9,9])
+  self.assertEqual([s['kind'] for s in merge_same_colour([weak,strong],[])],['fabric'])          # a colour-only leftover
+ def test_doubtful_texels_follow_their_surroundings(self):
+  from material_synthesis import settle_doubtful
+  rng=np.random.default_rng(2);points=rng.uniform(0,100,(4000,3));points[:,2]=0;centres=np.array([[0.,0],[1,0]]);left=points[:,0]<50
+  value=np.where(left,0,1.)[:,None]*np.array([[1.,0]]);odd=left&(points[:,0]>20)&(points[:,0]<30)&(points[:,1]>40)&(points[:,1]<50);value[odd]=[.52,0]
+  distances=np.sum((value[:,None]-centres[None])**2,axis=2);labels=np.argmin(distances,1);self.assertEqual(labels[odd].mean(),1)
+  settled=settle_doubtful(labels,distances,points,centres);self.assertEqual(settled[odd].mean(),0);self.assertTrue((settled[~odd]==labels[~odd]).all())
  def test_black_legs_are_found_but_shadow_is_not(self):
   from material_synthesis import add_dark_parts
   rgb=np.full((100,100,3),[.91,.85,.74],np.float32);fg=np.ones((100,100),bool);cream=[self.sample('fabric',(.91,.85,.74))]

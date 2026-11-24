@@ -93,7 +93,7 @@ def generate(job,profile,out,status,all_photos,chosen):
     import segmentation,shape_generation
     row=chosen['front']
     from material_synthesis import prepare
-    timed('material',prepare,job,profile,out,row,status)
+    if not (out/'material-plan.json').exists():timed('material',prepare,job,profile,out,row,status)
     with Image.open(out/row['file']) as image:rgba,_=cutout(ImageOps.exif_transpose(image).convert('RGB'),profile,row.get('cutBox'))
     segmentation.release()
     prepared,_=normalized_foreground(rgba,512);name='prepared-'+row['id']+'.png';Image.fromarray(np.uint8(prepared*255)).save(out/name)

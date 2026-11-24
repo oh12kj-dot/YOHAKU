@@ -218,10 +218,14 @@ def collect(job,profile,out,status):
         # Other furniture can be joined to the cut-out of a staged photo: the AI's box limits it to the product.
         status('切り抜く範囲を確認しています')
         q=ask([photo(out/chosen['file'])],title+BOX_PROMPT,BOX_SCHEMA,'box')['bbox']
-      w,h=photo(out/chosen['file']).size;box=[q[1]*w/1000,q[0]*h/1000,q[3]*w/1000,q[2]*h/1000]
-      chosen['productBox']=[round(x) for x in box]
-      overlap=box_overlap(chosen['foregroundReview']['bounds'],box) if box[2]-box[0]>16 and box[3]-box[1]>16 else 1.
-      chosen['boxOverlap']=round(overlap,3)
+        w,h=photo(out/chosen['file']).size;box=[q[1]*w/1000,q[0]*h/1000,q[3]*w/1000,q[2]*h/1000]
+        chosen['productBox']=[round(x) for x in box]
+        overlap=box_overlap(chosen['foregroundReview']['bounds'],box) if box[2]-box[0]>16 and box[3]-box[1]>16 else 1.
+        chosen['boxOverlap']=round(overlap,3)
+        if overlap>=BOX_AGREEMENT:
+            # The same running model answers the material question (its cut-out is already in memory).
+            from material_synthesis import prepare
+            prepare(job,dict(profile,_analyzer=analyzer),out,chosen,status)
       if overlap<BOX_AGREEMENT:
         facts=review(chosen,chosen['productBox']);segmentation.release()
         if facts is not None and box_overlap(facts['bounds'],box)>overlap:chosen.update(cutBox=chosen['productBox'],foregroundReview=facts)

@@ -257,6 +257,37 @@ def add_missing_families(samples,rgb,alpha,job,rejected):
     rejected.append(dict(kind=kind,reason='added: photographed colour family missing from the material answer',share=round(float(far.mean()),3)))
     return samples
 
+SAME_CELL=.012;SAME_REACH=.15;SAME_VOTES=48;SAME_SHARE=.8
+def same_surface(labels,points,normals,known_points,known_normals,known_labels,size,count):
+    """Unseen texels whose photographed neighbours on the same smooth surface nearly all show one material take it: the
+    back of a cushion beside a wooden backrest stays cloth although the wood is nearer."""
+    from scipy.spatial import cKDTree
+    if count<2 or len(known_labels)<500 or not len(labels):return labels
+    step=max(1,len(known_labels)//150000);kp,kn,kl=known_points[::step],known_normals[::step],known_labels[::step]
+    cell=np.column_stack([np.floor(points/(SAME_CELL*size)).astype(np.int64),np.rint(normals).astype(np.int64)])
+    _,first,inverse=np.unique(cell,axis=0,return_index=True,return_inverse=True);inverse=inverse.ravel()
+    distance,near=cKDTree(kp).query(points[first],k=SAME_VOTES*2,workers=-1,distance_upper_bound=SAME_REACH*size)
+    ok=np.isfinite(distance);near=np.where(ok,near,0);ok&=np.einsum('ij,ikj->ik',normals[first],kn[near])>.6
+    votes=np.zeros((len(first),count),np.int32);row,col=np.where(ok);np.add.at(votes,(row,kl[near[row,col]]),1)
+    total=votes.sum(1);best=np.argmax(votes,axis=1);sure=(total>=SAME_VOTES//2)&(votes[np.arange(len(first)),best]>=SAME_SHARE*total)
+    out=labels.copy();take=sure[inverse];out[take]=best[inverse][take];return out
+
+DOUBT_SHARE=.3;DOUBT_REACH=.06;DOUBT_VOTES=12
+def settle_doubtful(labels,distances,points,centres):
+    """A texel whose colour lies between two materials (the shaded rim of a pale seat beside oak) takes the material of
+    the clear texels around it instead of deciding alone."""
+    from scipy.spatial import cKDTree
+    if distances.shape[1]<2 or len(labels)<100:return labels
+    order=np.argsort(distances,axis=1)[:,:2];rows=np.arange(len(labels));margin=distances[rows,order[:,1]]-distances[rows,order[:,0]]
+    apart=np.sum((centres[order[:,0]]-centres[order[:,1]])**2,axis=1);clear=margin>DOUBT_SHARE*np.maximum(apart,1e-6)
+    doubtful=np.flatnonzero(~clear)
+    if not len(doubtful) or clear.sum()<100:return labels
+    source=np.flatnonzero(clear);source=source[::max(1,len(source)//200000)];reach=DOUBT_REACH*float(np.max(np.ptp(points,axis=0)))
+    distance,near=cKDTree(points[source]).query(points[doubtful],k=DOUBT_VOTES,workers=-1,distance_upper_bound=reach)
+    ok=np.isfinite(distance);votes=np.zeros((len(doubtful),distances.shape[1]),np.int32);near=np.where(ok,near,0)
+    for k in range(DOUBT_VOTES):np.add.at(votes,(np.flatnonzero(ok[:,k]),labels[source[near[ok[:,k],k]]]),1)
+    out=labels.copy();some=votes.sum(1)>=DOUBT_VOTES//2;out[doubtful[some]]=np.argmax(votes[some],axis=1);return out
+
 SAME_COLOUR=8.      # CIELAB: two samples this close cannot be told apart on the surface
 def merge_same_colour(samples,rejected):
     """Two kinds sampled from one surface (a white mattress as 'fabric' and 'other', a wood box drawn on beige cloth)
@@ -264,9 +295,12 @@ def merge_same_colour(samples,rejected):
     from multiview_photos import srgb_to_lab
     lab=lambda s:srgb_to_lab(np.asarray(s['meanRgb'],np.float64)[None])[0]
     def doubt(s):return (s['kind']=='other')*4+(s['kind']=='wood' and np.hypot(*lab(s)[1:])<NEUTRAL_CHROMA['wood']*1.6)*2+samples.index(s)*.01
+    # A colour without a texture patch, from an answered box too narrow to sample, is the weakest evidence (KAINO: a wood
+    # frame's box that caught a pale edge). A part found by its colour ('added') is not.
+    weak=lambda s:not s['samplePixels'] and not s.get('added')
     kept=[]
-    for s in sorted(samples,key=doubt):
-        twin=next((o for o in kept if np.linalg.norm(lab(o)-lab(s))<SAME_COLOUR),None)
+    for s in sorted(samples,key=lambda s:doubt(s)+weak(s)*8):
+        twin=next((o for o in kept if np.linalg.norm(lab(o)-lab(s))<SAME_COLOUR*(2 if weak(s) and not weak(o) else 1)),None)
         if twin is None:kept.append(s)
         else:rejected.append(dict(kind=s['kind'],reason='same-colour-as-'+twin['kind']))
     return [s for s in samples if any(s is k for k in kept)]
@@ -323,10 +357,13 @@ def prepare(job,profile,out,photo,status):
     rejected=[];samples=[];failures=[]
     # A second, lighter attempt (smaller image, default image tokens) survives transient GPU memory pressure from
     # the open app, which stalled the first request beyond its timeout (Coccole, PSF).
+    from contextlib import nullcontext
     for attempt,(edge,tokens) in enumerate(MATERIAL_ATTEMPTS):
-        analyzer=Analyzer(dict(p,photoAnalysisImageEdge=edge),analysis_dir,image_tokens=tokens)
+        # The photo questions' running model is asked first; a fresh one only if that fails.
+        running=profile.get('_analyzer') if attempt==0 else None
+        analyzer=running or Analyzer(dict(p,photoAnalysisImageEdge=edge),analysis_dir,image_tokens=tokens)
         try:
-            with analyzer:
+            with nullcontext() if running else analyzer:
                 # Four materials with boxes need ~200 tokens; the 180 default truncated multi-material answers
                 # and turned the whole product into a colour-only 'other' material.
                 analysis=analyzer.ask([image],prompt,sample_schema,max_tokens=MATERIAL_ANSWER_TOKENS)
@@ -668,6 +705,7 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
         confident=np.min(distances,axis=1)<.12
         dominant=int(np.argmax(np.bincount(labels[confident],minlength=len(materials)))) if confident.any() else 0
         labels[~confident]=dominant
+        labels=settle_doubtful(labels,distances,positions[seen],features(means))
         assignments[seen]=labels
         votes=np.zeros(valid.shape,bool);votes[seen]=confident
         if np.any(valid&~seen):
@@ -706,6 +744,8 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
                 if high-low<total_height*.5:
                     outside=(positions[:,:,2]<low-total_height*.04)|(positions[:,:,2]>high+total_height*.04)
                     assignments[valid&~seen&outside&(assignments==i)]=dominant
+            hidden=valid&~votes
+            assignments[hidden]=same_surface(assignments[hidden],positions[hidden],normals[hidden],positions[votes],normals[votes],assignments[votes],float(np.max(np.ptp(positions[valid],axis=0))),len(materials))
         if surface_parts is not None:
             from surface_parts import regularize,transfer_within_parts
             moved=transfer_within_parts(assignments,votes&valid,valid,positions,surface_parts['map'],surface_parts['fraction'])
