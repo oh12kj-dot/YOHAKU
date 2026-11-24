@@ -758,6 +758,89 @@ TSharedRef<SWidget> TextFurnitureMenu(TWeakObjectPtr<ARoomController> C)
     })];
     return SNew(SBox).WidthOverride(450)[MenuSurface(SNew(SBox).Padding(8)[M])];
 }
+TSharedRef<SWidget> PlacedFurnitureMenu(TWeakObjectPtr<ARoomController> C)
+{
+    auto Box = SNew(SVerticalBox);
+    Box->AddSlot().AutoHeight().Padding(6)[Text(TEXT("配置済み家具と価格"), 13)];
+    Box->AddSlot().AutoHeight().Padding(6, 2, 6, 8)[SNew(STextBlock).Font(YohakuUI::Font(13, true))
+        .ColorAndOpacity(Ink).Text_Lambda([C]() {
+            if (!C.IsValid()) return FText::GetEmpty();
+            int64 Total = 0;
+            int32 Missing = 0;
+            for (const auto &Item : C->Document.Get().Items)
+                if (Item.PriceYen < 0) ++Missing;
+                else Total += Item.PriceYen;
+            const FText Amount = FText::AsNumber(Total);
+            if (Missing)
+                return FText::Format(NSLOCTEXT("Yohaku", "PartialFurnitureTotal", "入力済み {0}円（未入力 {1}点）"),
+                                     Amount, FText::AsNumber(Missing));
+            return FText::Format(NSLOCTEXT("Yohaku", "FurnitureTotal", "合計 {0}円"), Amount);
+        })];
+    Box->AddSlot().AutoHeight().Padding(6, 0, 6, 6)[Text(TEXT("1点ごとの価格（円）を入力し、Enterで確定"), 10)];
+    if (C.IsValid())
+    {
+        const auto &Scene = C->Document.Get();
+        if (Scene.Items.IsEmpty())
+            Box->AddSlot().AutoHeight().Padding(6)[Text(TEXT("配置済みの家具はありません"), 11)];
+        for (const auto &Item : Scene.Items)
+        {
+            const auto *Asset = Scene.Asset(Item.AssetId);
+            const auto *Room = Scene.Room(Item.RoomId);
+            if (!Asset || !Room) continue;
+            const FString Name = Asset->VariantName.IsEmpty() ? Asset->Name : Asset->Name + TEXT(" / ") + Asset->VariantName;
+            Box->AddSlot().AutoHeight().Padding(6, 4)[
+                SNew(SHorizontalBox) +
+                SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(0, 0, 8, 0)[
+                    SNew(STextBlock).Font(YohakuUI::Font(11)).ColorAndOpacity(Ink).AutoWrapText(true)
+                    .Text(FText::FromString(Name + TEXT("  ·  ") + Room->Name))] +
+                SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[
+                    SNew(SBox).WidthOverride(104)[SNew(SEditableTextBox).Style(&EditorTextBoxStyle())
+                    .HintText(FText::FromString(TEXT("未入力")))
+                    .SelectAllTextWhenFocused(true)
+                    .Text_Lambda([C, Id = Item.Id]() {
+                        if (!C.IsValid()) return FText::GetEmpty();
+                        const auto *Live = C->Document.Get().Items.FindByPredicate([&](const auto &I) { return I.Id == Id; });
+                        return Live && Live->PriceYen >= 0 ? FText::AsNumber(Live->PriceYen) : FText::GetEmpty();
+                    })
+                    .OnTextCommitted_Lambda([C, Id = Item.Id](const FText &Value, ETextCommit::Type Commit) {
+                        if (C.IsValid() && Commit == ETextCommit::OnEnter) C->SetFurniturePrice(Id, Value.ToString());
+                    })]]];
+        }
+    }
+    return SNew(SBox).WidthOverride(400).MaxDesiredHeight(440)[MenuSurface(SNew(SScrollBox) + SScrollBox::Slot()[Box])];
+}
+
+TSharedRef<SWidget> PlanningToolsMenu(TWeakObjectPtr<ARoomController> C)
+{
+    auto Box = SNew(SVerticalBox);
+    Box->AddSlot().AutoHeight().Padding(2)[Button(TEXT("2点メジャー"), [C]() {
+        if (C.IsValid()) C->SetTool(ERoomTool::Measure);
+        FSlateApplication::Get().DismissAllMenus();
+    }, TEXT("床・壁・家具の2点をクリックして測ります"))];
+    Box->AddSlot().AutoHeight().Padding(4)[Text(TEXT("Ctrl＋クリックで家具を選択・解除"), 11)];
+    Box->AddSlot().AutoHeight().Padding(4, 0, 4, 4)[Text(TEXT("選択済みの家具からドラッグしてまとめて移動"), 10)];
+    const int32 Count = C.IsValid() ? C->FurnitureSelection.Num() : 0;
+    if (Count >= 2)
+    {
+        Box->AddSlot().AutoHeight().Padding(4, 8, 4, 2)[Text(
+            FString::Printf(TEXT("%d点を選択中 · 最初の家具を基準に揃える"), Count), 10)];
+        const TCHAR *Horizontal[] = {TEXT("右端"), TEXT("横の中心"), TEXT("左端")};
+        const TCHAR *Depth[] = {TEXT("手前側"), TEXT("奥行の中心"), TEXT("奥側")};
+        for (bool bAlongX : {true, false})
+        {
+            auto Row = SNew(SHorizontalBox);
+            for (int32 Anchor = -1; Anchor <= 1; ++Anchor)
+                Row->AddSlot().FillWidth(1).Padding(2)[Button(
+                    (bAlongX ? Horizontal : Depth)[Anchor + 1], [C, bAlongX, Anchor]() {
+                        if (C.IsValid()) C->AlignFurniture(bAlongX, Anchor);
+                        FSlateApplication::Get().DismissAllMenus();
+                    }, TEXT("真上視点の向きを基準に揃えます"))];
+            Box->AddSlot().AutoHeight()[Row];
+        }
+    }
+    return MenuBox(Box);
+}
+
 TSharedRef<SWidget> ViewMenu(TWeakObjectPtr<ARoomController> C)
 {
     auto M = SNew(SVerticalBox);
@@ -890,6 +973,8 @@ void SRoomEditor::Construct(const FArguments &Args)
             FSlateApplication::Get().DismissAllMenus();
             if (C.IsValid()) C->NewLayout(true);
         }, TEXT("今のレイアウトを保存してから、同じ部屋・壁・ドア・窓・柱・照明で、家具のない新しいレイアウトを作ります"))];
+        M->AddSlot().AutoHeight().Padding(2)[Menu([]() { return FString(TEXT("配置済み家具と価格")); },
+            [C]() { return PlacedFurnitureMenu(C); })];
         M->AddSlot().AutoHeight().Padding(4, 10, 4, 2)[Text(TEXT("レイアウトを切り替える"), 10)];
         for (const auto &S : Yohaku::FLayoutStorage::List())
         {
@@ -915,7 +1000,7 @@ void SRoomEditor::Construct(const FArguments &Args)
     // ---- Top right: global tools, camera, display.
     auto Right = SNew(SHorizontalBox);
     auto Tool = [C](ERoomTool T) { return [C, T]() { return C.IsValid() && C->Tool == T; }; };
-    Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("cursor"), TEXT("選択（H / Esc）\n家具をクリックして持つ・左クリックで置く・右クリックで回転"),
+    Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("cursor"), TEXT("選択（H / Esc）\n家具をクリックして持つ・右クリックで回転\nCtrl＋クリックで家具を複数選択"),
         [C]() { if (C.IsValid()) C->ClearSelection(); },
         [this, C]() { return C.IsValid() && C->Tool == ERoomTool::Select && !bShowWarnings; })];
     Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("dropper"), TEXT("同じものを選ぶ（E）\n家具・床・壁をクリックして同じものを持つ"),
@@ -924,6 +1009,8 @@ void SRoomEditor::Construct(const FArguments &Args)
         [C]() { if (C.IsValid()) C->SetTool(ERoomTool::EraseWall); }, Tool(ERoomTool::EraseWall))];
     Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("checklist"), TEXT("配置を確認\n干渉候補と通路幅のチェック"),
         [this]() { bShowWarnings = !bShowWarnings; }, [this]() { return bShowWarnings; })];
+    Right->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(3, 0)[Menu([]() { return FString(TEXT("配置ツール")); },
+        [C]() { return PlanningToolsMenu(C); })];
     Right->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0)[Separator()];
     Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("overview"), TEXT("俯瞰で全体を見る"), [C]() { if (C.IsValid()) C->View(0); })];
     Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("top"), TEXT("真上から見る（平面図）"), [C]() { if (C.IsValid()) C->View(1); })];
@@ -2191,12 +2278,13 @@ int32 SRoomEditor::OnPaint(const FPaintArgs &Args, const FGeometry &Geometry, co
             Draw(Yohaku::ColumnFootprint(Column), Accent, true);
         }
         const auto &Architecture = C->WallPreview.IsSet() ? C->WallPreview.GetValue() : C->Document.Get();
+        const bool bShowChangedLengths = C->Tool == ERoomTool::MoveWall && C->IsMovingWall() && C->WallPreview.IsSet();
         for (const auto &W : Yohaku::Walls(Architecture))
             if (W.Id == C->SelectedWall || C->Tool == ERoomTool::MoveWall)
             {
-                if (W.Id == C->SelectedWall)
-                    Draw({W.A, W.B},
-                         C->bWallPreviewValid || !C->WallPreview.IsSet() ? Accent : FLinearColor(.9f, .25f, .2f));
+                const double Length = (W.B - W.A).Size();
+                if (W.Id == C->SelectedWall && !bShowChangedLengths)
+                    Draw({W.A, W.B}, Accent);
                 FVector2f Q;
                 if (C->Tool == ERoomTool::MoveWall && Project(W.A, Q))
                     FSlateDrawElement::MakeBox(
@@ -2209,14 +2297,67 @@ int32 SRoomEditor::OnPaint(const FPaintArgs &Args, const FGeometry &Geometry, co
                         Elements, Layer,
                         Geometry.ToPaintGeometry(FVector2f(10, 10), FSlateLayoutTransform(Q - FVector2f(5, 5))),
                         PanelBrush(), ESlateDrawEffect::None, Accent);
-                    if (W.Id == C->SelectedWall)
+                    if (W.Id == C->SelectedWall && !bShowChangedLengths)
                         FSlateDrawElement::MakeText(
                             Elements, Layer,
                             Geometry.ToPaintGeometry(FVector2f(150, 24), FSlateLayoutTransform(Q + FVector2f(10, -20))),
-                            FString::Printf(TEXT("%.2f m"), (W.B - W.A).Size() / 1000), YohakuUI::Font(11),
+                            FString::Printf(TEXT("%.2f m"), Length / 1000), YohakuUI::Font(11),
                             ESlateDrawEffect::None, Ink);
                 }
             }
+        if (C->Tool == ERoomTool::SelectFurnitureSet)
+        {
+            const auto &Scene = C->Document.Get();
+            const auto &Preview = C->GroupPreview();
+            for (const auto &Item : Scene.Items)
+                if (const auto *Asset = Scene.Asset(Item.AssetId); Asset && C->FurnitureSelection.Contains(Item.Id))
+                {
+                    const auto *Pose = Preview.FindByPredicate([&](const auto &P) { return P.Id == Item.Id; });
+                    Draw(Yohaku::Footprint(Pose ? *Pose : Item, *Asset), Accent, true);
+                }
+        }
+        if (C->Tool == ERoomTool::Measure && C->MeasureStart.IsSet())
+        {
+            auto ProjectPoint = [&](const FVector &Point, FVector2f &Out) {
+                FVector2D Screen;
+                if (Pixels.X < 1 || Pixels.Y < 1 || !C->ProjectWorldLocationToScreen(Point / 10., Screen, false))
+                    return false;
+                Out = FVector2f(Screen.X * Geometry.GetLocalSize().X / Pixels.X,
+                                Screen.Y * Geometry.GetLocalSize().Y / Pixels.Y);
+                return true;
+            };
+            const FVector Start = *C->MeasureStart;
+            FVector End;
+            const bool bHasEnd = C->MeasureEnd.IsSet();
+            if (bHasEnd) End = *C->MeasureEnd;
+            FVector2f StartScreen, EndScreen;
+            if (ProjectPoint(Start, StartScreen))
+            {
+                auto Dot = [&](FVector2f At) {
+                    FSlateDrawElement::MakeBox(Elements, Layer + 1,
+                        Geometry.ToPaintGeometry(FVector2f(8, 8), FSlateLayoutTransform(At - FVector2f(4, 4))),
+                        PanelBrush(), ESlateDrawEffect::None, Accent);
+                };
+                Dot(StartScreen);
+                if ((bHasEnd || C->MeasurePoint(End)) && ProjectPoint(End, EndScreen))
+                {
+                    const TArray<FVector2f> MeasureLine = {StartScreen, EndScreen};
+                    FSlateDrawElement::MakeLines(Elements, Layer + 1, Geometry.ToPaintGeometry(), MeasureLine,
+                                                 ESlateDrawEffect::None, Accent, true, 2);
+                    if (bHasEnd) Dot(EndScreen);
+                    const FVector Delta = End - Start;
+                    const FVector2f Mid = (StartScreen + EndScreen) / 2 + FVector2f(8, -24);
+                    FSlateDrawElement::MakeBox(Elements, Layer + 1,
+                        Geometry.ToPaintGeometry(FVector2f(280, 24), FSlateLayoutTransform(Mid - FVector2f(4, 3))),
+                        PanelBrush(), ESlateDrawEffect::None, FLinearColor::White);
+                    FSlateDrawElement::MakeText(Elements, Layer + 2,
+                        Geometry.ToPaintGeometry(FVector2f(280, 24), FSlateLayoutTransform(Mid)),
+                        FString::Printf(TEXT("直線 %.1f　水平 %.1f　高さ %.1f cm"), Delta.Size() / 10,
+                                        FVector2D(Delta.X, Delta.Y).Size() / 10, FMath::Abs(Delta.Z) / 10),
+                        YohakuUI::Font(11), ESlateDrawEffect::None, Ink);
+                }
+            }
+        }
         Draw(C->PassageResult.Path, FLinearColor(.2f, .8f, 1.f));
         // Door swing areas only while placing a door (the held preview included), so they never clutter the floor.
         const Yohaku::FScene &DoorScene = C->Tool == ERoomTool::PlaceDoor && C->WallPreview.IsSet() ? *C->WallPreview : C->Document.Get();
@@ -2294,6 +2435,29 @@ void SRoomEditor::PaintGuides(const FGeometry &Geometry, FSlateWindowElementList
         const FVector2f N = L > 1 ? FVector2f(-D.Y / L, D.X / L) : FVector2f(0, -1);
         PlateTag((P + Q) / 2 + N * (N.Y > 0 ? -16.f : 16.f), S, Plate, Fore);
     };
+
+    if (C->Tool == ERoomTool::MoveWall && C->IsMovingWall() && C->WallPreview.IsSet())
+    {
+        TMap<FGuid, double> OriginalLengths;
+        for (const auto &Wall : Yohaku::Walls(Scene))
+            OriginalLengths.Add(Wall.Id, (Wall.B - Wall.A).Size());
+        TArray<TPair<FVector2D, FVector2D>> Labelled;
+        for (const auto &Wall : Yohaku::Walls(*C->WallPreview))
+        {
+            const double Length = (Wall.B - Wall.A).Size();
+            const double *Original = OriginalLengths.Find(Wall.Id);
+            const bool bChanged = Original && !FMath::IsNearlyEqual(*Original, Length, .01);
+            if (!bChanged && Wall.Id != C->SelectedWall) continue;
+            if (Labelled.ContainsByPredicate([&](const auto &D) {
+                    return (D.Key.Equals(Wall.A, .01) && D.Value.Equals(Wall.B, .01)) ||
+                           (D.Key.Equals(Wall.B, .01) && D.Value.Equals(Wall.A, .01));
+                }))
+                continue;
+            Labelled.Add({Wall.A, Wall.B});
+            Draw({Wall.A, Wall.B}, Accent, false);
+            SegmentTag(Wall.A, Wall.B, FString::Printf(TEXT("%.1f cm"), Length / 10), Accent);
+        }
+    }
 
     // 1. Live dimensions while drawing walls / rooms (typed digits drive the geometry, so it shows them too).
     if (const auto *E = C->BuildPreviewEdit())
@@ -2389,7 +2553,7 @@ void SRoomEditor::PaintGuides(const FGeometry &Geometry, FSlateWindowElementList
         }
         FSlateDrawElement::MakeLines(Elements, Layer, Geometry.ToPaintGeometry(), Screen, ESlateDrawEffect::None, Color, true, 1.5f);
     };
-    if (C->IsPlanView() && !C->BuildPreviewEdit())
+    if (C->IsPlanView() && !C->BuildPreviewEdit() && !C->IsMovingWall())
     {
         TArray<TPair<FVector2D, FVector2D>> Done;
         for (const auto &W : Yohaku::Walls(Scene))

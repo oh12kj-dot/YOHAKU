@@ -224,6 +224,9 @@ FString ARoomController::CursorHint() const
     }
     switch (Tool)
     {
+    case ERoomTool::Measure:
+        return MeasureStart.IsSet() && !MeasureEnd.IsSet() ? TEXT("終点をクリック") : TEXT("測る場所を2点クリック");
+    case ERoomTool::SelectFurnitureSet: return TEXT("Ctrl＋クリックで選択・解除 / 選択済みの家具をドラッグ");
     case ERoomTool::DrawWall: return TEXT("ドラッグで壁・Shiftで部屋");
     case ERoomTool::AddRoom: return TEXT("対角にドラッグして部屋");
     case ERoomTool::EraseWall: return TEXT("クリックで削除");

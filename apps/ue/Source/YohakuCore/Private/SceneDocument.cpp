@@ -301,7 +301,7 @@ bool Validate(const FScene &S, FString &Error)
     for (const auto &I : S.Items)
     {
         if (!I.Id.IsValid() || Ids.Contains(I.Id) || !S.Room(I.RoomId) || !S.Asset(I.AssetId) ||
-            !Range(I.X, -100000, 100000) || !Range(I.Z, -100000, 100000) || !FMath::IsFinite(I.Yaw) || !Range(I.BaseHeight, 0, 30000))
+            I.PriceYen < -1 || !Range(I.X, -100000, 100000) || !Range(I.Z, -100000, 100000) || !FMath::IsFinite(I.Yaw) || !Range(I.BaseHeight, 0, 30000))
             return false;
         if (I.BaseHeight > 0 && (I.BaseHeight + S.Asset(I.AssetId)->Size.Z > S.Room(I.RoomId)->Height + .001 ||
             !ContainsFootprint(*S.Room(I.RoomId), Footprint(I, *S.Asset(I.AssetId)))))
@@ -531,6 +531,32 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         After.Items[At].Yaw = E.Item.Yaw;
         After.Items[At].RoomId = E.Item.RoomId;
         break;
+    case EEditType::MoveFurnitureSet: {
+        if (E.FurniturePoses.Num() < 2 || E.FurniturePoses.Num() > After.Items.Num())
+            return Fail(TEXT("移動する家具を2点以上選択してください"));
+        TSet<FGuid> Seen;
+        for (const FItem &Pose : E.FurniturePoses)
+        {
+            FItem *Item = After.Items.FindByPredicate([&](const FItem &I) { return I.Id == Pose.Id; });
+            const FRoom *Room = After.Room(Pose.RoomId);
+            if (!Item || Seen.Contains(Pose.Id) || !Room)
+                return false;
+            FItem Moved = *Item;
+            Moved.X = Pose.X;
+            Moved.Z = Pose.Z;
+            Moved.RoomId = Pose.RoomId;
+            if (!ContainsFootprint(*Room, Footprint(Moved, *After.Asset(Item->AssetId))))
+                return Fail(TEXT("選択したすべての家具が部屋に収まる位置を選んでください"));
+            Seen.Add(Pose.Id);
+            *Item = Moved;
+        }
+        break;
+    }
+    case EEditType::SetFurniturePrice:
+        if (At == INDEX_NONE || E.Item.PriceYen < -1)
+            return false;
+        After.Items[At].PriceYen = E.Item.PriceYen;
+        break;
     case EEditType::Remove:
         if (At == INDEX_NONE)
             return false;
@@ -557,6 +583,8 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             return Fail(TEXT("交換先の家具版がありません"));
         auto &I = After.Items[At];
         FItem Old = I;
+        if (I.AssetId != E.Item.AssetId)
+            I.PriceYen = -1;
         I.AssetId = E.Item.AssetId;
         if (E.AnchorWallId.IsValid())
         {

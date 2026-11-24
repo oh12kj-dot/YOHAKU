@@ -587,8 +587,11 @@ bool ARoomController::InputKey(const FInputKeyEventArgs &Params)
     }
     if (Params.Event != IE_Pressed && Params.Event != IE_DoubleClick)
         return Handled;
+    const bool bCtrlHeld = ModifierKeys.Contains(EKeys::LeftControl) || ModifierKeys.Contains(EKeys::RightControl) ||
+                           FSlateApplication::Get().GetModifierKeys().IsControlDown();
     // Double-click a door in the edit view to open or close it (the first click only selected it).
-    if (Key == EKeys::LeftMouseButton && Params.Event == IE_DoubleClick)
+    if (Key == EKeys::LeftMouseButton && Params.Event == IE_DoubleClick && !bCtrlHeld &&
+        Tool != ERoomTool::Measure && Tool != ERoomTool::SelectFurnitureSet)
     {
         FHitResult Hit;
         if (GetHitResultUnderCursor(ECC_Visibility, false, Hit) && Projection->IsDoor(Projection->PickOpening(Hit.GetComponent())))
@@ -602,7 +605,7 @@ bool ARoomController::InputKey(const FInputKeyEventArgs &Params)
     }
     if (Key == EKeys::LeftMouseButton)
     {
-        LeftDown();
+        LeftDown(bCtrlHeld);
         return true;
     }
     if (Key == EKeys::RightMouseButton)
@@ -703,6 +706,18 @@ void ARoomController::FlushPressedKeys()
     WalkKeys.Reset();
     CameraKeys.Reset();
     bOrbit = false;
+    if (Tool == ERoomTool::Measure || Tool == ERoomTool::SelectFurnitureSet)
+    {
+        // Slate menus take viewport focus. Keep selected items and measurements available to those menus.
+        bRightGesture = bRightMoved = false;
+        FurnitureGroupStart.Reset();
+        if (!FurnitureGroupPreview.IsEmpty())
+        {
+            FurnitureGroupPreview.Reset();
+            Refresh();
+        }
+        return;
+    }
     if (!bWalking) Cancel();
 }
 bool ARoomController::FloorPoint(FVector2D &Out) const
@@ -836,7 +851,7 @@ void ARoomController::SetTool(ERoomTool T)
         Notice = TEXT("床面を対角にドラッグして部屋を作成。寸法は入力値です");
     }
 }
-void ARoomController::LeftDown()
+void ARoomController::LeftDown(bool bCtrlHeld)
 {
     if (bOrbit)
         return;
@@ -846,6 +861,19 @@ void ARoomController::LeftDown()
         RightDown();
         return;
     }
+    if (Tool == ERoomTool::Measure)
+    {
+        FVector Point;
+        if (MeasurePoint(Point))
+        {
+            if (!MeasureStart.IsSet() || MeasureEnd.IsSet()) { MeasureStart = Point; MeasureEnd.Reset(); }
+            else MeasureEnd = Point;
+        }
+        return;
+    }
+    if ((Tool == ERoomTool::SelectFurnitureSet || (Tool == ERoomTool::Select && bCtrlHeld)) &&
+        FurnitureSetDown(bCtrlHeld))
+        return;
     FVector2D P;
     if (!FloorPoint(P))
         return;
@@ -924,6 +952,11 @@ void ARoomController::LeftUp()
     if (Tool == ERoomTool::CameraOrbit || Tool == ERoomTool::CameraPan)
     {
         RightUp();
+        return;
+    }
+    if (Tool == ERoomTool::SelectFurnitureSet)
+    {
+        FinishFurnitureGroup();
         return;
     }
     if (HandleArchitectureUp())
@@ -1144,6 +1177,8 @@ void ARoomController::UpdatePointerPose()
                                            Tool == ERoomTool::Polygon || Tool == ERoomTool::PlaceDoor ||
                                            Tool == ERoomTool::PlaceWindow || Tool == ERoomTool::PlaceColumn ||
                                            bMovingWall || bMovingColumn));
+    if (FurnitureGroupStart.IsSet() && !bRightGesture)
+        UpdateFurnitureGroup();
     if (UpdateArchitecturePointer())
         return;
     FVector2D P;
@@ -1568,6 +1603,11 @@ void ARoomController::Cancel()
     bBuildingWall = bPaintingCells = false;
     LengthEntry.Reset();
     bFurniturePress = false;
+    FurnitureSelection.Reset();
+    FurnitureGroupStart.Reset();
+    FurnitureGroupPreview.Reset();
+    MeasureStart.Reset();
+    MeasureEnd.Reset();
     WalkPickPoint.Reset();
     PolygonPoints.Reset();
     Tool = ERoomTool::Select;

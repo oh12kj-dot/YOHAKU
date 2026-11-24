@@ -1,0 +1,39 @@
+"""generation-full.py OUT [product ...] : the whole worker pipeline (photo analysis to finished model) on the local test photos.
+Photos come from local-models/test-photos instead of the web; everything else is the app's own code."""
+from pathlib import Path
+import sys,json,time,hashlib,shutil,uuid,traceback,importlib.util
+spec=importlib.util.spec_from_file_location('study',Path(__file__).with_name('generation-study.py'));S=importlib.util.module_from_spec(spec);spec.loader.exec_module(S)
+def profile(out):
+    p=S.profile();g=Path(p['localModels'])/'gemma-4-12b-it-qat-q4_0'
+    p.update(generator='TRELLIS.2',photoAnalysisModel=str(g/'gemma-4-12b-it-qat-q4_0.gguf'),photoAnalysisProjector=str(g/'mmproj-gemma-4-12b-it-qat-q4_0.gguf'),photoAnalysisModelRoot=str(g))
+    return p
+def job(key,row):
+    images=[dict(id=hashlib.md5(f'{key}{i}'.encode()).hexdigest(),url=f'local://{key}/{i}',caption='') for i in range(len(row['photos']))]
+    dims=row['row'].get('dims') or row['row']['dimensions'];main=S.MAIN.get(key,0)
+    variant=dict(id='v',name=row['row'].get('variant') or '木製',imageUrl=images[main]['url'],images=images)
+    return dict(candidateId=str(uuid.UUID(hashlib.md5(key.encode()).hexdigest())),variantId='v',assetId='study-mv-'+hashlib.md5(key.encode()).hexdigest(),seed=42,
+        source=dict(productId='study-'+key,name=row['name'].replace('\r\n',' '),dimensions=dims,variants=[variant],alternateConfiguration='',retrievedAt=''))
+if __name__=='__main__':
+    root=Path(sys.argv[1]).resolve();want=sys.argv[2:]
+    import multiview_photos,multiview_reconstruction as MR
+    P=S.products();local={f'local://{k}/{i}':f for k,r in P.items() for i,f in enumerate(r['photos'])}
+    def download(url,path,product,model_root=''):
+        data=local[url].read_bytes();path.write_bytes(data);return hashlib.sha256(data).hexdigest()
+    multiview_photos.download=download
+    summary_file=root/'summary.json'
+    for key,row in P.items():
+        if want and not any(w.lower() in key.lower() for w in want):continue
+        out=root/key;shutil.rmtree(out,ignore_errors=True);out.mkdir(parents=True);began=time.time();marks=[]
+        def status(text,state='running'):marks.append((round(time.time()-began,1),text))
+        j=job(key,row);(out/'job.json').write_text(json.dumps(j,ensure_ascii=False),encoding='utf-8')
+        try:
+            prof=profile(out);prof.pop('_cacheRoot',None);prof['_cacheRoot']='';MR.reconstruct(j,prof,out,status);error=''
+        except Exception:error=traceback.format_exc();print(error,flush=True)
+        summary=json.loads(summary_file.read_text(encoding='utf-8')) if summary_file.exists() else {}
+        record=dict(seconds=round(time.time()-began,1),error=error[-1500:],stages=marks)
+        if not error:
+            stats=json.loads((out/'generation-statistics.json').read_text(encoding='utf-8'));q=json.loads((out/'quality.json').read_text(encoding='utf-8'));a=stats['appearance']
+            record.update(review=q['review'],shape=stats['shape'],timings=stats['timings'],covered=round(a['coveredTexels']/max(1,a['coveredTexels']+a['inferredTexels']),3),
+                cameras=[{k:c.get(k) for k in ('id','accepted','reason','azimuthDegrees','fullMeshSilhouetteIoU','textureOnly','patternAgreement','seconds')} for c in a['cameras']])
+        summary[key]=record;summary_file.write_text(json.dumps(summary,ensure_ascii=False,indent=1),encoding='utf-8')
+        print(key,record['seconds'],'s',record.get('review'),record.get('covered'),[(c['accepted'],c['reason'],c['azimuthDegrees'] and round(c['azimuthDegrees']),c.get('fullMeshSilhouetteIoU') and round(c['fullMeshSilhouetteIoU'],3)) for c in record.get('cameras',[])],flush=True)

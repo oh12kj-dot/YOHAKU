@@ -54,6 +54,24 @@ def photo_local_colour(photo):
 def detail_luminance(detail):
     return detail@np.array([.2126,.7152,.0722],np.float32)
 
+PATTERN_FINE=.004;PATTERN_WIDE=.03   # share of the object's photo size
+PATTERN_MIN_TEXELS=1500;PATTERN_AGREES=.15;PATTERN_MARGIN=.1
+def photo_pattern(photo):
+    """Grain, knots, joints and fittings at a scale a registration error of a few pixels does not destroy."""
+    fg=photo[:,:,3]>.8;ys,xs=np.where(fg);size=max(np.ptp(xs),np.ptp(ys));light=photo[:,:,:3]@np.array([.2126,.7152,.0722],np.float32)
+    def smooth(sigma):
+        weight=np.maximum(gaussian_filter(fg.astype(np.float32),sigma),1e-3);return gaussian_filter(light*fg,sigma)/weight
+    return np.where(fg,smooth(max(1.,size*PATTERN_FINE))/np.maximum(smooth(size*PATTERN_WIDE),.02)-1,0).astype(np.float32)
+
+def choose_by_pattern(scores):
+    """Index of the pose whose photographed pattern agrees with the shape photo; None when nothing decides.
+    A score of None means the pose shows no surface the shape photo shows (its back)."""
+    known=sorted([(value,i) for i,value in enumerate(scores) if value is not None],reverse=True)
+    unseen=[i for i,value in enumerate(scores) if value is None]
+    if known and known[0][0]>=PATTERN_AGREES and (len(known)==1 or known[0][0]-known[1][0]>=PATTERN_MARGIN):return known[0][1]
+    if known and known[0][0]<PATTERN_AGREES/2 and len(unseen)==1:return unseen[0]
+    return None
+
 def depth_buffer(px,py,depth,triangles,shape,perspective):
     projected_vertices=np.ascontiguousarray(np.column_stack((px,py,1/depth if perspective else depth)),np.float64)
     return _depth_buffer(projected_vertices,np.ascontiguousarray(triangles,np.int64),int(shape[0]),int(shape[1]))
@@ -95,7 +113,9 @@ def _depth_buffer_reference(px,py,depth,triangles,shape,perspective):
         region[inside]=np.maximum(region[inside],(wa*a[2]+wb*b[2]+wc*c[2])[inside])
     return zbuffer
 
-def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None):
+def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None,register=False):
+    """register: ADR-043 camera registration. Every photo is fitted to the finished mesh from any side; the shape photo
+    prefers the front, and a photo that fits two sides alike is decided by the pattern it shares with the shape photo."""
     assert len(photos)==1 if single_view else len(photos)>=2
     import xatlas,trimesh
     from reconstruction_recipe import atomic_json
@@ -120,6 +140,20 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
     camera_reports=[];detail=np.ones((*coverage.shape,3),np.float32);observed_low=np.zeros((*coverage.shape,3),np.float32);registered=np.zeros(coverage.shape,bool)
     near_occlusion=np.zeros(coverage.shape,bool);seen_facing=np.zeros(coverage.shape,np.float32)
     source_xy=np.full((*coverage.shape,2),np.nan,np.float32);source_view=np.full(coverage.shape,-1,np.int32);views=[]
+    pattern_seen=np.zeros(coverage.shape,np.float32);pattern_known=np.zeros(coverage.shape,bool)
+    def pattern_agreement(photo,camera):
+        from photo_camera import project
+        ys,xs=np.where(pattern_known)
+        if len(ys)<PATTERN_MIN_TEXELS:return None
+        pick=np.random.default_rng(0).permutation(len(ys))[:60000];ys,xs=ys[pick],xs[pick]
+        points=positions[ys,xs];uv_image,depth=project(points,camera)
+        ray=np.array(camera['target'])+np.array(camera['normal'])*camera['distance']-points;ray/=np.maximum(np.linalg.norm(ray,axis=1,keepdims=True),1e-8)
+        screen,vertex_depth=project(v,camera);z=depth_buffer(*screen.T,vertex_depth,triangles,photo.shape[:2],True)
+        coords=[uv_image[:,1],uv_image[:,0]];near=map_coordinates(z,coords,order=0,mode='constant',cval=1e6)
+        good=(np.sum(normals[ys,xs]*ray,axis=1)>.3)&(1/depth>=near-max(np.ptp(v,axis=0).max()*.01/np.min(vertex_depth)**2,1e-8))&(map_coordinates(photo[:,:,3],coords,order=0,mode='constant',cval=0)>.8)
+        if good.sum()<PATTERN_MIN_TEXELS:return None
+        a=map_coordinates(photo_pattern(photo),coords,order=1,mode='constant',cval=0)[good];b=pattern_seen[ys,xs][good]
+        return float(np.corrcoef(a,b)[0,1]) if a.std()>1e-4 and b.std()>1e-4 else 0.
     def project_photo(i,row,photo,texture_only=False):
         """Project one photo; texture-only side photos are used only through an accepted camera."""
         cam,right=map(np.asarray,CAMERAS[row['view']]);up=np.array([0,0,1])
@@ -134,9 +168,22 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         # switched it to the wrong side (doubled drawer lines). Fit on the generated shape before squaring first (the
         # pose it always had); only a photo it cannot fit is fitted on the squared shape (Coccole: IoU 0.74 -> 0.85).
         # Either way the squared surface is projected and checked against the photo outline below.
-        first_v,first_f=(np.asarray(fit_mesh[0]),np.asarray(fit_mesh[1])) if fit_mesh is not None else (v,triangles)
-        pose=fit(photo,photo_dims,alignment or {},np.column_stack([first_v@right,first_v@cam,first_v@up]),first_f,**limits)
-        if not pose['accepted'] and fit_mesh is not None:
+        if register:
+            from mesh_photo_camera import fit_mesh as fit_camera
+            if not texture_only:
+                pose=fit_camera(photo,v,triangles,azimuth_limit=100,prefer_near=True)
+            else:
+                pose=fit_camera(photo,v,triangles,azimuth_limit=180)
+                if pose['reason']=='ambiguous-photo-alignment':
+                    scores=[pattern_agreement(photo,c) for c in pose['alternatives']];picked=choose_by_pattern(scores)
+                    pose['patternAgreement']=[None if x is None else round(float(x),3) for x in scores]
+                    if picked is not None:
+                        camera=pose['alternatives'][picked];pose.update(accepted=True,reason='ambiguous-outline-decided-by-shared-pattern',camera=camera,azimuthDegrees=pose['alternativeAzimuths'][picked])
+                pose.pop('alternatives',None)
+        else:
+         first_v,first_f=(np.asarray(fit_mesh[0]),np.asarray(fit_mesh[1])) if fit_mesh is not None else (v,triangles)
+         pose=fit(photo,photo_dims,alignment or {},np.column_stack([first_v@right,first_v@cam,first_v@up]),first_f,**limits)
+         if not pose['accepted'] and fit_mesh is not None:
             retry=fit(photo,photo_dims,alignment or {},np.column_stack([v@right,v@cam,v@up]),triangles,**limits)
             if retry['accepted']:pose=dict(retry,fittedOn='squared-shape')
         if pose['accepted']:
@@ -232,6 +279,8 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
                 graze_lum[shallow]=map_coordinates(detail_luminance(ratio),coords,order=1,mode='constant',cval=1)[shallow]
                 for k in range(3):graze_colour[:,:,k][shallow]=map_coordinates(low[:,:,k],coords,order=1,mode='constant',cval=0)[shallow]
         near_occlusion[choose]=occluded_here[choose];seen_facing[choose]=facing[choose]
+        if register and not texture_only and camera is not None:
+            seen_here=choose&(facing>.3);pattern_seen[seen_here]=map_coordinates(photo_pattern(photo),coords,order=1,mode='constant',cval=0)[seen_here];pattern_known[seen_here]=True
         best[choose]=score[choose];owner[choose]=i;registered[choose]=camera is not None;primary[choose]=not row.get('extraView')
         if camera is not None:
             # Where each texel was photographed: lets material synthesis take large exemplars from the photo.
@@ -263,7 +312,7 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
     for row in extra_views:
         if used_extra>=EXTRA_TEXTURE_PHOTOS:break
         # Whole-product photos from other angles (3/4 views are often labelled front): try the labelled side first.
-        labelled=row['assessment']['view'];order=[labelled]+[v for v in ('front','back','left','right') if v!=labelled]
+        labelled=row['assessment']['view'];order=['front'] if register else [labelled]+[v for v in ('front','back','left','right') if v!=labelled]
         for view in order:
             if project_photo(len(photos),dict(row,view=view,textureOnly=True),texture_photos[row['id']],True):used_extra+=1;break
     for row in [r for r in side_photos or [] if not r.get('extraView')]:

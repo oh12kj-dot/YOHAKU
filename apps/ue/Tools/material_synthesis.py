@@ -255,13 +255,12 @@ def prepare(job,profile,out,photo,status):
     """Run before shape inference, while its GPU models are not resident."""
     from quantized_photo import Analyzer,schema
     from reconstruction_recipe import atomic_json
-    import rembg
     path=Path(out)/photo['file'];digest=hashlib.sha256(path.read_bytes()).hexdigest()
     if digest!=photo['sha256']:raise ValueError('素材の元写真が変更されています。')
-    os.environ['U2NET_HOME']=profile['segmentationModelRoot']
     with Image.open(path) as original:image=ImageOps.exif_transpose(original).convert('RGB')
     from photo_preparation import cutout
-    rgba=np.asarray(cutout(image,profile)[0],np.float32)/255
+    rgba=np.asarray(cutout(image,profile,photo.get('cutBox'))[0],np.float32)/255
+    import segmentation;segmentation.release()
     sample_schema=schema(dict(materials=dict(type='array',minItems=1,maxItems=4,items=schema(dict(
         kind=dict(type='string',enum=list(KINDS)),
         sampleBox=dict(type='array',minItems=4,maxItems=4,items=dict(type='integer',minimum=0,maximum=1000)))))))

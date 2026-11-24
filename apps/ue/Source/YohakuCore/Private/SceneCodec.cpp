@@ -124,7 +124,8 @@ FString Encode(const FScene &S)
     auto O = MakeShared<FJsonObject>();
     O->SetStringField(TEXT("format"), TEXT("yohaku-local-study"));
     // v8: door type, ceiling light / on-off, room-wide light switch. v9: pendant shape. v10: light diameter, wall switch.
-    O->SetNumberField(TEXT("version"), 10);
+    const bool HasPrices = S.Items.ContainsByPredicate([](const FItem &Item) { return Item.PriceYen >= 0; });
+    O->SetNumberField(TEXT("version"), HasPrices ? 11 : 10);
     TArray<TSharedPtr<FJsonValue>> Rooms, Openings, Assets, Items, Columns, Lights;
     for (const auto &R : S.Rooms)
     {
@@ -191,6 +192,7 @@ FString Encode(const FScene &S)
         R->SetNumberField(TEXT("zMm"), I.Z);
         R->SetNumberField(TEXT("yawRad"), I.Yaw);
         R->SetNumberField(TEXT("baseHeightMm"), I.BaseHeight);
+        if (HasPrices) R->SetNumberField(TEXT("priceYen"), I.PriceYen);
         Items.Add(Value(R));
     }
     for (const auto &C : S.Columns)
@@ -281,7 +283,7 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
         if (!Legacy(O, S, E, Resolver))
             return false;
     }
-    else if (Version == 2 || Version == 3 || Version == 4 || Version == 5 || Version == 6 || Version == 7 || Version == 8 || Version == 9 || Version == 10)
+    else if (Version == 2 || Version == 3 || Version == 4 || Version == 5 || Version == 6 || Version == 7 || Version == 8 || Version == 9 || Version == 10 || Version == 11)
     {
         const bool RootKeys = Version == 2 ? Keys(O, {TEXT("format"), TEXT("version"), TEXT("rooms"), TEXT("openings"),
                                                       TEXT("assets"), TEXT("furniture")})
@@ -410,13 +412,22 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
             Object R;
             FItem I;
             if (!Row(V, R) ||
-                !(Version >= 6 ? Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("assetVersionId"), TEXT("xMm"), TEXT("zMm"), TEXT("yawRad"), TEXT("baseHeightMm")})
+                !(Version >= 11 ? Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("assetVersionId"), TEXT("xMm"), TEXT("zMm"),
+                                           TEXT("yawRad"), TEXT("baseHeightMm"), TEXT("priceYen")})
+                  : Version >= 6 ? Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("assetVersionId"), TEXT("xMm"), TEXT("zMm"), TEXT("yawRad"), TEXT("baseHeightMm")})
                     : Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("assetVersionId"), TEXT("xMm"), TEXT("zMm"), TEXT("yawRad")})) ||
                 !Id(R, TEXT("id"), I.Id) || !Id(R, TEXT("roomId"), I.RoomId) ||
                 !R->TryGetStringField(TEXT("assetVersionId"), I.AssetId) || !R->TryGetNumberField(TEXT("xMm"), I.X) ||
                 !R->TryGetNumberField(TEXT("zMm"), I.Z) || !R->TryGetNumberField(TEXT("yawRad"), I.Yaw))
                 return false;
             if (Version >= 6 && !R->TryGetNumberField(TEXT("baseHeightMm"), I.BaseHeight)) return false;
+            if (Version >= 11)
+            {
+                double Price = 0;
+                if (!R->TryGetNumberField(TEXT("priceYen"), Price) || !FMath::IsFinite(Price) ||
+                    Price < -1 || Price > MAX_int32 || Price != FMath::FloorToDouble(Price)) return false;
+                I.PriceYen = static_cast<int32>(Price);
+            }
             S.Items.Add(I);
         }
         TSet<FString> AssetIds;

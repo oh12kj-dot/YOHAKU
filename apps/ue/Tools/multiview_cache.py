@@ -1,33 +1,31 @@
-﻿"""Content-addressed local reuse; current photograph bytes are checked first."""
+"""Content-addressed local reuse; current photograph bytes are checked first."""
 from pathlib import Path
 import hashlib,json,re,shutil,uuid,importlib.metadata,subprocess
 
 def digest(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
 
+MODELS_DIGEST=digest(Path(__file__).parent/'generation-models.json')   # every model file of every role, by hash
+
 def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode('utf-8')
 def key(value):return hashlib.sha256(canonical(value)).hexdigest()
 def source_context(source):return {k:v for k,v in source.items() if k!='retrievedAt'}
 
 def context(job,profile,photos):
-    here=Path(__file__).parent;model=Path(profile['photoAnalysisModelRoot'])
-    configs={p.name:digest(p) for p in model.glob('*.json')}
+    here=Path(__file__).parent
     versions={}
-    for name in ['torch','transformers','Pillow','numpy','rembg','trimesh','xatlas','fast-simplification']:
+    for name in ['torch','transformers','Pillow','numpy','trimesh','xatlas','fast-simplification']:
         try:versions[name]=importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:versions[name]='missing'
-    if profile.get('photoAnalysisBackend')=='llama.cpp':
-        from quantized_photo import identity
-        analyzer=identity(profile)
-    else:analyzer=dict(checkpoint=digest(model/'model.safetensors'),configs=configs)
+    from quantized_photo import identity
+    analyzer=identity(profile)
     analysis=key(dict(source=source_context(job['source']),variant=job['variantId'],photos=[{k:p.get(k) for k in ['id','url','caption','sha256','reason']} for p in photos],
-        analyzer=analyzer,segmentation=digest(Path(profile['segmentationModelRoot'])/'u2netp.onnx'),
-        code=digest(here/'multiview_photos.py'),cacheCode=digest(__file__),versions=versions))
-    generation=key(dict(analysis=analysis,candidate=job['candidateId'],seed=job['seed'],checkpoint=digest(profile['multiviewCheckpoint']),
+        analyzer=analyzer,models=MODELS_DIGEST,
+        code={n:digest(here/n) for n in ('multiview_photos.py','segmentation.py','photo_preparation.py')},cacheCode=digest(__file__),versions=versions))
+    generation=key(dict(analysis=analysis,candidate=job['candidateId'],seed=job['seed'],models=MODELS_DIGEST,
         reviewedCode={n:digest(here/n) for n in ['reviewed_reconstruction.py','surface_detail.py','upholstery_reconstruction.py','evidenced_surface.py','local_material_generation.py','local_material_client.py','owned_process_group.py','multiview_texture.py','material_synthesis.py']},
-        shapeQualityMode=profile.get('shapeQualityMode','baseline'),qualityCheckpoint=digest(profile['qualityShapeCheckpoint']) if profile.get('shapeQualityMode')=='compare-single-view' and profile.get('qualityShapeCheckpoint') and Path(profile['qualityShapeCheckpoint']).is_file() else None,
         comfyRevision=subprocess.check_output(['git','-C',profile['comfyRoot'],'rev-parse','HEAD'],text=True).strip(),
-        code={name:digest(here/name) for name in ['material_synthesis.py','shape_quality.py','photo_preparation.py','mesh_photo_camera.py','dimension_fit.py','photo_camera.py','mesh_alignment.py','multiview_reconstruction.py','multiview_texture.py','surface_parts.py','texture_baker.py','reconstruction_recipe.py','local-3d-worker.py']},versions=versions))
+        code={name:digest(here/name) for name in ['material_synthesis.py','comfy_runtime.py','segmentation.py','shape_generation.py','surface_normals.py','photo_preparation.py','mesh_photo_camera.py','dimension_fit.py','photo_camera.py','mesh_alignment.py','multiview_reconstruction.py','multiview_texture.py','surface_parts.py','texture_baker.py','reconstruction_recipe.py','local-3d-worker.py']},versions=versions))
     return dict(analysis=analysis,generation=generation)
 
 def write(root,kind,cache_key,payload):
@@ -61,7 +59,7 @@ def load_analysis(root,cache_key,current):
         if old['eligible'] and (new['reason'] or old['reason'] or not eligible(old.get('assessment'))):return None
         if not old['eligible'] and not old['reason']:return None
         row=dict(new)
-        for name in ['reason','eligible','assessment','foregroundReview']:
+        for name in ['reason','eligible','assessment','foregroundReview','productBox','boxOverlap','cutBox']:
             if name in old:row[name]=old[name]
         merged.append(row)
     usable=[p for p in merged if p['eligible']]
@@ -84,7 +82,7 @@ def reuse(root,cache_key,model_root,job,out,chosen):
         if digest(folder/'manifest.json')!=record['manifestHash']:return False
         manifest=json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
         single=len(chosen)==1
-        if manifest['version'] not in ((5,6,7,8,9) if single else (4,6,9)) or manifest['id']!=record['id'] or manifest['candidateId']!=job['candidateId'] or manifest['variantId']!=job['variantId'] or source_context(manifest['source'])!=source_context(job['source']):return False
+        if manifest['version']!=13 or manifest['id']!=record['id'] or manifest['candidateId']!=job['candidateId'] or manifest['variantId']!=job['variantId'] or source_context(manifest['source'])!=source_context(job['source']):return False
         photos=manifest['inputs']['photos']
         if [(p['view'],p['id'],p['sha256']) for p in photos]!=[(view,p['id'],p['sha256']) for view,p in chosen.items()]:return False
         if len({p['sha256'] for p in photos})<(1 if single else 2) or len({p['view'] for p in photos})<(1 if single else 2) or not all(eligible(p['assessment']) for p in photos):return False

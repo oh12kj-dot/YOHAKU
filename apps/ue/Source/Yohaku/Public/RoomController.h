@@ -41,7 +41,9 @@ enum class ERoomTool : uint8
     WalkStart,
     PlaceCeilingLight,
     PlacePendantLight,
-    PlaceSwitch
+    PlaceSwitch,
+    Measure,
+    SelectFurnitureSet
 };
 UCLASS()
 class YOHAKU_API ARoomController : public APlayerController
@@ -84,6 +86,13 @@ class YOHAKU_API ARoomController : public APlayerController
     bool bWallPreviewValid = false;
     TOptional<Yohaku::FScene> WallPreview;
     void ClearSelection();
+    TArray<FGuid> FurnitureSelection;
+    TOptional<FVector> MeasureStart, MeasureEnd;
+    bool MeasurePoint(FVector &Out) const;
+    bool IsMovingWall() const { return bMovingWall; }
+    const TArray<Yohaku::FItem> &GroupPreview() const { return FurnitureGroupPreview; }
+    void AlignFurniture(bool bAlongX, int32 Anchor);
+    void SetFurniturePrice(FGuid Id, const FString &Input);
     void StartPainting(int32 Finish, bool Floor);
     void EditColumn(const Yohaku::FColumn &);
     void EditLight(const Yohaku::FLight &);
@@ -292,7 +301,7 @@ class YOHAKU_API ARoomController : public APlayerController
     bool UpdateBuildGesture();
     bool UpdateBuildGesture(FVector2D P);
     void CommitBuildGesture();
-    void LeftDown();
+    void LeftDown(bool bCtrlHeld);
     void LeftUp();
     bool HandleArchitectureDown(FVector2D);
     bool HandleArchitectureUp();
@@ -329,6 +338,13 @@ class YOHAKU_API ARoomController : public APlayerController
     void TickCameraKeys(float Dt);
     bool bFurniturePress = false;
     FVector2D FurniturePressAt;
+    TOptional<FVector2D> FurnitureGroupStart;
+    TArray<Yohaku::FItem> FurnitureGroupPreview;
+    bool FurnitureSetDown(bool bToggle);
+    void ToggleFurnitureSelection(FGuid Id);
+    void UpdateFurnitureGroup();
+    void FinishFurnitureGroup();
+    void AssignFurnitureRoom(Yohaku::FItem &Pose) const;
     TOptional<FVector2D> WalkPickPoint;
     FString ShownNotice;
     double NoticeChangedAt = -1000;

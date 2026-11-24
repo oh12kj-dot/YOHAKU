@@ -144,9 +144,11 @@ struct FItem
     FGuid Id = FGuid::NewGuid(), RoomId = FGuid(0, 0, 0, 1);
     FString AssetId = TEXT("study-psf-v3-brown");
     double X = 2000, Z = 2000, Yaw = 0, BaseHeight = 0;
+    int32 PriceYen = -1; // -1 means unpriced; zero is an explicitly entered price.
     bool operator==(const FItem &B) const
     {
-        return Id == B.Id && RoomId == B.RoomId && AssetId == B.AssetId && X == B.X && Z == B.Z && Yaw == B.Yaw && BaseHeight == B.BaseHeight;
+        return Id == B.Id && RoomId == B.RoomId && AssetId == B.AssetId && X == B.X && Z == B.Z && Yaw == B.Yaw && BaseHeight == B.BaseHeight &&
+               PriceYen == B.PriceYen;
     }
 };
 struct FColumn
@@ -269,7 +271,9 @@ enum class EEditType : uint8
     PaintCells,
     PaintRoomWalls,
     MoveRoom,
-    ToggleSwitch // Target: a switch; every light of its room goes off if any is on, otherwise all go on
+    ToggleSwitch, // Target: a switch; every light of its room goes off if any is on, otherwise all go on
+    MoveFurnitureSet,
+    SetFurniturePrice
 };
 struct FEdit
 {
@@ -287,6 +291,7 @@ struct FEdit
     int32 Finish = 0;
     FScene::FStrokeWall StrokeWall;
     TArray<FIntPoint> Cells;
+    TArray<FItem> FurniturePoses;
 };
 struct FWarning
 {

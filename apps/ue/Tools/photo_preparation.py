@@ -1,6 +1,6 @@
 """Retain real photograph detail for texture projection independently of shape conditioning."""
 from pathlib import Path
-import hashlib,os
+import hashlib
 import numpy as np
 from PIL import Image,ImageOps
 
@@ -16,16 +16,8 @@ def normalized_foreground(rgba,size=1024):
     canvas=Image.new('RGBA',(size,size),(255,255,255,0));canvas.paste(cut,tuple(offset))
     return np.asarray(canvas,dtype=np.float32)/255,dict(cropPixels=crop,canvasPixels=size,foregroundPixels=list(cut.size),offsetPixels=offset)
 
-STAGED_SEGMENTER='isnet-general-use'
-_sessions={}
-def _session(name):
-    import rembg
-    if name not in _sessions:_sessions[name]=rembg.new_session(name,providers=['CPUExecutionProvider'])
-    return _sessions[name]
-
-# Background removal is deterministic for the same pixels and model (u2netp and IS-Net on the CPU provider give
-# bit-identical masks across sessions and threads), so one generation reuses each result instead of repeating it
-# for photo analysis, shape preparation, material analysis and texture projection (ADR-041). Keyed by pixels.
+# One generation reuses each cut-out instead of repeating it for photo analysis, shape preparation, material
+# analysis and texture projection (ADR-041). Keyed by pixels and box.
 import threading
 _cut_lock=threading.Lock();_cut_results={};_CUT_LIMIT=64
 def _pixels_key(image):
@@ -36,31 +28,12 @@ def _remember(key,value):
         _cut_results[key]=value
 def _recall(key):
     with _cut_lock:return _cut_results.get(key)
-def u2netp_remove(image,session=None):
-    """rembg u2netp RGBA for an RGB image; `session` lets parallel callers use their own session."""
-    import rembg
-    key='u2netp|'+_pixels_key(image);hit=_recall(key)
-    if hit is not None:return hit.copy()
-    rgba=rembg.remove(image,session=session or _session('u2netp'))
-    _remember(key,rgba.copy());return rgba
-
-def cutout(image,profile):
-    """Foreground cut-out for shape and surface photos (ADR-033). u2netp is reliable on plain studio
-    backgrounds (it keeps white panels on white) but loses dark legs against a staged floor. A photo
-    whose background is not plain is re-cut with IS-Net when that model is installed; never downloaded here."""
-    import rembg
-    os.environ['U2NET_HOME']=profile['segmentationModelRoot']
-    key='cutout|'+str(profile['segmentationModelRoot'])+'|'+_pixels_key(image);hit=_recall(key)
+def cutout(image,profile,box=None):
+    """Foreground cut-out of an RGB image (BiRefNet, ADR-043). `box` limits it to one product in a furnished room."""
+    import segmentation
+    key=f'birefnet|{list(box) if box else None}|'+_pixels_key(image);hit=_recall(key)
     if hit is not None:return hit[0].copy(),dict(hit[1])
-    rgba=u2netp_remove(image)
-    mask=np.asarray(rgba)[:,:,3]>127;background=np.asarray(image,np.float32)[~mask]
-    deviation=float(np.median(np.abs(background-np.median(background,0)).sum(1))) if len(background)>=100 else 0.
-    from multiview_photos import STUDIO_BACKGROUND_DEVIATION
-    staged_model=Path(profile['segmentationModelRoot'])/(STAGED_SEGMENTER+'.onnx')
-    if deviation>STUDIO_BACKGROUND_DEVIATION and staged_model.is_file():
-        result=rembg.remove(image,session=_session(STAGED_SEGMENTER)),dict(segmenter=STAGED_SEGMENTER,backgroundDeviation=deviation)
-    else:
-        result=rgba,dict(segmenter='u2netp',backgroundDeviation=deviation)
+    result=segmentation.remove(image,profile,box),dict(segmenter='BiRefNet',box=list(box) if box else None)
     _remember(key,(result[0].copy(),dict(result[1])))
     return result
 
@@ -71,7 +44,7 @@ def texture_inputs(photos,out,profile):
         with path.open('rb') as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
         if sha!=row['sha256']:raise ValueError('表面投影の元写真が変更されています。')
         with Image.open(path) as original:
-            rgba,segmentation=cutout(ImageOps.exif_transpose(original).convert('RGB'),profile)
+            rgba,segmentation=cutout(ImageOps.exif_transpose(original).convert('RGB'),profile,row.get('cutBox'))
         images[row['id']],preparation=normalized_foreground(rgba,1024)
         records.append(dict(id=row['id'],sourceSha256=sha,preparation=preparation,segmentation=segmentation))
     return images,records

@@ -25,7 +25,7 @@ try:
     profile=json.loads(profile_path.read_text(encoding='utf-8-sig'))
     profile['_cacheRoot']=str(profile_path.parent/'multiview-cache')
     profile['_modelRoot']=str(out.parent.parent) if out.parent.name=='jobs' else ''
-    assert profile.get('generator')=='Hunyuan3D-2mv'
+    assert profile.get('generator')=='TRELLIS.2'
     assert re.fullmatch(r'study-mv-[0-9a-f]{32}',job['assetId'])
     assert isinstance(job['seed'],int) and 0<=job['seed']<=2147483647
     source=job['source'];variant=next(v for v in source['variants'] if v['id']==job['variantId'])

@@ -232,6 +232,33 @@ void ARoomController::RunInteractionSmokeTest()
           TEXT("Shift drop commits one instance and retains a fresh preview"));
     Check(Preview.Id != Selected, TEXT("Repeated placement has a new instance ID"));
     Cancel();
+    {
+        const auto Before = Document.Get();
+        ClearSelection();
+        Selected = Before.Items[0].Id;
+        ToggleFurnitureSelection(Before.Items[1].Id);
+        Check(FurnitureSelection.Num() == 2 && FurnitureSelection[0] == Before.Items[0].Id &&
+              FurnitureSelection[1] == Before.Items[1].Id,
+              TEXT("Ctrl selection adds to a single selection and keeps the first item as reference"));
+        ToggleFurnitureSelection(Before.Items[1].Id);
+        Check(FurnitureSelection.Num() == 1 && FurnitureSelection[0] == Before.Items[0].Id,
+              TEXT("Ctrl selection toggles an already selected item off"));
+        ToggleFurnitureSelection(Before.Items[1].Id);
+        FlushPressedKeys();
+        Check(Tool == ERoomTool::SelectFurnitureSet && FurnitureSelection.Num() == 2,
+              TEXT("Opening a Slate menu keeps the furniture selection"));
+        AlignFurniture(true, 0);
+        const auto &Aligned = Document.Get().Items;
+        Check(FMath::IsNearlyEqual(Aligned[0].X, Aligned[1].X) &&
+              Aligned[0].Z == Before.Items[0].Z && Aligned[1].Z == Before.Items[1].Z,
+              TEXT("Horizontal centre alignment uses the first item and preserves depth"));
+        Undo();
+        Check(Document.Get() == Before, TEXT("One undo restores the pre-alignment arrangement"));
+        SetFurniturePrice(Before.Items[0].Id, TEXT("１２８,０００"));
+        Check(Document.Get().Items[0].PriceYen == 128000 && Document.Get().Items[1].PriceYen == -1,
+              TEXT("Price entry accepts full-width digits and affects only the specified item"));
+        Undo();
+    }
     if (!ModelLibrary.IsEmpty())
     {
         const auto Asset = ModelLibrary.Last();

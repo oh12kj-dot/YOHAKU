@@ -5,20 +5,14 @@ import math
 from concurrent.futures import ThreadPoolExecutor
 
 ASSOCIATION_PROMPT=('Compare the REFERENCE PHOTO with the CANDIDATE PHOTO. '
-    'Return ONLY JSON: {"same_product":true/false,"same_finish":true/false,"same_configuration":true/false,"confidence":0.0}. '
+    'same_product: it is the same furniture model. same_finish: same wood colour and same fabric, leather or panel colour, ignoring lighting. same_configuration: same size and number of seats, without an extra or missing attached piece. '
     'Different upholstery or wood color means same_finish=false. Different size or an attached extra furniture piece means same_configuration=false. '
     'The same furniture photographed from behind or from a narrow side is still the same product and configuration. '
     'Opening its existing doors or drawers does NOT change its configuration. A rear panel can have a simpler finish than the front; compare the visible frame and legs. '
     'Do not assume that gallery images all match.')
-DIRECTION_PROMPT=('Identify the viewing direction of the CANDIDATE PHOTO. If a REFERENCE PHOTO is supplied, compare the cabinet construction with it to distinguish front, rear and narrow end. '
-    'Return ONLY JSON: {"whole_object":true/false,"view":"front/left/back/right/unknown","confidence":0.0}. '
-    'A sofa showing its seat cushions is front; a plain rear upholstered panel without seat cushions is back; a profile showing chiefly one arm is left or right. '
-    'For a cabinet, doors, drawer fronts, handles and functional openings define the FRONT, even with doors open. '
-    'A broad closed continuous rear backing without those front doors/drawer divisions is BACK, not front merely because it faces the camera. '
-    'A narrow end panel with the long front receding out of view is LEFT or RIGHT, not a different configuration. '
-    'A three-quarter photo showing the functional front and an end is front; a three-quarter rear photo is back. '
-    'A close-up, cropped furniture part, swatch or drawing is NOT a whole object. '
-    'Occlusion by tables, decorations or another furniture piece means whole_object=false.')
+WHOLE_PROMPT=('Look at the edges of this photo and at the product. whole_object: true only if the complete product, from its top to the floor and from end to end, '
+    'is inside the photo and large enough to judge its shape; false if any end is cut off or hidden behind people or other furniture, or it is a close-up of a detail, a material sample, a drawing with dimension lines or only a part.')
+BOX_PROMPT='Give the bounding box of this whole product only, excluding every other object, in coordinates relative to the image from 0 to 1000 as [y_min, x_min, y_max, x_max].'
 
 VIEWS=('front','left','back','right')
 SINGLE_MODE='single-view-fallback'
@@ -185,24 +179,26 @@ def configuration_rejection(reference_caption,candidate_caption):
     reference=fields(reference_caption);candidate=fields(candidate_caption)
     return 'different-configuration-caption' if any(k in candidate and candidate[k]!=v for k,v in reference.items()) else ''
 
+ASSESSED_PHOTOS=6        # photos asked about (about 10 s each); plain-background ones first
+BOX_AGREEMENT=.55        # cut-out against the AI's box of the product: below this other objects are in the cut-out
+
 def choose_photos(photos,selected_url):
-    # A verified studio front replaces a staged main photo as the shape input (ADR-029);
-    # otherwise the selected main photo wins its view, then the higher confidence.
-    rank=lambda r:(r['assessment'].get('shapeFront') is True,r['url']==selected_url,r['assessment']['confidence'])
-    chosen={}
-    for row in photos:
-        if row['eligible']:
-            view=row['assessment']['view']
-            if view not in chosen or rank(row)>rank(chosen[view]):chosen[view]=row
-    assert 'front' in chosen,'同じ商品・色・仕様の正面全体写真を確定できませんでした。別商品や接写は代用しません。'
-    assert len({p['sha256'] for p in chosen.values()})==len(chosen),'異なる方向に同一の写真が選ばれました。'
-    return chosen
+    """The one photo the shape is made from. The page's main photo wins unless it is staged (other furniture, people)
+    and a plain-background photo of the same finish shows the whole product."""
+    usable=[p for p in photos if p['eligible']]
+    plain=lambda p:(p.get('foregroundReview') or {}).get('backgroundDeviation',1e9)<=STUDIO_BACKGROUND_DEVIATION
+    rank=lambda p:(plain(p),p['url']==selected_url,(p.get('foregroundReview') or {}).get('foregroundShare',0))
+    assert usable,'同じ商品・色・仕様の全体写真を確定できませんでした。別商品や接写は代用しません。'
+    return dict(front=max(usable,key=rank))
+
+def box_overlap(bounds,box):
+    w=max(0,min(bounds[2],box[2])-max(bounds[0],box[0]));h=max(0,min(bounds[3],box[3])-max(bounds[1],box[1]))
+    area=lambda q:max(1,(q[2]-q[0])*(q[3]-q[1]));return w*h/(area(bounds)+area(box)-w*h)
 
 def collect(job,profile,out,status):
     began=time.perf_counter();timings=dict(asks=[])
     from PIL import Image,ImageOps
-    from quantized_photo import Analyzer,ASSOCIATION_SCHEMA,DIRECTION_SCHEMA,schema
-    feature_schema=schema({k:dict(type='boolean') for k in ['drawer_fronts','cupboard_doors','solid_back_panel']})
+    from quantized_photo import Analyzer,ASSOCIATION_SCHEMA,WHOLE_SCHEMA,BOX_SCHEMA
     assert profile.get('photoAnalysisBackend')=='llama.cpp','量子化写真解析モデルの設定が必要です。'
     source=job['source'];variant=next(v for v in source['variants'] if v['id']==job['variantId'])
     gallery=variant.get('images',[])
@@ -238,11 +234,10 @@ def collect(job,profile,out,status):
     (out/'source-image.bin').write_bytes((out/primary['file']).read_bytes())
     # A close-up can look like matching furniture to a VLM. Independently reject
     # foregrounds cut by multiple image borders before visual association.
-    import sys,os
+    import sys
     sys.path.insert(0,profile['triposrPackages'])
     sys.path.insert(0,profile['simplificationPackages'])
-    import numpy as np,rembg
-    os.environ['U2NET_HOME']=profile['segmentationModelRoot']
+    import numpy as np
     from multiview_cache import context,load_analysis
     if profile.get('_cacheRoot'):
         keys=context(job,profile,photos);profile['_cacheKeys']=keys
@@ -256,133 +251,65 @@ def collect(job,profile,out,status):
             (out/'photo-analysis-timings.json').write_text(json.dumps(dict(seconds=time.perf_counter()-began,cacheHit=True)),encoding='utf-8')
             return cached,choose_photos(cached,selected_url)
     timings['downloadAndCacheSeconds']=time.perf_counter()-began
-    import threading
-    sessions=threading.local()
-    def foreground(original):
-        row=dict(original)
-        if row['reason']:return row
-        if not hasattr(sessions,'segmenter'):sessions.segmenter=rembg.new_session('u2netp',providers=['CPUExecutionProvider'])
-        with Image.open(out/row['file']) as image:
-            rgb=ImageOps.exif_transpose(image).convert('RGB')
-            from photo_preparation import u2netp_remove
-            mask=np.asarray(u2netp_remove(rgb,sessions.segmenter))[:,:,3]
+    from photo_preparation import cutout
+    import segmentation
+    def photo(path):
+        with Image.open(path) as image:return ImageOps.exif_transpose(image).convert('RGB')
+    def review(row,box=None):
+        """Cut-out facts of one photo: bounds, cut edges, background plainness, colour."""
+        rgb=photo(out/row['file']);mask=np.asarray(cutout(rgb,profile,box)[0])[:,:,3]
         ys,xs=np.where(mask>200)
-        if len(xs)<100:row['reason']='no-whole-object-foreground';return row
+        if len(xs)<100:return None
         h,w=mask.shape;margin=max(2,min(h,w)*.005)
         edges=int(xs.min()<=margin)+int(xs.max()>=w-1-margin)+int(ys.min()<=margin)+int(ys.max()>=h-1-margin)
-        row['foregroundReview']=dict(bounds=[int(xs.min()),int(ys.min()),int(xs.max()),int(ys.max())],cutEdges=edges,**silhouette_measures(mask>200,np.asarray(rgb)))
-        if edges>=2:row['reason']='cropped-object-or-detail'
-        return row
-    old_threads=os.environ.get('OMP_NUM_THREADS');os.environ['OMP_NUM_THREADS']='2'
-    try:
-        with ThreadPoolExecutor(max_workers=workers) as pool:photos=list(pool.map(foreground,photos))
-    finally:
-        if old_threads is None:os.environ.pop('OMP_NUM_THREADS',None)
-        else:os.environ['OMP_NUM_THREADS']=old_threads
+        return dict(bounds=[int(xs.min()),int(ys.min()),int(xs.max()),int(ys.max())],cutEdges=edges,foregroundShare=float(len(xs)/mask.size),**silhouette_measures(mask>200,np.asarray(rgb)))
+    status('写真から家具だけを切り抜いています')
+    for row in photos:
+        if row['reason']:continue
+        facts=review(row)
+        if facts is None:row['reason']='no-whole-object-foreground';continue
+        row['foregroundReview']=facts
+        if facts['cutEdges']>=2 and row['sha256']!=primary['sha256']:row['reason']='cropped-object-or-detail'
+    segmentation.release()
     timings['preprocessingSeconds']=time.perf_counter()-began-timings['downloadAndCacheSeconds']
-    def photo(path):
-        with Image.open(path) as image:
-            image=ImageOps.exif_transpose(image).convert('RGB');return image.copy()
+    assert primary.get('foregroundReview'),'選択した仕様の主写真から家具を切り抜けませんでした。'
     reference=photo(out/primary['file'])
-    def ask(images,prompt,kind,asks):
-        before=time.perf_counter()
-        value=analyzer.ask(images,prompt,ASSOCIATION_SCHEMA if kind=='association' else feature_schema if kind=='construction' else DIRECTION_SCHEMA)
-        asks.append(dict(kind=kind,seconds=time.perf_counter()-before))
-        return value
-    def assess(original):
-            row=dict(original);asks=[]
-            if row['reason']:return row,asks
+    order=sorted([p for p in photos if not p['reason']],key=lambda p:(p is not primary,p['foregroundReview']['backgroundDeviation']>STUDIO_BACKGROUND_DEVIATION,-p['foregroundReview']['foregroundShare']))
+    for row in order[ASSESSED_PHOTOS:]:row['reason']='enough-photos-assessed'
+    order=order[:ASSESSED_PHOTOS]
+    def ask(images,prompt,schema,kind):
+        before=time.perf_counter();value=analyzer.ask(images,prompt,schema);timings['asks'].append(dict(kind=kind,seconds=round(time.perf_counter()-before,2)));return value
+    title=f"The product is: {source['name']} ({variant['name']}). "
+    try:
+      with Analyzer(profile,out) as analyzer:
+        for index,row in enumerate(order):
+            status(f'写真が同じ商品・色か、全体が写っているかを確認しています（{index+1}/{len(order)}枚）')
             candidate=photo(out/row['file'])
             try:
-                if row['sha256']==primary['sha256']:
-                    association=dict(same_product=True,same_finish=True,same_configuration=True,confidence=1.0)
+                if row is primary:association=dict(same_product=True,same_finish=True,same_configuration=True)
+                else:association=ask([reference,candidate],title+ASSOCIATION_PROMPT,ASSOCIATION_SCHEMA,'association')
+                if not all(association.values()):assessment=dict(association,whole_object=False,view='unknown');ok=False
                 else:
-                    photo_context=dict(product=source['name'],selected_finish=variant['name'],reference_caption=primary['caption'],candidate_caption=row['caption'])
-                    association=ask([reference,candidate],ASSOCIATION_PROMPT+' Product-page context (verify visually, do not assume it proves a match): '+json.dumps(photo_context,ensure_ascii=False),'association',asks)
-                if not all(association[k] is True for k in ['same_product','same_finish','same_configuration']):
-                    assessment=dict(association,whole_object=False,view='unknown');ok=False
-                else:
-                    direction=ask([candidate] if row['sha256']==primary['sha256'] else [reference,candidate],DIRECTION_PROMPT,'direction',asks)
-                    assessment=dict(association,**{k:v for k,v in direction.items() if k!='confidence'})
-                    assessment['confidence']=min(association['confidence'],direction['confidence'])
-                    explicit=caption_view(row['caption'])
-                    if explicit:
-                        assessment['modelView']=assessment.get('view');assessment['view']=explicit;assessment['viewBasis']='explicit-gallery-caption-and-visual-product-match'
-                    else:assessment['viewBasis']='visual-estimate'
-                    ok=all(assessment[k] is True for k in ['same_product','same_finish','same_configuration','whole_object']) and assessment['view'] in VIEWS and type(assessment['confidence']) in (int,float) and .9<=assessment['confidence']<=1
+                    # Which side a photo shows is decided later by fitting its outline to the finished shape (ADR-043).
+                    whole=ask([candidate],title+WHOLE_PROMPT,WHOLE_SCHEMA,'whole')['whole_object'] and row['foregroundReview']['cutEdges']<2
+                    colour=row is primary or finish_color_match(primary['foregroundReview'],row['foregroundReview'])
+                    assessment=dict(association,whole_object=whole,view='front',viewBasis='outline-registration',confidence=1.0);ok=whole and colour
+                    if not colour:assessment['same_finish']=False
             except (ValueError,KeyError,TypeError):assessment=dict(reason='analysis-schema-unresolved');ok=False
-            row.update(assessment=assessment,eligible=ok,reason='' if ok else 'visual-association-or-view-unresolved')
-            return row,asks
-    try:
-      with Analyzer(profile,out) as analyzer,ThreadPoolExecutor(max_workers=workers) as pool:
-        for offset in range(0,len(photos),workers):
-          for index,(row,asks) in enumerate(pool.map(assess,photos[offset:offset+workers]),offset):
-            photos[index]=row;timings['asks'].extend(asks)
-            status(f'複数写真を{workers}枚ずつ並列で確認しています（{index+1}/{len(photos)}枚）')
-            (out/'photo-selection.json').write_text(json.dumps(dict(version=1,photos=photos),ensure_ascii=False,indent=2),encoding='utf-8')
-      # Recheck a collapsed cabinet gallery using independent construction facts at
-      # higher visual resolution. Keep the original strict product/finish/config gates.
-      views={p['assessment']['view'] for p in photos if p.get('eligible')}
-      if views=={'front'} and re.search(r'board|cabinet|chest|ボード|キャビネット|チェスト|箪笥',source['name'],re.I):
-        status('写真の構造と掲載寸法を照合し、背面・側面の方向を再確認しています')
-        review=out/'direction-review';review.mkdir(exist_ok=True)
-        with Analyzer(profile,review,image_tokens=1024) as analyzer:
-          asks=[];reference_features=ask([reference],CABINET_FEATURE_PROMPT,'construction',asks);timings['asks'].extend(asks)
-          for row in photos:
-            if not row.get('eligible') or caption_view(row['caption']):continue
-            asks=[];facts=reference_features if row['sha256']==primary['sha256'] else ask([photo(out/row['file'])],CABINET_FEATURE_PROMPT,'construction',asks)
-            timings['asks'].extend(asks);assessment=row['assessment'];assessment['constructionEvidence']=facts
-            panel_view=cabinet_panel_view(source,reference_features,facts,row.get('foregroundReview',{}))
-            if panel_view is not None:
-                assessment['modelView']=assessment['view'];assessment['view']=panel_view
-                assessment['viewBasis']='cabinet-construction-and-dimension-aspect'
-                row['eligible']=panel_view in VIEWS
-                row['reason']='' if row['eligible'] else 'end-view-handedness-unresolved'
-      # Studio side profiles are common in galleries but the VLM tends to call them
-      # cropped, another configuration, or even "front". Recover them only from
-      # listed proportions on an uncut plain-background silhouette plus a visual
-      # finish match; never from the VLM's product/configuration answer alone.
-      reference_review=next((p.get('foregroundReview') for p in photos if p.get('sha256')==primary['sha256'] and p.get('foregroundReview')),None)
-      sides=[row for row in photos if row.get('sha256')!=primary['sha256'] and side_candidate(source,row,reference_review)]
-      # ADR-027: adding these to 2mv did not consistently help, so they are recorded,
-      # and a side profile the VLM mislabeled (e.g. as "front") is withdrawn from the slots.
-      for row in sides:
-        assessment=row['assessment']
-        assessment.update(modelView=assessment.get('view'),modelEligible=row['eligible'],modelReason=row['reason'],view='unknown',viewBasis=SIDE_BASIS)
-        row['eligible']=False;row['reason']=SIDE_REASON
-      # ADR-032: a view label must agree with the listed proportions. A side shows depth/height and a
-      # front/back width/height; a high-angle or top view labelled "left" (AV board: aspect 3.96 against
-      # depth/height 0.89) would otherwise be fed to the 2mv side slot and corrupt the shape.
-      for row in photos:
-        if row.get('eligible') and row.get('sha256')!=primary['sha256'] and view_proportion_mismatch(source,row):
-          assessment=row['assessment']
-          assessment.update(modelView=assessment.get('view'),modelEligible=True,modelReason=row['reason'],viewBasis='rejected-by-listed-proportions')
-          row['eligible']=False;row['reason']=VIEW_PROPORTION_REASON
-      # ADR-029: a staged main photo bakes props (plants, boxes) into shape and material.
-      # For storage furniture, use an uncut plain-background front of the same finish
-      # instead, only after its construction shows doors/drawers and no plain back panel.
-      candidates=studio_front_candidates(source,photos,primary,reference_review)[:2]
-      if candidates and re.search(CABINET_NAME,source['name'],re.I):
-        status('部屋に置いた写真の代わりに、同じ仕上げの白背景の正面写真を確認しています')
-        def confirm(row,ask_construction):
-          # The cabinet recheck above may already hold the same 1024-token construction answer.
-          facts=row['assessment'].get('constructionEvidence') or ask_construction(row)
-          row['assessment']['shapeFrontEvidence']=facts
-          if (facts['drawer_fronts'] or facts['cupboard_doors']) and not facts['solid_back_panel']:
-            row['assessment'].update(shapeFront=True,shapeFrontBasis='studio-front-replaces-staged-main;construction-and-finish-color')
-            return True
-          return False
-        if not any(confirm(row,lambda r:None) for row in candidates if row['assessment'].get('constructionEvidence')):
-          pending=[row for row in candidates if not row['assessment'].get('constructionEvidence')]
-          if pending:
-            review=out/'front-review';review.mkdir(exist_ok=True)
-            with Analyzer(profile,review,image_tokens=1024) as analyzer:
-              def ask_construction(row):
-                asks=[];facts=ask([photo(out/row['file'])],CABINET_FEATURE_PROMPT,'construction',asks);timings['asks'].extend(asks);return facts
-              for row in pending:
-                if confirm(row,ask_construction):break
+            row.update(assessment=assessment,eligible=bool(ok),reason='' if ok else 'visual-association-or-whole-object-unresolved')
+        chosen=choose_photos(photos,selected_url)['front']
+        # Other furniture can be joined to the cut-out of a staged photo: the AI's box limits it to the product.
+        status('切り抜く範囲を確認しています')
+        q=ask([photo(out/chosen['file'])],title+BOX_PROMPT,BOX_SCHEMA,'box')['bbox']
+      w,h=photo(out/chosen['file']).size;box=[q[1]*w/1000,q[0]*h/1000,q[3]*w/1000,q[2]*h/1000]
+      chosen['productBox']=[round(x) for x in box]
+      overlap=box_overlap(chosen['foregroundReview']['bounds'],box) if box[2]-box[0]>16 and box[3]-box[1]>16 else 1.
+      chosen['boxOverlap']=round(overlap,3)
+      if overlap<BOX_AGREEMENT:
+        facts=review(chosen,chosen['productBox']);segmentation.release()
+        if facts is not None and box_overlap(facts['bounds'],box)>overlap:chosen.update(cutBox=chosen['productBox'],foregroundReview=facts)
       (out/'photo-selection.json').write_text(json.dumps(dict(version=1,photos=photos),ensure_ascii=False,indent=2),encoding='utf-8')
     finally:
         timings.update(seconds=time.perf_counter()-began,cacheHit=False)
         (out/'photo-analysis-timings.json').write_text(json.dumps(timings),encoding='utf-8')
-    return photos,choose_photos(photos,selected_url)
+    return photos,dict(front=chosen)
