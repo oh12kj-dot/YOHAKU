@@ -175,6 +175,7 @@ def write_surface(job,out,v,f,inputs,all_photos,status,profile,high,shape_report
     # ADR-043: a stage that did not pass is named instead of being presented as finished.
     review=[]
     if not shape_report['matchesPhoto']:review.append('生成した形の輪郭が写真と合っていません')
+    if shape_report.get('openingsDiffer'):review.append('細い桟やすき間が写真どおりに再現できていません')
     if not shape_report['proportionsAgree'] and not fit:review.append('縦横の比が掲載寸法と15%以上違う形を、寸法に合わせて伸縮しています')
     if shape_report['attempts'][shape_report['chosenAttempt']]['mesh']['openEdges']:review.append('形に穴が残っています')
     if not calibrated:review.append('写真の撮影角度を確定できず、模様の位置は推定です')

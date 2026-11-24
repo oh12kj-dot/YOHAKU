@@ -7,6 +7,7 @@ GENERATOR='TRELLIS.2';RESOLUTION=512;REMESH=256;MAX_FACES=50000;TARGET_FACES=490
 SEEDS=dict(structure=56,shape=42)
 # Connected pieces below these shares of the largest piece's surface AND bounding diagonal are cut-out crumbs.
 CRUMB_AREA=.002;CRUMB_SPAN=.06
+SHREDDED=1.9                  # wrapped surface against its bounding box (sound products: 0.3-1.6)
 
 def _log(timings,name,fn):
     began=time.perf_counter();value=fn();timings[name]=round(time.perf_counter()-began,2);return value
@@ -133,7 +134,14 @@ def rebuild(v,f,timings=None):
     import torch,comfy_extras.nodes_mesh_postprocess as MP
     with torch.inference_mode():
         gv,gf=v.cuda().float(),f.cuda().long()
-        a,b,_=_log(timings,'remesh',lambda:MP.remesh_narrow_band_dc(gv,gf,resolution=REMESH,scale=(REMESH+3)/REMESH,center=torch.zeros(3,device='cuda'),colors=None,band=1.,project_back=.9,qef=False,sign_mode='udf',drop_inverted_components=True,drop_enclosed_components=True))
+        wrap=lambda band:MP.remesh_narrow_band_dc(gv,gf,resolution=REMESH,scale=(REMESH+3)/REMESH,center=torch.zeros(3,device='cuda'),colors=None,band=band,project_back=.9,qef=False,sign_mode='udf',drop_inverted_components=True,drop_enclosed_components=True)
+        area=lambda p,t:float(torch.linalg.cross(p[t[:,1]]-p[t[:,0]],p[t[:,2]]-p[t[:,0]]).norm(dim=1).sum()/2)
+        a,b,_=_log(timings,'remesh',lambda:wrap(1.));span=gv.max(0).values-gv.min(0).values;box=2*float(span[0]*span[1]+span[1]*span[2]+span[2]*span[0]);band=1.;first=area(a,b.long())
+        if first>SHREDDED*box:
+            # The generator left gaps wider than the wrap in a large smooth surface: the wrap fell through and shredded it.
+            c,d,_=_log(timings,'remeshWide',lambda:wrap(2.))
+            if area(c,d.long())<first*.6:a,b,band=c,d,2.
+            del c,d
         del gv,gf
         out=_log(timings,'decimate',lambda:MP.qem_decimate_simplify(a,b,TARGET_FACES,colors=None,config=MP.QEMConfig()))
         rv,rf=out[0].float().cpu().numpy().astype(np.float64),out[1].long().cpu().numpy();del a,b,out
@@ -142,7 +150,7 @@ def rebuild(v,f,timings=None):
     drop=(area<area[main]*CRUMB_AREA)&(span<span[main]*CRUMB_SPAN)
     kept=rf[~drop[face]];used=np.unique(kept);index=np.full(len(rv),-1);index[used]=np.arange(len(used));rv,rf=rv[used],index[kept]
     before=open_edges(rf);rf=close_holes(rv,rf);after=open_edges(rf)
-    report=dict(faces=len(rf),vertices=len(rv),droppedPieces=int(drop.sum()),pieces=int((~drop).sum()),openEdgesBefore=before[0],openEdges=after[0],nonManifoldEdges=after[1])
+    report=dict(band=band,areaToBox=round(first/box,2),faces=len(rf),vertices=len(rv),droppedPieces=int(drop.sum()),pieces=int((~drop).sum()),openEdgesBefore=before[0],openEdges=after[0],nonManifoldEdges=after[1])
     return rv,rf,report
 
 def to_editor(v,f):
@@ -188,18 +196,18 @@ def generate(rgba,profile,dims,out,status=lambda text:None):
     for attempt in range(ATTEMPTS):
         timings={};raw_v,raw_f=trellis(rgba,profile,status,timings,attempt)
         status('形の表面を整えています');rv,rf,mesh_report=rebuild(raw_v,raw_f,timings);low_v,low_f=to_editor(rv,rf)
-        pose=_log(timings,'camera',lambda:fit_mesh(photo,upright(low_v),low_f,azimuth_limit=180,prefer_near=True))
+        pose=_log(timings,'camera',lambda:fit_mesh(photo,upright(low_v),low_f,azimuth_limit=180,prefer_near=True,accept_outer=True))
         iou=float(pose.get('fullMeshSilhouetteIoU') or pose.get('metrics',{}).get('iou') or 0)
         tries.append(dict(attempt=attempt,accepted=bool(pose['accepted']),reason=pose['reason'],iou=round(iou,4),azimuthDegrees=pose.get('azimuthDegrees'),timings=timings,mesh=mesh_report))
-        rank=(bool(pose['accepted']),iou)
+        fits=bool(pose['accepted']) and not pose.get('openingsDiffer');rank=(fits,bool(pose['accepted']),iou)
         if best is None or rank>best[0]:best=(rank,raw_v,raw_f,low_v,low_f,pose,attempt)
-        if pose['accepted'] and iou>=min(GOOD_IOU,pose.get('iouFloor',1)+.04):break
+        if fits and iou>=min(GOOD_IOU,pose.get('iouFloor',1)+.04):break
         if attempt+1<ATTEMPTS:status('形が写真と合わないため、別の候補を生成しています')
     _,raw_v,raw_f,low_v,low_f,pose,attempt=best
     high_v,high_f=to_editor(raw_v.numpy(),raw_f.numpy())
     span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);span=np.ptp(low_v,axis=0)
     ratio=np.log(span/np.asarray(dims,float));ratio-=np.median(ratio)
     report=dict(generator=GENERATOR,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,attempts=tries,quarterTurns=turn,
-        matchesPhoto=bool(pose['accepted']),photoIoU=round(best[0][1],4),photoReason=pose['reason'],
+        matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),photoIoU=round(best[0][2],4),photoReason=pose['reason'],
         proportionLogDifference=np.round(ratio,3).tolist(),proportionsAgree=bool(np.abs(ratio).max()<=PROPORTION_LIMIT))
     return low_v,low_f,high_v,high_f,report

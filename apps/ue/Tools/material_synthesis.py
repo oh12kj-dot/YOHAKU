@@ -198,6 +198,20 @@ def resample(kind,rgb,alpha,others):
 MISSING_MIN_FRACTION=.02    # share of the product's pixels: a part (thin legs are ~4%), not a knot or a label
 MISSING_CHROMA_DISTANCE=20. # Lab a*b* distance from every identified material: another colour, not its shadow
 MISSING_MIN_REGION=.005     # the largest connected region of it, share of the product's pixels
+DARK_LIGHTNESS=22.;DARK_CHROMA=9.;DARK_SHARE=.01;DARK_REGION=.003
+def add_dark_parts(samples,rgb,fg,rejected):
+    """Thin black legs and frames are too narrow for the answer's sample box (LUNAM, TRON) and, beside a pale material,
+    too close in colour direction to count as another colour family."""
+    from scipy.ndimage import binary_opening,label as connected
+    if len(samples)>=4 or np.min(hue_chroma(np.array([s['meanRgb'] for s in samples],np.float64))[0][:,0])<DARK_LIGHTNESS+14:return samples
+    lab,_,chroma=hue_chroma(rgb[fg].astype(np.float64));dark=(lab[:,0]<DARK_LIGHTNESS)&(chroma<DARK_CHROMA)
+    if dark.mean()<DARK_SHARE:return samples
+    mask=np.zeros(fg.shape,bool);mask[fg]=dark;mask=binary_opening(mask,iterations=1);regions,count=connected(mask)
+    if not count or np.max(np.bincount(regions.ravel())[1:])<DARK_REGION*fg.sum():return samples
+    rejected.append(dict(kind='other',reason='added: dark neutral part missing from the material answer',share=round(float(dark.mean()),3)))
+    return samples+[dict(kind='other',samplePixels=[],sampleSha256='',meanRgb=np.median(rgb[mask],axis=0).tolist(),tileScaleMm=PARAMETERS['other'][3],
+        status='colour-estimate-insufficient-sample',added='colour-family-missing-from-answer')]
+
 def add_missing_families(samples,rgb,alpha,job,rejected):
     """ADR-040: the material answer can miss a whole part (Vert FIKA: one 'wood' sample taken on the light grey top;
     the oak legs were never identified, and the generated legs took the grey with patches of photographed oak).
@@ -207,6 +221,7 @@ def add_missing_families(samples,rgb,alpha,job,rejected):
     from scipy.ndimage import binary_opening,label as connected
     fg=alpha>.98
     if fg.sum()<256 or not samples:return samples
+    samples=add_dark_parts(samples,rgb,fg,rejected)
     lab,_,_=hue_chroma(rgb[fg])
     known=hue_chroma(np.array([s['meanRgb'] for s in samples],np.float64))[0]
     far=np.min(np.linalg.norm(lab[:,None,1:]-known[None,:,1:],axis=2),axis=1)>=MISSING_CHROMA_DISTANCE
@@ -242,15 +257,17 @@ def add_missing_families(samples,rgb,alpha,job,rejected):
 
 SAME_COLOUR=8.      # CIELAB: two samples this close cannot be told apart on the surface
 def merge_same_colour(samples,rejected):
-    """One white mattress answered as both 'fabric' and 'other' splits into patches: keep the more specific kind."""
+    """Two kinds sampled from one surface (a white mattress as 'fabric' and 'other', a wood box drawn on beige cloth)
+    split it into patches. Keep the more plausible: not 'other', then not a near-colourless 'wood', then the first."""
     from multiview_photos import srgb_to_lab
-    kept=list(samples)
-    for s in samples:
-        if s['kind']!='other':continue
-        lab=srgb_to_lab(np.asarray(s['meanRgb'],np.float64)[None])[0]
-        twin=next((o for o in kept if o is not s and o['kind']!='other' and np.linalg.norm(srgb_to_lab(np.asarray(o['meanRgb'],np.float64)[None])[0]-lab)<SAME_COLOUR),None)
-        if twin is not None:kept.remove(s);rejected.append(dict(kind='other',reason='same-colour-as-'+twin['kind']))
-    return kept
+    lab=lambda s:srgb_to_lab(np.asarray(s['meanRgb'],np.float64)[None])[0]
+    def doubt(s):return (s['kind']=='other')*4+(s['kind']=='wood' and np.hypot(*lab(s)[1:])<NEUTRAL_CHROMA['wood']*1.6)*2+samples.index(s)*.01
+    kept=[]
+    for s in sorted(samples,key=doubt):
+        twin=next((o for o in kept if np.linalg.norm(lab(o)-lab(s))<SAME_COLOUR),None)
+        if twin is None:kept.append(s)
+        else:rejected.append(dict(kind=s['kind'],reason='same-colour-as-'+twin['kind']))
+    return [s for s in samples if any(s is k for k in kept)]
 
 SHADOW_HUE=30.;SHADOW_CHROMA=8.;SHADOW_LIGHTNESS=28.     # a dark wood part (walnut) is lighter than this
 def shadow_of(colour,samples):
@@ -428,6 +445,7 @@ def board_tile(strip):
     tile=np.stack([np.asarray(_I.fromarray(tile[:,:,k].astype(np.float32)).resize((size,size),_I.BILINEAR)) for k in range(3)],-1)
     return np.clip(tile,0,1).astype(np.float32),board.shape[1]   # tile, photo pixels it spans
 
+EXEMPLAR_MAX_CONTRAST=.13
 def photo_exemplar(region,positions,exemplar_views,base,ratio_median,max_half=192,kind=None):
     """Largest axis-aligned rectangle of this material in the photo that saw most of it, delit with the
     same detail ratio as the visible faces, quilted into a seamless tile. Returns (tile, tile size in mm)."""
@@ -453,6 +471,8 @@ def photo_exemplar(region,positions,exemplar_views,base,ratio_median,max_half=19
     if found is None:return None
     x,y,hx,hy=found
     ratio=photo_detail(photo)[y-hy:y+hy,x-hx:x+hx]/ratio_median
+    # Slats and reeded fronts are shape, not material (DEMI's top was covered with its doors' grooves).
+    if kind=='wood' and float(np.std(np.log(np.maximum(ratio@np.array([.2126,.7152,.0722]),.05))))>EXEMPLAR_MAX_CONTRAST:return None
     patch=np.clip(base*ratio,0,1)[::-1]            # rows upward, like the object-space mapping (z / y up)
     _,depth=project(positions[pick],camera)
     mm_per_pixel=float(np.median(depth))/camera['focal']
@@ -706,7 +726,10 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
         # A different material differs in hue/chroma or is much darker (black legs). A lighter patch of the same
         # hue is wear or a highlight on the same material (leather), never a new material.
         hue=np.linalg.norm(local[:,1:]-reference[None,1:],axis=1);darker=reference[0]-local[:,0]
-        return (hue>MISSED_MATERIAL_DELTA_E*.8)|(darker>MISSED_MATERIAL_DELTA_E)
+        # A dark texel that keeps the material's own hue is its shaded side (LUNAM's arm), not another material.
+        chroma=np.hypot(local[:,1],local[:,2]);own=np.hypot(reference[1],reference[2])
+        turn=np.degrees(np.arctan2(local[:,2],local[:,1])-np.arctan2(reference[2],reference[1]));same=(chroma>=SHADOW_CHROMA*.6)&(own>=SHADOW_CHROMA)&(np.abs((turn+180)%360-180)<SHADOW_HUE)
+        return ((hue>MISSED_MATERIAL_DELTA_E*.8)&~(same&(darker>0)))|((darker>MISSED_MATERIAL_DELTA_E)&~same)
     for i,sample in enumerate(materials):
         area=valid&(assignments==i);kind=sample['kind'];rough,metal,bump,scale=PARAMETERS[kind]
         if sample['samplePixels']:

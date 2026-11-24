@@ -74,8 +74,20 @@ def mirror_sources(positions,normals,source,wanted,axis,size):
     ok=np.isfinite(distance);ok[ok]&=np.sum(n[t[ok]]*flip*n[keep[near[ok]]],axis=1)>MIRROR_NORMAL
     return t[ok],keep[near[ok]]
 
-LIGHT_REDUCTION=4       # light is smooth: its average is computed on a smaller copy of the photo
+LIGHT_REDUCTION=8       # light is smooth: its average is computed on a smaller copy of the photo
 CAST_SHADOW_SCALE=.04;CAST_SHADOW_SHARE=.5      # half of the shade at this scale (edges of cast shadows) is taken out too
+BOARD_STEPS=(.012,.02,.03,.045,.06)
+def thin_boards(positions,normals,valid,wanted,size):
+    """True for texels (flat indices) whose surface has its opposite face close behind it."""
+    from scipy.spatial import cKDTree
+    p=positions.reshape(-1,3);n=normals.reshape(-1,3);all_=np.flatnonzero(valid.ravel());all_=all_[::max(1,len(all_)//400000)];tree=cKDTree(p[all_]);thin=np.zeros(len(wanted),bool)
+    for step in BOARD_STEPS:
+        todo=np.flatnonzero(~thin)
+        if not len(todo):break
+        distance,near=tree.query(p[wanted[todo]]-n[wanted[todo]]*step*size,workers=-1,distance_upper_bound=.008*size);ok=np.isfinite(distance)
+        ok[ok]&=np.sum(n[wanted[todo[ok]]]*n[all_[near[ok]]],axis=1)<-.8;thin[todo[ok]]=True
+    return thin
+
 def photo_detail(photo,scale=None,groups=None):
     """Multiplicative per-channel detail (H,W,3): grain, creases, seams and, with a wider scale, board/hide
     colour variation. Variation wider than `scale` x object size is treated as lighting and divided out.
@@ -88,11 +100,17 @@ def photo_detail(photo,scale=None,groups=None):
         low=np.stack([gaussian_filter(rgb[:,:,k]*fg,sigma)/weight for k in range(3)],-1)
         ratio=np.clip(rgb/np.maximum(low,.02),.4,1.8)
     else:
+        from scipy.ndimage import median_filter
         q=LIGHT_REDUCTION;h,w=fg.shape;small=lambda a:a[:h//q*q,:w//q*q].reshape(h//q,q,w//q,q).mean((1,3))
+        coords=np.meshgrid(np.clip((np.arange(h)+.5)/q-.5,0,h//q-1),np.clip((np.arange(w)+.5)/q-.5,0,w//q-1),indexing='ij')
         def spread(values,share,width):
-            area=gaussian_filter(small(share),width/q);full=gaussian_filter(small(values*share),width/q)/np.maximum(area,1e-5)
-            grid=np.clip((np.arange(h)+.5)/q-.5,0,h//q-1),np.clip((np.arange(w)+.5)/q-.5,0,w//q-1);coords=np.meshgrid(*grid,indexing='ij')
-            return map_coordinates(full,coords,order=1),map_coordinates(area,coords,order=1)>1e-4
+            """Smooth level of the group's own pixels. A running median ignores thin dark frames, seams and shadow lines,
+            which an average would smear into a halo beside them (white panels in a metal frame)."""
+            area=small(share);own=area>.25
+            if own.sum()<12:return np.zeros((h,w),np.float32),np.zeros((h,w),bool)
+            level=small(values*share)/np.maximum(area,1e-4);near=distance_transform_edt(~own,return_distances=False,return_indices=True);level=level[near[0],near[1]]
+            level=gaussian_filter(median_filter(level,size=max(3,int(width/q*1.6)|1),mode='nearest'),width/q*.5)
+            return map_coordinates(level,coords,order=1),map_coordinates(gaussian_filter(own.astype(np.float32),2),coords,order=1)>.02
         low=np.zeros_like(rgb);total=np.zeros((h,w,1),np.float32)
         for j in range(groups.shape[2]):
             share=groups[:,:,j]*fg
@@ -116,7 +134,7 @@ def light_groups(photo,faces,material_plan):
     from multiview_photos import srgb_to_lab
     means=srgb_to_lab(np.array([s['meanRgb'] for s in material_plan['samples']],np.float64))
     if len(means)<2:return faces
-    lab=srgb_to_lab(gaussian_filter(photo[:,:,:3],(1,1,0)).reshape(-1,3).astype(np.float64));weight=np.array([.25,1,1])
+    lab=srgb_to_lab(gaussian_filter(photo[:,:,:3],(1,1,0)).reshape(-1,3).astype(np.float64));weight=np.array([.25,1,1]) if max(np.linalg.norm(a[1:]-b[1:]) for a in means for b in means)>=MATERIAL_SOFTNESS else np.array([1.,1,1])
     distance=np.linalg.norm((lab[:,None,:]-means[None])*weight,axis=2);share=np.exp(-((distance-distance.min(1,keepdims=True))/MATERIAL_SOFTNESS)**2*4);share/=share.sum(1,keepdims=True)
     share=share.reshape(*photo.shape[:2],-1).astype(np.float32)
     return np.concatenate([faces*share[:,:,k:k+1] for k in range(share.shape[2])],axis=2)
@@ -131,6 +149,7 @@ def photo_local_colour(photo):
 def detail_luminance(detail):
     return detail@np.array([.2126,.7152,.0722],np.float32)
 
+MAIN_BOUNDARY=(2.5,6.)      # the listed size stretches the generated shape by a few percent
 PATTERN_FINE=.004;PATTERN_WIDE=.03   # share of the object's photo size
 PATTERN_MIN_TEXELS=1500;PATTERN_AGREES=.15;PATTERN_MARGIN=.1
 def photo_pattern(photo):
@@ -248,7 +267,7 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         if register:
             from mesh_photo_camera import fit_mesh as fit_camera
             if not texture_only:
-                pose=fit_camera(photo,v,triangles,azimuth_limit=100,prefer_near=True)
+                pose=fit_camera(photo,v,triangles,azimuth_limit=100,prefer_near=True,boundary_limits=MAIN_BOUNDARY,accept_outer=True)
             else:
                 pose=fit_camera(photo,v,triangles,azimuth_limit=180)
                 if pose['reason']=='ambiguous-photo-alignment':
@@ -287,7 +306,7 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             actual_iou=float(np.sum(actual_mask&photograph_mask)/max(1,np.sum(actual_mask|photograph_mask)))
             pose['meshSilhouetteIoU']=actual_iou
             from mesh_photo_camera import iou_floor
-            if actual_iou<=iou_floor(photograph_mask,.84):
+            if actual_iou<=(.7 if pose.get('openingsDiffer') else iou_floor(photograph_mask,.84)):
                 pose['rejectedCamera']=pose.pop('camera');pose.update(accepted=False,reason='actual-mesh-silhouette-disagreement');camera=None
                 projected=(xy-low)/span;px=projected[:,0]*(x1-x0)+x0;py=(1-projected[:,1])*(y1-y0)+y0;depth=reference_vertices@cam
                 zbuffer=depth_buffer(px,py,depth,triangles,alpha.shape,False)
@@ -398,20 +417,26 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             if project_photo(len(photos),dict(row,view=first,textureOnly=True),image,True):
                 project_photo(len(photos),dict(row,view=second,textureOnly=True,mirrored=True),mirror,True);break
     photographed=best>0
-    mirrored=dict(leftRight=0,frontBack=0,frontBackMaterialOnly=0)
+    mirrored=dict(leftRight=0,frontBack=0,frontBackMaterialOnly=0,shallowMaterialOnly=0)
     if register and material_plan is not None:
         size=float(np.ptp(v,axis=0).max())
+        # A seat or top seen too shallowly for its pattern still shows its colour (KAINO's fabric seat became wood).
+        shallow_seen=valid&~(best>0)&(graze_facing>=GRAZE_MIN_FACING)
+        for a in (colors,observed_low):a[shallow_seen]=graze_colour[shallow_seen]
+        best[shallow_seen]=1e-3;mirrored['shallowMaterialOnly']=int(shallow_seen.sum())
         def flat(a):return a.reshape(-1,*a.shape[2:])
         def copy(t,s,fine):
             for a in (colors,observed_low):flat(a)[t]=flat(observed_low)[s]
             if fine:
                 flat(detail)[t]=flat(detail)[s];flat(best)[t]=flat(best)[s]*.9;flat(registered)[t]=flat(registered)[s]
             else:flat(best)[t]=1e-3
-        t,s=mirror_sources(positions,normals,(best>0)&registered,valid&~(best>0),0,size);copy(t,s,True);mirrored['leftRight']=len(t)
+        t,s=mirror_sources(positions,normals,(best>2e-3)&registered,valid&~(best>2e-3),0,size);copy(t,s,True);mirrored['leftRight']=len(t)
         # Front and back differ (doors, handles): their detail is never copied, only which material it is.
-        side=np.abs(normals[:,:,1])<.5;known=(best>0)&registered
+        side=np.abs(normals[:,:,1])<.5;known=(best>2e-3)&registered
         t,s=mirror_sources(positions,normals,known&side,valid&~(best>0)&side,1,size);copy(t,s,True);mirrored['frontBack']=len(t)
-        t,s=mirror_sources(positions,normals,known,valid&~(best>0)&~side,1,size);copy(t,s,False);mirrored['frontBackMaterialOnly']=len(t)
+        # Only for boards (a bed's head and foot): a cabinet's back is not what its doors are made of.
+        t,s=mirror_sources(positions,normals,known,valid&~(best>0)&~side,1,size);thin=thin_boards(positions,normals,valid,t,size)
+        copy(t[thin],s[thin],False);mirrored['frontBackMaterialOnly']=int(thin.sum())
     seen=best>0
     if material_plan is not None:
         from material_synthesis import generate_atlas

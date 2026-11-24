@@ -9,6 +9,7 @@ SEARCH_THREADS=max(2,min(8,(os.cpu_count() or 4)//2))
 # 0.5-px (at the 192-px search size) outline error covers, never below IOU_FLOOR_MIN.
 IOU_TOLERANCE_PX=.5
 IOU_FLOOR_MIN=.7
+OUTER_IOU=.93;GAP_SHARE=.003
 def iou_floor(mask,base):
     from scipy.ndimage import binary_erosion
     mask=np.asarray(mask,bool);area=int(mask.sum())
@@ -93,8 +94,9 @@ def mask_metrics(predicted,target):
     return dict(iou=float(np.sum(predicted&target)/union),meanBoundary=float(np.mean(np.minimum(distances,12))),
                 p95Boundary=float(np.quantile(distances,.95)),openingRetention=retention)
 
-def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limit=75,prefer_near=False,boundary_limits=(1.5,4)):
+def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limit=75,prefer_near=False,accept_outer=False,boundary_limits=(1.5,4)):
     """azimuth_limit 180 searches every side; prefer_near then settles near-equal poses by the smaller turn.
+    accept_outer also takes a pose whose outer outline agrees while openings (slats, thin frames) differ, and says so.
     boundary_limits: (mean, p95) at the 192-px search size. Shape refinement passes a wider limit,
     because its purpose is to remove exactly the outline disagreement that the strict limit rejects."""
     from PIL import Image
@@ -197,7 +199,11 @@ def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limi
     report=dict(method='actual-triangle-silhouette',orientationSource='selected-photo-view-and-generated-mesh',
         fitResolution=192,metrics=metrics,renders=renders,seconds=time.perf_counter()-began,searchExhausted=exhausted,
         azimuthDegrees=float(p[0]),elevationDegrees=float(p[1]),rollDegrees=float(p[2]),parameters=p.tolist())
-    if metrics['iou']<iou_floor(masks[192],.88) or metrics['meanBoundary']>boundary_limits[0] or metrics['p95Boundary']>boundary_limits[1] or metrics['openingRetention']<.8:camera['focal']*=original_size/192;camera['center']=(np.array(camera['center'])*original_size/192).tolist();camera['target']=(np.array(camera['target'])*height).tolist();camera['distance']*=height;return rejected('actual-mesh-silhouette-disagreement',rejectedCamera=camera,**report)
+    outer=None
+    if accept_outer:
+        q=p.copy();q[5:]*=192/128;xy,_=project(v,camera);outer=mask_metrics(binary_fill_holes(silhouette(xy,f,192)),binary_fill_holes(masks[192]));report['outerMetrics']=outer
+    outer_agrees=outer is not None and outer['iou']>=OUTER_IOU and outer['meanBoundary']<=boundary_limits[0] and outer['p95Boundary']<=boundary_limits[1]
+    if not outer_agrees and (metrics['iou']<iou_floor(masks[192],.88) or metrics['meanBoundary']>boundary_limits[0] or metrics['p95Boundary']>boundary_limits[1] or metrics['openingRetention']<.8):camera['focal']*=original_size/192;camera['center']=(np.array(camera['center'])*original_size/192).tolist();camera['target']=(np.array(camera['target'])*height).tolist();camera['distance']*=height;return rejected('actual-mesh-silhouette-disagreement',rejectedCamera=camera,**report)
     def world(camera):
         return dict(camera,focal=camera['focal']*original_size/192,center=(np.array(camera['center'])*original_size/192).tolist(),
             target=(np.array(camera['target'])*height).tolist(),distance=camera['distance']*height)
@@ -211,5 +217,9 @@ def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limi
     xy,depth=project(vertices,camera);full=silhouette(xy,f,original_size)
     full_iou=float(np.sum(full&full_mask)/max(1,np.sum(full|full_mask)));report['fullMeshSilhouetteIoU']=full_iou
     report['iouFloor']=iou_floor(full_mask,.84)
-    if full_iou<=report['iouFloor']:return rejected('full-mesh-silhouette-disagreement',**report)
+    # Narrow gaps (slats) vanish at the search size: compare them at the photo's own resolution, without their rim.
+    gaps=binary_erosion(binary_fill_holes(full_mask)&~full_mask,iterations=max(1,original_size//512))
+    report['gapRetention']=float(np.mean(~full[gaps])) if gaps.sum()>=full_mask.sum()*GAP_SHARE else 1.
+    if metrics['openingRetention']<.8 or report['gapRetention']<.6:report['openingsDiffer']=True
+    if full_iou<=report['iouFloor'] and not (outer_agrees and full_iou>.7):return rejected('full-mesh-silhouette-disagreement',**report)
     return dict(accepted=True,reason='actual-mesh-silhouette-agrees',photoAlignmentConfidence='geometric-registration-only',camera=camera,**report)
