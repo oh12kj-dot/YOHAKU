@@ -22,4 +22,7 @@ class YOHAKU_API UFurnitureDefinition : public UDataAsset
     UPROPERTY(EditAnywhere) FString Provenance;
     UPROPERTY(EditAnywhere) bool bStudyCandidate = true;
     UPROPERTY(EditAnywhere) TArray<FFurnitureMeshPart> Parts;
+    UPROPERTY(VisibleAnywhere) TArray<FVector> SurfaceVerticesMm;
+    UPROPERTY(VisibleAnywhere) TArray<int32> SurfaceTriangles;
+    UFUNCTION(BlueprintCallable, CallInEditor) bool PrepareSurfaceGeometry();
 };

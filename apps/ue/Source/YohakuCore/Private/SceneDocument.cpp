@@ -1,6 +1,93 @@
-#include "SceneDocument.h"
+﻿#include "SceneDocument.h"
+#include "FurnitureSupport.h"
+#include "TextFurniture.h"
 namespace Yohaku
 {
+FString WindowTypeName(EWindowType Type)
+{
+    switch (Type)
+    {
+    case EWindowType::SlidingFullHeight: return TEXT("掃き出し引違い窓");
+    case EWindowType::SlidingWaist: return TEXT("腰高引違い窓");
+    case EWindowType::Fixed: return TEXT("FIX窓");
+    case EWindowType::Casement: return TEXT("縦すべり出し窓");
+    default: return TEXT("標準窓（従来）");
+    }
+}
+FString WindowTypeKey(EWindowType Type)
+{
+    switch (Type)
+    {
+    case EWindowType::SlidingFullHeight: return TEXT("sliding-full-height");
+    case EWindowType::SlidingWaist: return TEXT("sliding-waist");
+    case EWindowType::Fixed: return TEXT("fixed");
+    case EWindowType::Casement: return TEXT("casement");
+    default: return TEXT("generic");
+    }
+}
+FString DoorTypeName(EDoorType Type)
+{
+    switch (Type)
+    {
+    case EDoorType::Sliding: return TEXT("引き戸");
+    case EDoorType::Closet: return TEXT("クローゼット（観音開き）");
+    case EDoorType::Entrance: return TEXT("玄関ドア");
+    default: return TEXT("開き戸");
+    }
+}
+FString DoorTypeKey(EDoorType Type)
+{
+    switch (Type)
+    {
+    case EDoorType::Sliding: return TEXT("sliding");
+    case EDoorType::Closet: return TEXT("closet");
+    case EDoorType::Entrance: return TEXT("entrance");
+    default: return TEXT("hinged");
+    }
+}
+FString PendantStyleName(EPendantStyle Style)
+{
+    switch (Style)
+    {
+    case EPendantStyle::Dome: return TEXT("ドームシェード");
+    case EPendantStyle::Globe: return TEXT("大きい丸型（傘なし）");
+    case EPendantStyle::Drum: return TEXT("ドラム（布シェード）");
+    default: return TEXT("円錐シェード");
+    }
+}
+FString PendantStyleKey(EPendantStyle Style)
+{
+    switch (Style)
+    {
+    case EPendantStyle::Dome: return TEXT("dome");
+    case EPendantStyle::Globe: return TEXT("globe");
+    case EPendantStyle::Drum: return TEXT("drum");
+    default: return TEXT("cone");
+    }
+}
+FOpening DoorDefaults(EDoorType Type)
+{
+    FOpening O;
+    O.Kind = EOpeningKind::Door;
+    O.DoorType = Type;
+    O.Width = 800; O.Height = 2000; O.Sill = 0;
+    if (Type == EDoorType::Closet) O.Width = 1200;
+    if (Type == EDoorType::Entrance) { O.Width = 900; O.Height = 2200; }
+    return O;
+}
+FOpening WindowDefaults(EWindowType Type)
+{
+    FOpening O;
+    O.Kind = EOpeningKind::Window;
+    O.WindowType = Type;
+    O.Width = 800; O.Height = 1200; O.Sill = 900;
+    if (Type == EWindowType::SlidingFullHeight) { O.Width = 1800; O.Height = 2000; O.Sill = 0; }
+    if (Type == EWindowType::SlidingWaist) { O.Width = 1600; O.Height = 1100; O.Sill = 900; }
+    if (Type == EWindowType::Fixed) { O.Width = 900; }
+    if (Type == EWindowType::Casement) { O.Width = 600; O.Height = 900; O.Sill = 1200; }
+    return O;
+}
+
 bool ValidateGeometry(const FScene &, FString &);
 bool SplitSharedWalls(FScene &, FString &);
 double Normalize(double V)
@@ -20,22 +107,84 @@ static bool Range(double V, double L, double H)
 {
     return FMath::IsFinite(V) && V >= L && V <= H;
 }
+static bool RemapWalls(const FScene &Scene, const FRoom &Old, FRoom &Room, FString &Error)
+{
+    const int32 Count = Room.Polygon.Num(), OldCount = Old.Polygon.Num();
+    if (Count < 3 || OldCount != Old.Walls.Num())
+        return false;
+    if (Room.Polygon == Old.Polygon)
+    {
+        Room.Walls = Old.Walls;
+        return true;
+    }
+    // An anchored cyclic correspondence preserves the meaning of changed edges, including moved corners.
+    if (Count == OldCount)
+    {
+        int32 Offset = INDEX_NONE, Anchors = 0;
+        bool Consistent = true;
+        for (int32 I = 0; I < Count; ++I)
+            for (int32 J = 0; J < OldCount; ++J)
+                if (Room.Polygon[I].Equals(Old.Polygon[J], .001))
+                {
+                    const int32 Candidate = (I - J + Count) % Count;
+                    if (Offset != INDEX_NONE && Candidate != Offset)
+                        Consistent = false;
+                    Offset = Candidate;
+                    ++Anchors;
+                }
+        if (Consistent && Anchors >= 2)
+        {
+            Room.Walls.SetNum(Count);
+            for (int32 I = 0; I < Count; ++I)
+                Room.Walls[I] = Old.Walls[(I - Offset + Count) % Count];
+            return true;
+        }
+    }
+    Room.Walls.Reset();
+    Room.Walls.SetNum(Count);
+    TSet<int32> Matched;
+    for (int32 I = 0; I < Count; ++I)
+        for (int32 J = 0; J < OldCount; ++J)
+            if (!Matched.Contains(J) && Room.Polygon[I].Equals(Old.Polygon[J], .001) &&
+                Room.Polygon[(I + 1) % Count].Equals(Old.Polygon[(J + 1) % OldCount], .001))
+            {
+                Room.Walls[I] = Old.Walls[J];
+                Matched.Add(J);
+                break;
+            }
+    for (int32 I = 0; I < OldCount; ++I)
+        if (!Matched.Contains(I))
+        {
+            const auto &Wall = Old.Walls[I];
+            const bool HasOpening = Scene.Openings.ContainsByPredicate(
+                [&](const auto &O) { return O.WallId == Wall.Id || O.OtherWallId == Wall.Id; });
+            if (Wall.Finish != 0 || HasOpening)
+            {
+                Error = TEXT("塗った壁や開口の対応を特定できません。壁・角のドラッグで形を変えてください。");
+                return false;
+            }
+        }
+    return true;
+}
 FString VariantId(EVariant V)
 {
     return V == EVariant::Brown ? TEXT("study-psf-v3-brown") : TEXT("study-psf-v3-blue-gray");
 }
 bool BuiltinAsset(const FString &Id, const FString &Hash, FAsset &A, FString &Error)
 {
-    if ((Id != VariantId(EVariant::Brown) && Id != VariantId(EVariant::BlueGray)) ||
-        (!Hash.IsEmpty() && Hash != TEXT("builtin-v3")))
+    if (Id.StartsWith(TEXT("text-"))) return ResolveTextFurniture(Id, Hash, A, Error);
+    const bool V4 = Id == TEXT("study-psf-v4-brown") || Id == TEXT("study-psf-v4-blue-gray");
+    const FString ExpectedHash = V4 ? TEXT("builtin-v4") : TEXT("builtin-v3");
+    if ((!V4 && Id != VariantId(EVariant::Brown) && Id != VariantId(EVariant::BlueGray)) ||
+        (!Hash.IsEmpty() && Hash != ExpectedHash))
     {
         Error = TEXT("未対応または内容が変わった家具版です");
         return false;
     }
     A = FAsset();
     A.Id = Id;
-    A.ManifestHash = TEXT("builtin-v3");
-    A.Name = TEXT("PSF SOFA 2P");
+    A.ManifestHash = ExpectedHash;
+    A.Name = V4 ? TEXT("PSF SOFA 2P / 写真参照 v4") : TEXT("PSF SOFA 2P / v3");
     A.SourceUrl = TEXT("https://flymee.jp/product/106294/");
     A.DimensionStatus = TEXT("single-source-unverified");
     A.MaterialStatus = TEXT("photo-referenced-study");
@@ -99,10 +248,36 @@ const FAsset *FScene::Asset(const FString &Id) const
 {
     return Assets.FindByPredicate([&](const FAsset &A) { return A.Id == Id; });
 }
+bool FScene::UsesAsset(const FString &Id) const
+{
+    return Items.ContainsByPredicate([&](const FItem &Item) { return Item.AssetId == Id; });
+}
+bool IsGeneratedModelFileId(const FString &Id)
+{
+    for (const auto Prefix : {TEXT("text-v2-"), TEXT("study-hy3d-"), TEXT("study-triposr-"),
+                              TEXT("study-analytic-"), TEXT("study-mv-")})
+    {
+        if (!Id.StartsWith(Prefix, ESearchCase::CaseSensitive))
+            continue;
+        const int32 Start = FCString::Strlen(Prefix);
+        const int32 SuffixLength = Start == 8 ? 64 : 32; // text-v2 uses SHA-256; study ids use 32 hex characters
+        if (Id.Len() != Start + SuffixLength)
+            return false;
+        for (int32 Index = Start; Index < Id.Len(); ++Index)
+        {
+            const TCHAR Ch = Id[Index];
+            if (!(Ch >= TEXT('0') && Ch <= TEXT('9')) && !(Ch >= TEXT('a') && Ch <= TEXT('f')))
+                return false;
+        }
+        return true;
+    }
+    return false;
+}
 bool Validate(const FScene &S, FString &Error)
 {
     Error = TEXT("部屋・家具・開口の値または参照が不正です");
-    if (S.Assets.Num() < 2 || S.Assets.Num() > 100 || S.Items.Num() > 200)
+    if (S.Assets.Num() < 2 || S.Assets.Num() > 100 || S.Items.Num() > 200 || !S.Asset(VariantId(EVariant::Brown)) ||
+        !S.Asset(VariantId(EVariant::BlueGray)))
         return false;
     TSet<FString> AssetIds;
     for (const auto &A : S.Assets)
@@ -126,8 +301,11 @@ bool Validate(const FScene &S, FString &Error)
     for (const auto &I : S.Items)
     {
         if (!I.Id.IsValid() || Ids.Contains(I.Id) || !S.Room(I.RoomId) || !S.Asset(I.AssetId) ||
-            !Range(I.X, -100000, 100000) || !Range(I.Z, -100000, 100000) || !FMath::IsFinite(I.Yaw))
+            !Range(I.X, -100000, 100000) || !Range(I.Z, -100000, 100000) || !FMath::IsFinite(I.Yaw) || !Range(I.BaseHeight, 0, 30000))
             return false;
+        if (I.BaseHeight > 0 && (I.BaseHeight + S.Asset(I.AssetId)->Size.Z > S.Room(I.RoomId)->Height + .001 ||
+            !ContainsFootprint(*S.Room(I.RoomId), Footprint(I, *S.Asset(I.AssetId)))))
+        { Error = TEXT("家具の高さが天井を超えるか、部屋の外に出ています"); return false; }
         Ids.Add(I.Id);
     }
     if (!ValidateGeometry(S, Error))
@@ -144,6 +322,9 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         Error = M;
         return false;
     };
+    if (E.Type == EEditType::DrawWall || E.Type == EEditType::EraseWall || E.Type == EEditType::PaintCells ||
+        E.Type == EEditType::PaintRoomWalls || E.Type == EEditType::MoveRoom)
+        return ApplyBuildEdit(Before, E, After, Error);
     switch (E.Type)
     {
     case EEditType::Room: {
@@ -155,6 +336,8 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
                       {Min.X + Normalize(E.Width), Min.Y + Normalize(E.Depth)},
                       {Min.X, Min.Y + Normalize(E.Depth)}};
         R->Height = Normalize(E.Height);
+        if (!SplitSharedWalls(After, Error))
+            return false;
         break;
     }
     case EEditType::AddRoom:
@@ -169,19 +352,108 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             auto Old = *R;
             *R = E.Room;
             R->Id = Old.Id;
-            if (R->Polygon == Old.Polygon)
-                R->Walls = Old.Walls;
-            else
-            {
-                R->Walls.Reset();
-                for (int32 I = 0; I < R->Polygon.Num(); ++I)
-                    R->Walls.Add(FWall());
-            }
+            if (!RemapWalls(Before, Old, *R, Error))
+                return false;
         }
+        if (!SplitSharedWalls(After, Error))
+            return false;
+        break;
+    case EEditType::MoveWall:
+    case EEditType::MoveVertex: {
+        const auto OriginalWalls = Walls(Before);
+        const auto *W = OriginalWalls.FindByPredicate([&](const auto &V) { return V.Id == E.WallId; });
+        if (!W || E.Delta.ContainsNaN() || E.Delta.Size() > 60000)
+            return Fail(TEXT("動かす壁または移動量が不正です"));
+        auto Along = (W->B - W->A).GetSafeNormal();
+        auto Normal = FVector2D(-Along.Y, Along.X);
+        auto Shift = E.Type == EEditType::MoveVertex ? E.Delta : Normal * FVector2D::DotProduct(E.Delta, Normal);
+        for (auto &Stroke : After.StrokeWalls)
+        {
+            if (Stroke.A.Equals(W->A, .001) || (E.Type == EEditType::MoveWall && Stroke.A.Equals(W->B, .001)))
+                Stroke.A += Shift;
+            if (Stroke.B.Equals(W->A, .001) || (E.Type == EEditType::MoveWall && Stroke.B.Equals(W->B, .001)))
+                Stroke.B += Shift;
+        }
+        for (auto &Room : After.Rooms)
+            for (auto &P : Room.Polygon)
+                if (P.Equals(W->A, .001) || (E.Type == EEditType::MoveWall && P.Equals(W->B, .001)))
+                    P += Shift;
+        if (!SplitSharedWalls(After, Error))
+            return false;
+        for (const auto &I : Before.Items)
+        {
+            const auto *OldRoom = Before.Room(I.RoomId);
+            const auto *NewRoom = After.Room(I.RoomId);
+            const auto *A = Before.Asset(I.AssetId);
+            if (OldRoom && NewRoom && A && ContainsFootprint(*OldRoom, Footprint(I, *A)) &&
+                !ContainsFootprint(*NewRoom, Footprint(I, *A)))
+                return Fail(TEXT("壁を動かすと家具が部屋の外に出ます。家具の位置を先に変更してください"));
+        }
+        break;
+    }
+    case EEditType::Column: {
+        auto *Existing = After.Columns.FindByPredicate([&](const auto &C) { return C.Id == E.Column.Id; });
+        if (Existing)
+            *Existing = E.Column;
+        else
+            After.Columns.Add(E.Column);
+        break;
+    }
+    case EEditType::RemoveColumn:
+        if (!After.Columns.RemoveAll([&](const auto &C) { return C.Id == E.Target; }))
+            return false;
+        break;
+    case EEditType::Light: {
+        auto *Existing = After.Lights.FindByPredicate([&](const auto &L) { return L.Id == E.Light.Id; });
+        if (Existing)
+            *Existing = E.Light;
+        else
+            After.Lights.Add(E.Light);
+        break;
+    }
+    case EEditType::RemoveLight:
+        if (!After.Lights.RemoveAll([&](const auto &L) { return L.Id == E.Target; }))
+            return false;
+        break;
+    case EEditType::ToggleSwitch: {
+        auto *Switch = After.Lights.FindByPredicate([&](const auto &L) { return L.Id == E.Target && L.bSwitch; });
+        if (!Switch)
+            return false;
+        const FGuid Room = Switch->RoomId;
+        bool AnyLight = false, AnyOn = false;
+        for (const auto &L : After.Lights)
+            if (!L.bSwitch && L.RoomId == Room)
+            {
+                AnyLight = true;
+                AnyOn |= L.bOn;
+            }
+        if (!AnyLight)
+            return Fail(TEXT("このスイッチの部屋に照明がありません"));
+        for (auto &L : After.Lights)
+            if (L.RoomId == Room)
+                L.bOn = L.bSwitch ? (L.Id == E.Target ? !AnyOn : L.bOn) : !AnyOn;
+        // Every switch of the room shows the new state.
+        for (auto &L : After.Lights)
+            if (L.bSwitch && L.RoomId == Room)
+                L.bOn = !AnyOn;
+        break;
+    }
+    case EEditType::RoomLighting:
+        if (!R)
+            return false;
+        R->LightIntensity = E.Room.LightIntensity;
+        R->LightTemperature = E.Room.LightTemperature;
+        R->bRoomLight = E.Room.bRoomLight;
         break;
     case EEditType::RemoveRoom:
         if (!R || After.Rooms.Num() == 1)
             return Fail(TEXT("最後の部屋は削除できません"));
+        for (const auto &C : After.Columns)
+            if (C.RoomId == R->Id)
+                return Fail(TEXT("柱のある部屋は削除できません"));
+        for (const auto &L : After.Lights)
+            if (L.RoomId == R->Id)
+                return Fail(TEXT("照明のある部屋は削除できません"));
         for (const auto &I : After.Items)
             if (I.RoomId == R->Id)
                 return Fail(TEXT("家具のある部屋は削除できません"));
@@ -192,14 +464,23 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             for (auto O : After.Openings)
                 if (Removed.Contains(O.WallId) || Removed.Contains(O.OtherWallId))
                     return Fail(TEXT("開口のある部屋は削除できません"));
+            After.FloorCells.RemoveAll([&](const auto &C) { return C.RoomId == E.RoomId; });
             After.Rooms.RemoveAll([&](const FRoom &X) { return X.Id == E.RoomId; });
         }
         break;
     case EEditType::Surface:
+        if (auto *Stroke = After.StrokeWalls.FindByPredicate([&](const auto &V) { return V.Id == E.WallId; }))
+        {
+            Stroke->Finish = E.Finish;
+            break;
+        }
         if (!R)
             return false;
         if (!E.WallId.IsValid() && E.Surface == ESurface::Floor)
+        {
             R->FloorFinish = E.Finish;
+            After.FloorCells.RemoveAll([&](const auto &C) { return C.RoomId == R->Id; });
+        }
         else
         {
             FGuid W = E.WallId;
@@ -211,9 +492,12 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
                 W = R->Walls[Map[static_cast<int32>(E.Surface)]].Id;
             }
             auto *Wall = R->Walls.FindByPredicate([&](const FWall &V) { return V.Id == W; });
-            if (!Wall)
+            if (Wall)
+                Wall->Finish = E.Finish;
+            else if (auto *Stroke = After.StrokeWalls.FindByPredicate([&](const auto &V) { return V.Id == W; }))
+                Stroke->Finish = E.Finish;
+            else
                 return false;
-            Wall->Finish = E.Finish;
         }
         break;
     case EEditType::Opening: {
@@ -234,6 +518,8 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         After.Assets.Add(E.Asset);
         break;
     case EEditType::Add:
+        if (!After.Asset(E.Item.AssetId) && E.Asset.Id == E.Item.AssetId && !E.Asset.Id.IsEmpty())
+            After.Assets.Add(E.Asset);
         After.Items.Add(E.Item);
         break;
     case EEditType::Move:
@@ -241,6 +527,7 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             return false;
         After.Items[At].X = E.Item.X;
         After.Items[At].Z = E.Item.Z;
+        After.Items[At].BaseHeight = E.Item.BaseHeight;
         After.Items[At].Yaw = E.Item.Yaw;
         After.Items[At].RoomId = E.Item.RoomId;
         break;
@@ -262,7 +549,11 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         break;
     case EEditType::Variant:
     case EEditType::Replace: {
-        if (At == INDEX_NONE || !After.Asset(E.Item.AssetId))
+        if (At == INDEX_NONE)
+            return Fail(TEXT("交換する家具がありません"));
+        if (!After.Asset(E.Item.AssetId) && E.Asset.Id == E.Item.AssetId && !E.Asset.Id.IsEmpty())
+            After.Assets.Add(E.Asset);
+        if (!After.Asset(E.Item.AssetId))
             return Fail(TEXT("交換先の家具版がありません"));
         auto &I = After.Items[At];
         FItem Old = I;
@@ -300,6 +591,22 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             P.Y = Normalize(P.Y);
         }
     }
+    for (auto &C : After.Columns)
+    {
+        C.X = Normalize(C.X);
+        C.Z = Normalize(C.Z);
+        C.Width = Normalize(C.Width);
+        C.Depth = Normalize(C.Depth);
+        C.Height = Normalize(C.Height);
+        C.Yaw = Angle(C.Yaw);
+    }
+    for (auto &L : After.Lights)
+    {
+        L.X = Normalize(L.X);
+        L.Z = Normalize(L.Z);
+        L.Height = Normalize(L.Height);
+        L.Yaw = Angle(L.Yaw);
+    }
     for (auto &O : After.Openings)
     {
         O.Offset = Normalize(O.Offset);
@@ -313,8 +620,16 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             return Fail(TEXT("角度が不正です"));
         I.X = Normalize(I.X);
         I.Z = Normalize(I.Z);
+        I.BaseHeight = Normalize(I.BaseHeight);
         I.Yaw = Angle(I.Yaw);
     }
+    if (E.Type == EEditType::Room || E.Type == EEditType::SetPolygon || E.Type == EEditType::MoveWall ||
+        E.Type == EEditType::MoveVertex)
+        After.FloorCells.RemoveAll([&](const auto &C) {
+            const auto *Room = After.Room(C.RoomId);
+            return Room && FloorCellPolygon(*Room, C.X, C.Z).Num() < 3;
+        });
+    if (!PreservesFurnitureSupport(Before, After, Error)) return false;
     return Validate(After, Error);
 }
 bool FDocument::Commit(const FEdit &E, FString &Error)
@@ -350,13 +665,31 @@ bool FDocument::Redo()
 bool FDocument::ReplaceLoaded(const FString &Json, FString &Error)
 {
     FScene Next;
-    if (!Decode(Json, Next, Error, ResolveAsset))
+    if (!ReadLayout(Json, Next, Error))
         return false;
     Scene = MoveTemp(Next);
     Past.Reset();
     Future.Reset();
     MarkSaved();
     return true;
+}
+bool FDocument::ReadLayout(const FString &Json, FScene &Out, FString &Error) const
+{
+    return Decode(Json, Out, Error, ResolveAsset);
+}
+void FDocument::ForgetDeletedAsset(const FString &Id)
+{
+    check(!Scene.UsesAsset(Id));
+    // Both stacks are newest-to-apply at their end. Stop at the first state that needs the file.
+    for (auto *Stack : {&Past, &Future})
+    {
+        const int32 LastUsing = Stack->FindLastByPredicate([&](const FScene &State) { return State.UsesAsset(Id); });
+        if (LastUsing != INDEX_NONE)
+            Stack->RemoveAt(0, LastUsing + 1);
+        for (auto &State : *Stack)
+            State.Assets.RemoveAll([&](const FAsset &Asset) { return Asset.Id == Id; });
+    }
+    Scene.Assets.RemoveAll([&](const FAsset &Asset) { return Asset.Id == Id; });
 }
 void FDocument::SetAssetResolver(FAssetResolver R)
 {

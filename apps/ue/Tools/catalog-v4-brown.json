@@ -1,0 +1,225 @@
+{
+  "asset": "/Game/Catalog/PSFV4Brown.PSFV4Brown",
+  "parts": [
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_0.sofa-geometry-only_mesh_0",
+      "material": "/Game/UEFabricV4/M_PSF_Brown.M_PSF_Brown",
+      "label": "upholstered-base"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_1.sofa-geometry-only_mesh_1",
+      "material": "/Game/UEFabricV4/M_PSF_Brown.M_PSF_Brown",
+      "label": "rear-support-panel-photo-referenced"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_2.sofa-geometry-only_mesh_2",
+      "material": "/Game/UEFabricV4/M_PSF_Brown.M_PSF_Brown",
+      "label": "left-arm"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_3.sofa-geometry-only_mesh_3",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "arm-front-cap-seam--1"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_4.sofa-geometry-only_mesh_4",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "arm-side-topstitch--1"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_5.sofa-geometry-only_mesh_5",
+      "material": "/Game/UEFabricV4/M_PSF_Brown.M_PSF_Brown",
+      "label": "right-arm"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_6.sofa-geometry-only_mesh_6",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "arm-front-cap-seam-1"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_7.sofa-geometry-only_mesh_7",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "arm-side-topstitch-1"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_8.sofa-geometry-only_mesh_8",
+      "material": "/Game/UEFabricV4/M_PSF_Brown.M_PSF_Brown",
+      "label": "single-seat-cushion"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_9.sofa-geometry-only_mesh_9",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt--0_413333--0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_10.sofa-geometry-only_mesh_10",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt--0_413333-0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_11.sofa-geometry-only_mesh_11",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt--0_206667--0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_12.sofa-geometry-only_mesh_12",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt--0_206667-0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_13.sofa-geometry-only_mesh_13",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt-0--0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_14.sofa-geometry-only_mesh_14",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt-0-0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_15.sofa-geometry-only_mesh_15",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt-0_206667--0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_16.sofa-geometry-only_mesh_16",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt-0_206667-0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_17.sofa-geometry-only_mesh_17",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt-0_413333--0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_18.sofa-geometry-only_mesh_18",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-quilt-0_413333-0_0007"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_19.sofa-geometry-only_mesh_19",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-cross-quilt"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_20.sofa-geometry-only_mesh_20",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "seat-front-piping"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_21.sofa-geometry-only_mesh_21",
+      "material": "/Game/UEFabricV4/M_PSF_Brown.M_PSF_Brown",
+      "label": "left-back-cushion"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_22.sofa-geometry-only_mesh_22",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "back-cushion-piping--1"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_23.sofa-geometry-only_mesh_23",
+      "material": "/Game/UEFabricV4/M_PSF_Brown.M_PSF_Brown",
+      "label": "right-back-cushion"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_24.sofa-geometry-only_mesh_24",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "back-cushion-piping-1"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_25.sofa-geometry-only_mesh_25",
+      "material": "/Game/UEFabricV4/M_Powdercoat.M_Powdercoat",
+      "label": "iron-leg"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_26.sofa-geometry-only_mesh_26",
+      "material": "/Game/UEFabricV4/M_Rubber.M_Rubber",
+      "label": "rubber-foot"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_27.sofa-geometry-only_mesh_27",
+      "material": "/Game/UEFabricV4/M_Powdercoat.M_Powdercoat",
+      "label": "iron-leg_b0a8ff9583ba541b954762a7528e54aa"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_28.sofa-geometry-only_mesh_28",
+      "material": "/Game/UEFabricV4/M_Rubber.M_Rubber",
+      "label": "rubber-foot_ca4d1c87b5384eb938e72f188d9a7f8c"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_29.sofa-geometry-only_mesh_29",
+      "material": "/Game/UEFabricV4/M_Powdercoat.M_Powdercoat",
+      "label": "iron-leg_9ee8c69124016edd2847f96420bca0b6"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_30.sofa-geometry-only_mesh_30",
+      "material": "/Game/UEFabricV4/M_Rubber.M_Rubber",
+      "label": "rubber-foot_aed5863e22b2208fd817d0c82faab324"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_31.sofa-geometry-only_mesh_31",
+      "material": "/Game/UEFabricV4/M_Powdercoat.M_Powdercoat",
+      "label": "iron-leg_05241ba1226a5af2c1edfc2ce18192b1"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_32.sofa-geometry-only_mesh_32",
+      "material": "/Game/UEFabricV4/M_Rubber.M_Rubber",
+      "label": "rubber-foot_3b756bfbcfc667dee4b348f8f4eb28e5"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_33.sofa-geometry-only_mesh_33",
+      "material": "/Game/UEFabricV4/M_PowerPanel.M_PowerPanel",
+      "label": "power-panel-approximation"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_34.sofa-geometry-only_mesh_34",
+      "material": "/Game/UEFabricV4/M_Socket.M_Socket",
+      "label": "socket-well"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_35.sofa-geometry-only_mesh_35",
+      "material": "/Game/UEFabricV4/M_Cavity.M_Cavity",
+      "label": "socket-slot"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_36.sofa-geometry-only_mesh_36",
+      "material": "/Game/UEFabricV4/M_Cavity.M_Cavity",
+      "label": "socket-slot_094a98b281f1dceccb1dcaae05cb109e"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_37.sofa-geometry-only_mesh_37",
+      "material": "/Game/UEFabricV4/M_Socket.M_Socket",
+      "label": "socket-well_f89981484c9aeda4a4d0d543c39410fb"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_38.sofa-geometry-only_mesh_38",
+      "material": "/Game/UEFabricV4/M_Cavity.M_Cavity",
+      "label": "socket-slot_f52feae69ace94642a46cc688db89f03"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_39.sofa-geometry-only_mesh_39",
+      "material": "/Game/UEFabricV4/M_Cavity.M_Cavity",
+      "label": "socket-slot_dbf193cfd4eccc83b6d7dd65fd73a56f"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_40.sofa-geometry-only_mesh_40",
+      "material": "/Game/UEFabricV4/M_USB.M_USB",
+      "label": "usb-metal-surround"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_41.sofa-geometry-only_mesh_41",
+      "material": "/Game/UEFabricV4/M_Cavity.M_Cavity",
+      "label": "usb-port"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_42.sofa-geometry-only_mesh_42",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "back-side-boxing--1"
+    },
+    {
+      "mesh": "/Game/SofaV4/Brown/sofa-geometry-only/StaticMeshes/sofa-geometry-only_mesh_43.sofa-geometry-only_mesh_43",
+      "material": "/Game/UEFabricV4/M_Stitch_Brown.M_Stitch_Brown",
+      "label": "back-side-boxing-1"
+    }
+  ]
+}

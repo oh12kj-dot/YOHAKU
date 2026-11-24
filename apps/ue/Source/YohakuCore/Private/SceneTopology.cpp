@@ -1,4 +1,4 @@
-#include "SceneDocument.h"
+﻿#include "SceneDocument.h"
 namespace Yohaku
 {
 bool SplitSharedWalls(FScene &S, FString &Error)
@@ -35,7 +35,7 @@ bool SplitSharedWalls(FScene &S, FString &Error)
             {
                 Out.Polygon.Add(A + T * Cuts[C]);
                 FWall W = R.Walls[I];
-                if (Cuts.Num() > 2)
+                if (Cuts.Num() > 2 && C > 0)
                     W.Id = FGuid::NewGuid();
                 Out.Walls.Add(W);
             }

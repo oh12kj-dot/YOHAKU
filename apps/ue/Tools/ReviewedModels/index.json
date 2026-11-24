@@ -1,0 +1,14 @@
+{
+  "format": "yohaku-reviewed-model-bundle",
+  "version": 1,
+  "entries": [
+    {
+      "id": "study-mv-95e71e21fbd04eafbc780b6ece569649",
+      "manifestHash": "b7b6ae1c964ce78577c40ad9555e28a7e4b1625abfa657f0db3fa3f6bceab092"
+    },
+    {
+      "id": "study-mv-1ad963d14fdf6a7133b46f9da260a871",
+      "manifestHash": "8d3be4a42be9952b12678bad3bc746664d0faf025dcd03241d44b347af40444e"
+    }
+  ]
+}

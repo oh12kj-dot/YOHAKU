@@ -1,5 +1,5 @@
+﻿#include "Algo/Reverse.h"
 #include "SceneDocument.h"
-#include "Algo/Reverse.h"
 namespace Yohaku
 {
 namespace
@@ -29,15 +29,15 @@ bool Touch(FVector2D A, FVector2D B, FVector2D C, FVector2D D)
 bool PolygonValid(const FRoom &R)
 {
     int32 N = R.Polygon.Num();
-    if (N < 4 || N > 32 || R.Walls.Num() != N || R.Name.TrimStartAndEnd().IsEmpty() || R.Name.Len() > 100 ||
-        !Range(R.Height, 1000, 6000) || R.FloorFinish < 0 || R.FloorFinish > 3)
+    if (N < 3 || N > 32 || R.Walls.Num() != N || R.Name.TrimStartAndEnd().IsEmpty() || R.Name.Len() > 100 ||
+        !Range(R.Height, 1000, 6000) || !Range(R.LightIntensity, 0, 50000) || !Range(R.LightTemperature, 1500, 10000) ||
+        R.FloorFinish < 0 || R.FloorFinish > 3)
         return false;
     double Area = 0;
     for (int32 I = 0; I < N; ++I)
     {
         auto A = R.Polygon[I], B = R.Polygon[(I + 1) % N], C = R.Polygon[(I + 2) % N];
         if (!Range(A.X, -30000, 30000) || !Range(A.Y, -30000, 30000) || (B - A).Size() < 100 ||
-            !((A.X == B.X) ^ (A.Y == B.Y)) ||
             (FMath::Abs(Cross(B - A, C - B)) < Eps && FVector2D::DotProduct(B - A, C - B) <= 0))
             return false;
         Area += Cross(A, B);
@@ -49,30 +49,33 @@ bool PolygonValid(const FRoom &R)
 }
 bool RoomsOverlap(const FRoom &A, const FRoom &B)
 {
-    double MinX = FMath::Max(A.Min().X, B.Min().X), MaxX = FMath::Min(A.Max().X, B.Max().X),
-           MinY = FMath::Max(A.Min().Y, B.Min().Y), MaxY = FMath::Min(A.Max().Y, B.Max().Y);
-    if (MaxX - MinX < Eps || MaxY - MinY < Eps)
+    if (A.Max().X < B.Min().X + Eps || B.Max().X < A.Min().X + Eps || A.Max().Y < B.Min().Y + Eps ||
+        B.Max().Y < A.Min().Y + Eps)
         return false;
-    TArray<double> X{MinX, MaxX}, Y{MinY, MaxY};
-    for (const auto *R : {&A, &B})
-        for (auto V : R->Polygon)
+    for (const auto *First : {&A, &B})
+    {
+        const auto &Second = First == &A ? B : A;
+        for (int32 I = 0; I < First->Polygon.Num(); ++I)
         {
-            if (V.X > MinX && V.X < MaxX)
-                X.AddUnique(V.X);
-            if (V.Y > MinY && V.Y < MaxY)
-                Y.AddUnique(V.Y);
-        }
-    X.Sort();
-    Y.Sort();
-    for (int32 I = 1; I < X.Num(); ++I)
-        for (int32 J = 1; J < Y.Num(); ++J)
-        {
-            FVector2D P((X[I] + X[I - 1]) / 2, (Y[J] + Y[J - 1]) / 2);
-            if (PointInRoom(A, P, false) && PointInRoom(B, P, false))
+            auto P = First->Polygon[I], Q = First->Polygon[(I + 1) % First->Polygon.Num()];
+            if (PointInRoom(Second, P, false))
                 return true;
+            auto D = (Q - P).GetSafeNormal();
+            auto Sample = (P + Q) / 2 + FVector2D(-D.Y, D.X) * .01;
+            if (PointInRoom(*First, Sample, false) && PointInRoom(Second, Sample, false))
+                return true;
+            for (int32 J = 0; J < Second.Polygon.Num(); ++J)
+            {
+                auto U = Second.Polygon[J], V = Second.Polygon[(J + 1) % Second.Polygon.Num()];
+                if (Cross(Q - P, U - P) * Cross(Q - P, V - P) < -Eps &&
+                    Cross(V - U, P - U) * Cross(V - U, Q - U) < -Eps)
+                    return true;
+            }
         }
+    }
     return false;
 }
+
 struct FBox2
 {
     TArray<FVector2D> Points;
@@ -86,8 +89,8 @@ FVector2D World(FVector2D V, const FItem &I)
 FBox2 Box(const FItem &I, FVector Center, FVector Size)
 {
     FBox2 B;
-    B.Low = Center.Z - Size.Z / 2;
-    B.High = Center.Z + Size.Z / 2;
+    B.Low = I.BaseHeight + Center.Z - Size.Z / 2;
+    B.High = I.BaseHeight + Center.Z + Size.Z / 2;
     for (auto V : {FVector2D(-1, -1), FVector2D(1, -1), FVector2D(1, 1), FVector2D(-1, 1)})
         B.Points.Add(World({Center.X + V.X * Size.X / 2, Center.Y + V.Y * Size.Y / 2}, I));
     return B;
@@ -152,9 +155,40 @@ TArray<FWallSegment> Walls(const FScene &S)
     TArray<FWallSegment> R;
     for (const auto &Room : S.Rooms)
         for (int32 I = 0; I < Room.Polygon.Num(); ++I)
-            R.Add({Room.Walls[I].Id, Room.Id, Room.Polygon[I], Room.Polygon[(I + 1) % Room.Polygon.Num()], Room.Height,
-                   Room.Walls[I].Finish});
+            if (Room.Walls[I].bBuilt)
+                R.Add({Room.Walls[I].Id, Room.Id, Room.Polygon[I], Room.Polygon[(I + 1) % Room.Polygon.Num()],
+                       Room.Height, Room.Walls[I].Finish});
+    for (const auto &W : S.StrokeWalls)
+        R.Add({W.Id, {}, W.A, W.B, W.Height, W.Finish});
     return R;
+}
+bool FirstWallOnRay(const TArray<FWallSegment> &Ws, const FVector &OriginMm, const FVector &Direction, bool bAllSides,
+                    FWallSegment &Out, FVector2D &At)
+{
+    const FVector2D O(OriginMm.X, OriginMm.Y), R(Direction.X, Direction.Y);
+    auto Cross = [](const FVector2D &A, const FVector2D &B) { return A.X * B.Y - A.Y * B.X; };
+    double Best = TNumericLimits<double>::Max();
+    for (const auto &W : Ws)
+    {
+        const FVector2D E = W.B - W.A;
+        if (E.SizeSquared() < 1)
+            continue;
+        // Same visibility rule as the cutaway: a room wall is only seen (and picked) from inside its room.
+        const FVector2D T = E.GetSafeNormal();
+        if (!bAllSides && W.RoomId.IsValid() && FVector2D::DotProduct(O - W.A, {-T.Y, T.X}) < 0)
+            continue;
+        const double Denominator = Cross(R, E);
+        if (FMath::Abs(Denominator) < 1e-9)
+            continue;
+        const double S = Cross(W.A - O, E) / Denominator, U = Cross(W.A - O, R) / Denominator;
+        const double Z = OriginMm.Z + Direction.Z * S;
+        if (S <= 0 || U < 0 || U > 1 || Z < 0 || Z > W.Height || S >= Best)
+            continue;
+        Best = S;
+        Out = W;
+        At = W.A + E * U;
+    }
+    return Best < TNumericLimits<double>::Max();
 }
 TArray<FWallPiece> WallPieces(const FScene &S)
 {
@@ -216,6 +250,42 @@ TArray<FVector2D> Footprint(const FItem &I, const FAsset &A)
 {
     return Box(I, {0, 0, A.Size.Z / 2}, A.Size).Points;
 }
+bool ContainsFootprint(const FRoom &R, const TArray<FVector2D> &Foot)
+{
+    if (Foot.Num() < 3)
+        return false;
+    for (auto P : Foot)
+        if (!PointInRoom(R, P))
+            return false;
+    for (int32 K = 0; K < Foot.Num(); ++K)
+    {
+        auto A = Foot[K], B = Foot[(K + 1) % Foot.Num()], D = B - A;
+        TArray<double> Cuts{0, 1};
+        for (int32 I = 0; I < R.Polygon.Num(); ++I)
+        {
+            auto U = R.Polygon[I], V = R.Polygon[(I + 1) % R.Polygon.Num()], E = V - U;
+            double Den = Cross(D, E);
+            if (FMath::Abs(Den) <= Eps)
+                continue;
+            double T = Cross(U - A, E) / Den, S = Cross(U - A, D) / Den;
+            if (T > 0 && T < 1 && S >= 0 && S <= 1)
+                Cuts.AddUnique(T);
+        }
+        Cuts.Sort();
+        for (int32 I = 1; I < Cuts.Num(); ++I)
+            if (!PointInRoom(R, A + D * (Cuts[I - 1] + Cuts[I]) / 2))
+                return false;
+    }
+    return true;
+}
+TArray<FVector2D> ColumnFootprint(const FColumn &C)
+{
+    FItem I;
+    I.X = C.X;
+    I.Z = C.Z;
+    I.Yaw = C.Yaw;
+    return Box(I, {0, 0, C.Height / 2}, {C.Width, C.Depth, C.Height}).Points;
+}
 bool ValidateGeometry(const FScene &S, FString &Error)
 {
     auto Fail = [&](const TCHAR *M) {
@@ -229,7 +299,7 @@ bool ValidateGeometry(const FScene &S, FString &Error)
     {
         const auto &R = S.Rooms[I];
         if (!R.Id.IsValid() || Ids.Contains(R.Id) || !PolygonValid(R))
-            return Fail(TEXT("部屋は交差しない直交多角形（反時計回り）で指定してください"));
+            return Fail(TEXT("部屋の輪郭が交差しているか、辺が短すぎます"));
         Ids.Add(R.Id);
         for (auto W : R.Walls)
         {
@@ -241,16 +311,78 @@ bool ValidateGeometry(const FScene &S, FString &Error)
             if (RoomsOverlap(R, S.Rooms[J]))
                 return Fail(TEXT("部屋の内部が重なっています"));
     }
+    if (S.StrokeWalls.Num() > 256 || S.FloorCells.Num() > 8192)
+        return Fail(TEXT("壁または床の上限を超えています"));
+    for (const auto &W : S.StrokeWalls)
+    {
+        if (!W.Id.IsValid() || Ids.Contains(W.Id) || W.A.ContainsNaN() || W.B.ContainsNaN() ||
+            FMath::Max(W.A.GetAbsMax(), W.B.GetAbsMax()) > 600000 || (W.B - W.A).Size() < 50 ||
+            !Range(W.Height, 500, 6000) || W.Finish < 0 || W.Finish > 4)
+            return Fail(TEXT("壁の線分が不正です"));
+        Ids.Add(W.Id);
+    }
+    TSet<FString> CellKeys;
+    for (const auto &C : S.FloorCells)
+    {
+        const auto *Room = S.Room(C.RoomId);
+        const FString Key = C.RoomId.ToString() + FString::Printf(TEXT(":%d:%d"), C.X, C.Z);
+        if (!Room || CellKeys.Contains(Key) || C.Finish < 0 || C.Finish > 3 || FMath::Abs(C.X) > 1200 ||
+            FMath::Abs(C.Z) > 1200 || FloorCellPolygon(*Room, C.X, C.Z).Num() < 3)
+            return Fail(TEXT("床タイルの範囲または部屋が不正です"));
+        CellKeys.Add(Key);
+    }
     const auto Ws = Walls(S);
+    // A stroke may meet another wall at an endpoint, but cannot pass through or overlap it.
+    for (const auto &Stroke : S.StrokeWalls)
+        for (const auto &Other : Ws)
+            if (Stroke.Id != Other.Id)
+            {
+                const auto A = Stroke.A, B = Stroke.B, C = Other.A, D = Other.B;
+                const auto U = B - A, V = D - C;
+                const double Den = Cross(U, V);
+                if (FMath::Abs(Den) > Eps)
+                {
+                    const double T = Cross(C - A, V) / Den, Q = Cross(C - A, U) / Den;
+                    if (T > Eps / U.Size() && T < 1 - Eps / U.Size() && Q > Eps / V.Size() && Q < 1 - Eps / V.Size())
+                        return Fail(TEXT("交差する壁は端点で区切って作成してください"));
+                }
+                else if (Distance(C, A, B) < Eps || Distance(D, A, B) < Eps || Distance(A, C, D) < Eps ||
+                         Distance(B, C, D) < Eps)
+                {
+                    const auto Along = U.GetSafeNormal();
+                    const double C0 = FVector2D::DotProduct(C - A, Along), D0 = FVector2D::DotProduct(D - A, Along);
+                    if (FMath::Min(U.Size(), FMath::Max(C0, D0)) - FMath::Max(0., FMath::Min(C0, D0)) > Eps)
+                        return Fail(TEXT("重なる位置に壁は作れません"));
+                }
+            }
+    for (const auto &W : Ws)
+    {
+        const double Length = (W.B - W.A).Size();
+        const auto Along = (W.B - W.A) / Length;
+        for (const auto &Other : S.Rooms)
+            if (Other.Id != W.RoomId)
+                for (const auto &Point : Other.Polygon)
+                {
+                    const double Offset = FVector2D::DotProduct(Point - W.A, Along);
+                    if (Offset > Eps && Offset < Length - Eps && (Point - (W.A + Offset * Along)).Size() < Eps)
+                        return Fail(TEXT("共有する部屋境界の壁の区切りが不正です"));
+                }
+    }
     for (const auto &O : S.Openings)
     {
         const auto *W = Ws.FindByPredicate([&](const auto &V) { return V.Id == O.WallId; });
         if (!O.Id.IsValid() || Ids.Contains(O.Id) || !W || !Range(O.Offset, 0, 60000) || !Range(O.Width, 300, 5000) ||
             !Range(O.Height, 300, 5000) || !Range(O.Sill, 0, 5000) || O.Offset + O.Width > (W->B - W->A).Size() + Eps ||
             O.Sill + O.Height > W->Height + Eps || (O.Kind != EOpeningKind::Door && O.Kind != EOpeningKind::Window) ||
-            (O.Kind == EOpeningKind::Door && O.Sill != 0))
+            (O.Kind == EOpeningKind::Window && O.DoorType != EDoorType::Hinged) || uint8(O.DoorType) > uint8(EDoorType::Entrance) ||
+            (O.Kind == EOpeningKind::Door && (O.Sill != 0 || O.WindowType != EWindowType::Generic)) ||
+            static_cast<uint8>(O.WindowType) > static_cast<uint8>(EWindowType::Casement))
             return Fail(TEXT("開口が壁の範囲外か、寸法が不正です"));
         Ids.Add(O.Id);
+        const auto *Opposite = Ws.FindByPredicate(
+            [&](const auto &V) { return V.RoomId != W->RoomId && V.A.Equals(W->B, Eps) && V.B.Equals(W->A, Eps); });
+        if (Opposite && O.OtherWallId != Opposite->Id)
+            return Fail(TEXT("共有壁の開口には隣室の壁を指定してください"));
         if (O.OtherWallId.IsValid())
         {
             const auto *B = Ws.FindByPredicate([&](const auto &V) { return V.Id == O.OtherWallId; });
@@ -269,6 +401,57 @@ bool ValidateGeometry(const FScene &S, FString &Error)
                 return Fail(TEXT("同じ壁の開口が重なっています"));
         }
     }
+    if (S.Columns.Num() > 128 || S.Lights.Num() > 64)
+        return Fail(TEXT("柱または照明の上限を超えています"));
+    for (const auto &C : S.Columns)
+    {
+        const auto *R = S.Room(C.RoomId);
+        if (!C.Id.IsValid() || Ids.Contains(C.Id) || !R || !Range(C.X, -30000, 30000) || !Range(C.Z, -30000, 30000) ||
+            !Range(C.Width, 100, 5000) || !Range(C.Depth, 100, 5000) || !Range(C.Height, 100, R->Height) ||
+            !FMath::IsFinite(C.Yaw) || C.Finish < 0 || C.Finish > 4 || !ContainsFootprint(*R, ColumnFootprint(C)))
+            return Fail(TEXT("柱の寸法・位置・所属する部屋を確認してください"));
+        Ids.Add(C.Id);
+        FItem I;
+        I.X = C.X;
+        I.Z = C.Z;
+        I.Yaw = C.Yaw;
+        auto Shape = Box(I, {0, 0, C.Height / 2}, {C.Width, C.Depth, C.Height});
+        for (const auto &Other : S.Columns)
+            if (Other.Id != C.Id)
+            {
+                FItem J;
+                J.X = Other.X;
+                J.Z = Other.Z;
+                J.Yaw = Other.Yaw;
+                if (Intersects(Shape, Box(J, {0, 0, Other.Height / 2}, {Other.Width, Other.Depth, Other.Height})))
+                    return Fail(TEXT("柱同士が重なっています"));
+            }
+        for (const auto &O : S.Openings)
+        {
+            const auto *W = Ws.FindByPredicate([&](const auto &V) { return V.Id == O.WallId; });
+            if (!W)
+                continue;
+            auto Along = (W->B - W->A).GetSafeNormal();
+            auto Center = W->A + Along * (O.Offset + O.Width / 2);
+            FItem Door;
+            Door.X = Center.X;
+            Door.Z = Center.Y;
+            Door.Yaw = -FMath::Atan2(Along.Y, Along.X);
+            if (Intersects(Shape, Box(Door, {0, 0, O.Sill + O.Height / 2}, {O.Width, 100, O.Height})))
+                return Fail(TEXT("柱が窓またはドアの開口に重なります"));
+        }
+    }
+    for (const auto &L : S.Lights)
+    {
+        const auto *R = S.Room(L.RoomId);
+        if (!L.Id.IsValid() || Ids.Contains(L.Id) || !R || !Range(L.X, -30000, 30000) || !Range(L.Z, -30000, 30000) ||
+            !Range(L.Height, 100, R->Height) || !Range(L.Intensity, 0, 50000) || !Range(L.Temperature, 1500, 10000) ||
+            !Range(L.Pitch, -90, 90) || !FMath::IsFinite(L.Yaw) || !PointInRoom(*R, {L.X, L.Z}) ||
+            (L.bPendant && !L.bCeiling) || (L.Diameter != 0 && !Range(L.Diameter, MinLightDiameter, MaxLightDiameter)) ||
+            (L.bSwitch && (L.bCeiling || L.bPendant || L.bArea)))
+            return Fail(TEXT("照明の位置・明るさ・色温度を確認してください"));
+        Ids.Add(L.Id);
+    }
     for (const auto &I : S.Items)
         if (Ids.Contains(I.Id))
             return Fail(TEXT("シーン内のIDが重複しています"));
@@ -286,30 +469,7 @@ TArray<FWarning> Warnings(const FScene &S)
         if (!Asset || !R)
             continue;
         auto Foot = Footprint(A, *Asset);
-        bool Outside = false;
-        for (auto P : Foot)
-            Outside |= !PointInRoom(*R, P);
-        for (int32 K = 0; K < 4; ++K)
-        {
-            auto A0 = Foot[K], B0 = Foot[(K + 1) % 4], D = B0 - A0;
-            TArray<double> Cuts{0, 1};
-            for (const auto &W : Ws)
-                if (W.RoomId == R->Id)
-                {
-                    auto E = W.B - W.A;
-                    double Den = Cross(D, E);
-                    if (FMath::Abs(Den) > Eps)
-                    {
-                        double T = Cross(W.A - A0, E) / Den, U = Cross(W.A - A0, D) / Den;
-                        if (T > 0 && T < 1 && U >= 0 && U <= 1)
-                            Cuts.AddUnique(T);
-                    }
-                }
-            Cuts.Sort();
-            for (int32 N = 1; N < Cuts.Num(); ++N)
-                if (!PointInRoom(*R, A0 + D * ((Cuts[N] + Cuts[N - 1]) / 2)))
-                    Outside = true;
-        }
+        const bool Outside = !ContainsFootprint(*R, Foot);
         if (Outside)
             Out.Add({A.Id, {}, TEXT("所属する部屋からのはみ出し候補")});
         for (int32 J = I + 1; J < S.Items.Num(); ++J)
@@ -334,6 +494,20 @@ TArray<FWarning> Warnings(const FScene &S)
             if (Hit)
                 Out.Add({A.Id, B.Id, TEXT("家具の部品形状が干渉する候補（保守的な近似）")});
         }
+        for (const auto &C : S.Columns)
+        {
+            FItem Column;
+            Column.X = C.X;
+            Column.Z = C.Z;
+            Column.Yaw = C.Yaw;
+            for (const auto &P : Asset->Parts)
+                if (Intersects(Box(A, P.Center, P.Size),
+                               Box(Column, {0, 0, C.Height / 2}, {C.Width, C.Depth, C.Height})))
+                {
+                    Out.Add({A.Id, C.Id, TEXT("柱との干渉候補")});
+                    break;
+                }
+        }
         TSet<FGuid> HitWalls;
         for (const auto &P : WallPieces(S))
         {
@@ -353,21 +527,29 @@ TArray<FWarning> Warnings(const FScene &S)
         for (auto Wall : HitWalls)
             Out.Add({A.Id, Wall, TEXT("壁との干渉候補（開口を考慮・近似）")});
         for (const auto &O : S.Openings)
-            if (O.Kind == EOpeningKind::Door)
+            if (O.Kind == EOpeningKind::Door && O.DoorType != EDoorType::Sliding) // a sliding door needs no swing space
             {
                 const auto *W = Ws.FindByPredicate([&](const auto &V) { return V.Id == O.WallId; });
                 if (!W)
                     continue;
                 auto T = (W->B - W->A).GetSafeNormal(), N = FVector2D(-T.Y, T.X) * (O.SwingInward ? 1. : -1.);
-                auto H = W->A + T * (O.Offset + (O.HingeAtEnd ? O.Width : 0));
-                auto Along = T * (O.HingeAtEnd ? -1. : 1.);
-                FItem Sweep;
-                auto C = H + (Along + N) * O.Width / 2;
-                Sweep.X = C.X;
-                Sweep.Z = C.Y;
-                Sweep.Yaw = -FMath::Atan2(Along.Y, Along.X);
-                if (Intersects(Box(A, {0, 0, Asset->Size.Z / 2}, Asset->Size),
-                               Box(Sweep, {0, 0, O.Height / 2}, {O.Width, O.Width, O.Height})))
+                // Closet doors are two half-width leaves, one hinged at each jamb.
+                const bool Pair = O.DoorType == EDoorType::Closet;
+                const double Leaf = Pair ? O.Width / 2 : O.Width;
+                bool Hit = false;
+                for (const bool AtEnd : Pair ? TArray<bool>{false, true} : TArray<bool>{O.HingeAtEnd})
+                {
+                    auto H = W->A + T * (O.Offset + (AtEnd ? O.Width : 0));
+                    auto Along = T * (AtEnd ? -1. : 1.);
+                    FItem Sweep;
+                    auto C = H + (Along + N) * Leaf / 2;
+                    Sweep.X = C.X;
+                    Sweep.Z = C.Y;
+                    Sweep.Yaw = -FMath::Atan2(Along.Y, Along.X);
+                    Hit |= Intersects(Box(A, {0, 0, Asset->Size.Z / 2}, Asset->Size),
+                                      Box(Sweep, {0, 0, O.Height / 2}, {Leaf, Leaf, O.Height}));
+                }
+                if (Hit)
                     Out.Add({A.Id, O.Id, TEXT("ドア開閉スペースへの侵入候補（掃引の外接範囲）")});
             }
     }
@@ -403,39 +585,68 @@ FPassageResult Passage(const FScene &S, FVector2D Start, FVector2D End, double W
     TArray<FBox2> Parts;
     TMap<FIntPoint, TArray<int32>> Buckets;
     int32 Entries = 0;
+    auto AddObstacle = [&](FBox2 Shape) {
+        if (Parts.Num() >= 20000)
+        {
+            R.Message = TEXT("通路検査の形状数が上限を超えます");
+            return false;
+        }
+        FVector2D Low(DBL_MAX, DBL_MAX), High(-DBL_MAX, -DBL_MAX);
+        for (auto P : Shape.Points)
+        {
+            Low.X = FMath::Min(Low.X, P.X);
+            Low.Y = FMath::Min(Low.Y, P.Y);
+            High.X = FMath::Max(High.X, P.X);
+            High.Y = FMath::Max(High.Y, P.Y);
+        }
+        const int32 Id = Parts.Add(MoveTemp(Shape));
+        for (int32 X = FMath::FloorToInt((Low.X - Radius) / 1000); X <= FMath::FloorToInt((High.X + Radius) / 1000);
+             ++X)
+            for (int32 Y = FMath::FloorToInt((Low.Y - Radius) / 1000); Y <= FMath::FloorToInt((High.Y + Radius) / 1000);
+                 ++Y)
+            {
+                if (++Entries > 2000000)
+                {
+                    R.Message = TEXT("通路検査の形状予算を超えます");
+                    return false;
+                }
+                Buckets.FindOrAdd(FIntPoint(X, Y)).Add(Id);
+            }
+        return true;
+    };
     for (const auto &I : S.Items)
         if (const auto *A = S.Asset(I.AssetId))
             for (const auto &B : A->Parts)
-                if (B.Center.Z - B.Size.Z / 2 < 1800 && B.Center.Z + B.Size.Z / 2 > 0)
-                {
-                    if (Parts.Num() >= 20000)
-                    {
-                        R.Message = TEXT("通路検査の形状数が上限を超えます。形状を軽量化してください");
-                        return R;
-                    }
-                    auto Shape = Box(I, B.Center, B.Size);
-                    FVector2D Low(DBL_MAX, DBL_MAX), High(-DBL_MAX, -DBL_MAX);
-                    for (auto P : Shape.Points)
-                    {
-                        Low.X = FMath::Min(Low.X, P.X);
-                        Low.Y = FMath::Min(Low.Y, P.Y);
-                        High.X = FMath::Max(High.X, P.X);
-                        High.Y = FMath::Max(High.Y, P.Y);
-                    }
-                    const int32 Id = Parts.Add(MoveTemp(Shape));
-                    for (int32 X = FMath::FloorToInt((Low.X - Radius) / 1000);
-                         X <= FMath::FloorToInt((High.X + Radius) / 1000); ++X)
-                        for (int32 Y = FMath::FloorToInt((Low.Y - Radius) / 1000);
-                             Y <= FMath::FloorToInt((High.Y + Radius) / 1000); ++Y)
-                        {
-                            if (++Entries > 2000000)
-                            {
-                                R.Message = TEXT("通路検査の形状予算を超えます");
-                                return R;
-                            }
-                            Buckets.FindOrAdd(FIntPoint(X, Y)).Add(Id);
-                        }
-                }
+                if (I.BaseHeight + B.Center.Z - B.Size.Z / 2 < 1800 && I.BaseHeight + B.Center.Z + B.Size.Z / 2 > 0 &&
+                    !AddObstacle(Box(I, B.Center, B.Size)))
+                    return R;
+    for (const auto &C : S.Columns)
+    {
+        FItem I;
+        I.X = C.X;
+        I.Z = C.Z;
+        I.Yaw = C.Yaw;
+        if (!AddObstacle(Box(I, {0, 0, C.Height / 2}, {C.Width, C.Depth, C.Height})))
+            return R;
+    }
+    const auto Ws = Walls(S);
+    for (const auto &O : S.Openings)
+        // Only swinging leaves stand open in the room; sliding panels lie along the wall and closets stay shut.
+        if (O.Kind == EOpeningKind::Door && (O.DoorType == EDoorType::Hinged || O.DoorType == EDoorType::Entrance))
+        {
+            const auto *W = Ws.FindByPredicate([&](const auto &V) { return V.Id == O.WallId; });
+            if (!W)
+                continue;
+            auto Along = (W->B - W->A).GetSafeNormal(), N = FVector2D(-Along.Y, Along.X) * (O.SwingInward ? 1. : -1.);
+            auto Hinge = W->A + Along * (O.Offset + (O.HingeAtEnd ? O.Width : 0));
+            auto Center = Hinge + N * O.Width / 2;
+            FItem Leaf;
+            Leaf.X = Center.X;
+            Leaf.Z = Center.Y;
+            Leaf.Yaw = -FMath::Atan2(N.Y, N.X);
+            if (!AddObstacle(Box(Leaf, {0, 0, O.Height / 2}, {O.Width, 40, O.Height})))
+                return R;
+        }
     auto Free = [&](FVector2D P) {
         bool Inside = false;
         for (const auto &Room : S.Rooms)

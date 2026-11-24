@@ -1,0 +1,262 @@
+{
+ "model": "C:/AI/App_Dev/YOHAKU/local-models/Qwen3-VL-4B-Instruct-GGUF/Qwen3VL-4B-Instruct-Q4_K_M.gguf",
+ "edge": 448,
+ "startup": 4.7,
+ "photos": {
+  "3600": {
+   "corners": [
+    {
+     "far_left": [
+      100,
+      300
+     ],
+     "far_right": [
+      900,
+      300
+     ],
+     "near_right": [
+      900,
+      600
+     ],
+     "near_left": [
+      100,
+      600
+     ]
+    },
+    1.5
+   ],
+   "box": [
+    {
+     "bbox": [
+      23,
+      130,
+      988,
+      945
+     ]
+    },
+    0.5
+   ],
+   "side": [
+    {
+     "nearest": "long_side_with_drawer"
+    },
+    1.0
+   ],
+   "parts": [
+    {
+     "legs_total": 4,
+     "leg_shape": "straight_square",
+     "drawers": 1,
+     "knobs": 1,
+     "top_corner": "rounded",
+     "apron": true
+    },
+    1.7
+   ]
+  },
+  "3601": {
+   "corners": [
+    {
+     "far_left": [
+      100,
+      670
+     ],
+     "far_right": [
+      950,
+      670
+     ],
+     "near_right": [
+      950,
+      700
+     ],
+     "near_left": [
+      100,
+      700
+     ]
+    },
+    0.9
+   ],
+   "box": [
+    {
+     "bbox": [
+      0,
+      138,
+      1000,
+      880
+     ]
+    },
+    0.5
+   ],
+   "side": [
+    {
+     "nearest": "long_side_with_drawer"
+    },
+    0.3
+   ],
+   "parts": [
+    {
+     "legs_total": 4,
+     "leg_shape": "straight_square",
+     "drawers": 0,
+     "knobs": 0,
+     "top_corner": "rounded",
+     "apron": false
+    },
+    1.8
+   ]
+  },
+  "3602": {
+   "corners": [
+    {
+     "far_left": [
+      30,
+      333
+     ],
+     "far_right": [
+      950,
+      333
+     ],
+     "near_right": [
+      950,
+      388
+     ],
+     "near_left": [
+      30,
+      388
+     ]
+    },
+    1.1
+   ],
+   "box": [
+    {
+     "bbox": [
+      0,
+      0,
+      1000,
+      1000
+     ]
+    },
+    0.5
+   ],
+   "side": [
+    {
+     "nearest": "long_side_with_drawer"
+    },
+    0.9
+   ],
+   "parts": [
+    {
+     "legs_total": 4,
+     "leg_shape": "straight_square",
+     "drawers": 1,
+     "knobs": 1,
+     "top_corner": "rounded",
+     "apron": true
+    },
+    1.7
+   ]
+  },
+  "3603": {
+   "corners": [
+    {
+     "far_left": [
+      10,
+      180
+     ],
+     "far_right": [
+      950,
+      180
+     ],
+     "near_right": [
+      950,
+      270
+     ],
+     "near_left": [
+      10,
+      270
+     ]
+    },
+    1.2
+   ],
+   "box": [
+    {
+     "bbox": [
+      0,
+      0,
+      1000,
+      1000
+     ]
+    },
+    0.5
+   ],
+   "side": [
+    {
+     "nearest": "long_side_with_drawer"
+    },
+    0.9
+   ],
+   "parts": [
+    {
+     "legs_total": 4,
+     "leg_shape": "straight_square",
+     "drawers": 1,
+     "knobs": 1,
+     "top_corner": "rounded",
+     "apron": true
+    },
+    1.8
+   ]
+  },
+  "3604": {
+   "corners": [
+    {
+     "far_left": [
+      120,
+      200
+     ],
+     "far_right": [
+      900,
+      200
+     ],
+     "near_right": [
+      850,
+      880
+     ],
+     "near_left": [
+      250,
+      880
+     ]
+    },
+    0.9
+   ],
+   "box": [
+    {
+     "bbox": [
+      100,
+      138,
+      920,
+      920
+     ]
+    },
+    0.5
+   ],
+   "side": [
+    {
+     "nearest": "long_side_with_drawer"
+    },
+    1.0
+   ],
+   "parts": [
+    {
+     "legs_total": 4,
+     "leg_shape": "straight_square",
+     "drawers": 1,
+     "knobs": 1,
+     "top_corner": "rounded",
+     "apron": true
+    },
+    1.3
+   ]
+  }
+ }
+}

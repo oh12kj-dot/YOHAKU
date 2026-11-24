@@ -1,4 +1,4 @@
-param([string]$Executable='build/windows/Yohaku.exe')
+param([string]$Executable='build/windows/Yohaku.exe',[switch]$SingleSpec,[switch]$BodyColors,[switch]$FeaturedColors)
 $ErrorActionPreference='Stop'
 $workspaceRoot=Split-Path -Parent $PSScriptRoot
 $nativeExe=Join-Path $workspaceRoot $Executable
@@ -7,6 +7,9 @@ New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
 foreach($mode in @('YohakuProductSmoke','YohakuCandidateReloadSmoke')){
 $startTime=Get-Date
 $nativeArgs=@("-$mode","-YohakuLayoutRoot=$testRoot","-YohakuCandidateRoot=$testRoot/candidates",'-RenderOffscreen','-unattended','-nosplash','-nosound','-windowed','-ForceRes','-ResX=1600','-ResY=1000',"-abslog=$testRoot/$mode.log")
+if($SingleSpec){$nativeArgs+='-YohakuSingleSpecSmoke'}
+if($BodyColors){$nativeArgs+='-YohakuBodyColorsSmoke'}
+if($FeaturedColors){$nativeArgs+='-YohakuFeaturedColorsSmoke'}
 $testProcess=Start-Process -FilePath $nativeExe -ArgumentList $nativeArgs -WindowStyle Hidden -PassThru
 if(-not $testProcess.WaitForExit(120000)){throw 'Native product research timed out'}
 if($testProcess.ExitCode -ne 0){throw "Native product process failed: $($testProcess.ExitCode)"}

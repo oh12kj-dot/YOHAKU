@@ -1,0 +1,178 @@
+{
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/background_removal/birefnet.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/BiRefNet",
+  "revision": "884af709e9b795d89dafbf97f29c8d6a2386f5c6",
+  "file": "background_removal/birefnet.safetensors",
+  "size": 444473596,
+  "sha256": "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/geometry_estimation/depth_anything_3_base.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/Depth-Anything-3",
+  "revision": "8265be070134dc7459217308cdc03109bde199b0",
+  "file": "geometry_estimation/depth_anything_3_base.safetensors",
+  "size": 541524124,
+  "sha256": "418c0d2ea857e2d1215fa51baa46833f499a62eb2400ec63d337aa20d326414f"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/geometry_estimation/moge_3_vitl_fp16.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/MoGe",
+  "revision": "1484985258ba7ef45c314144fcf0e90924ffbf44",
+  "file": "geometry_estimation/moge_3_vitl_fp16.safetensors",
+  "size": 740652334,
+  "sha256": "52ad9a13037a28fd65003cae7df056c8f903f5aed2c3a5c802be0f5c74a6a7b8"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/checkpoints/sam3.1_multiplex_fp16.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/sam3.1",
+  "revision": "7bb8374780a725b4353ed31f3a9395c9742b5621",
+  "file": "checkpoints/sam3.1_multiplex_fp16.safetensors",
+  "size": 1745546848,
+  "sha256": "9ba99c92703c2e8b4f47de2d34a539bb8e18923049e238b780d70dbe6368eb03"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/qwen3vl-4b/Qwen3VL-4B-Instruct-Q8_0.gguf": {
+  "ok": true,
+  "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+  "revision": "1cd86afb9a95c410a6038ab3b40d8b578c892266",
+  "file": "Qwen3VL-4B-Instruct-Q8_0.gguf",
+  "size": 4280406144,
+  "sha256": "054721f478bc5fa6beffb7f38eae575d45298f88cbb8d2f83ef675a727863eb1"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/qwen35-4b/Qwen3.5-4B-Q8_0.gguf": {
+  "ok": true,
+  "repo": "unsloth/Qwen3.5-4B-GGUF",
+  "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+  "file": "Qwen3.5-4B-Q8_0.gguf",
+  "size": 4482403488,
+  "sha256": "10cc391b403021dd11c614679d2fd92f611c3681d29e29651b717316965d61e1"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/qwen35-4b/mmproj-F16.gguf": {
+  "ok": true,
+  "repo": "unsloth/Qwen3.5-4B-GGUF",
+  "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+  "file": "mmproj-F16.gguf",
+  "size": 672423616,
+  "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/qwen35-9b/mmproj-F16.gguf": {
+  "ok": true,
+  "repo": "unsloth/Qwen3.5-9B-GGUF",
+  "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+  "file": "mmproj-F16.gguf",
+  "size": 918166080,
+  "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/qwen35-9b/Qwen3.5-9B-Q4_K_M.gguf": {
+  "ok": true,
+  "repo": "unsloth/Qwen3.5-9B-GGUF",
+  "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+  "file": "Qwen3.5-9B-Q4_K_M.gguf",
+  "size": 5680522464,
+  "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/gemma4-12b/mmproj-gemma-4-12b-it-qat-q4_0.gguf": {
+  "ok": true,
+  "repo": "google/gemma-4-12B-it-qat-q4_0-gguf",
+  "revision": "29d097773436b69ff9feafd636ab4cf873786537",
+  "file": "mmproj-gemma-4-12b-it-qat-q4_0.gguf",
+  "size": 175115616,
+  "sha256": "cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/gemma4-12b/gemma-4-12b-it-qat-q4_0.gguf": {
+  "ok": true,
+  "repo": "google/gemma-4-12B-it-qat-q4_0-gguf",
+  "revision": "29d097773436b69ff9feafd636ab4cf873786537",
+  "file": "gemma-4-12b-it-qat-q4_0.gguf",
+  "size": 6975879296,
+  "sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/qwen36-35b/mmproj-F16.gguf": {
+  "ok": true,
+  "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+  "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+  "file": "mmproj-F16.gguf",
+  "size": 899283680,
+  "sha256": "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/qwen36-35b/Qwen3.6-35B-A3B-UD-IQ4_XS.gguf": {
+  "ok": true,
+  "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+  "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+  "file": "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
+  "size": 17730509792,
+  "sha256": "649d7508507b84638732c4f52c24c8b15843c6dca2f3ff793ae07c14a67ebbb3"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/qwen35-9b/Qwen3.5-9B-Q8_0.gguf": {
+  "ok": true,
+  "repo": "unsloth/Qwen3.5-9B-GGUF",
+  "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+  "file": "Qwen3.5-9B-Q8_0.gguf",
+  "size": 9527502048,
+  "sha256": "809626574d0cb43d4becfa56169980da2bb448f2299270f7be443cb89d0a6ae4"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/gemma4-26b/mmproj-F16.gguf": {
+  "ok": true,
+  "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+  "revision": "c099eb48e663fd284577b04978a94ffccb261841",
+  "file": "mmproj-F16.gguf",
+  "size": 1193058784,
+  "sha256": "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f"
+ },
+ "C:/AI/App_Dev/YOHAKU/local-models/bench/gemma4-26b/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf": {
+  "ok": true,
+  "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+  "revision": "c099eb48e663fd284577b04978a94ffccb261841",
+  "file": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+  "size": 16947541728,
+  "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/clip_vision/dino_v3_vit_l.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/TRELLIS.2",
+  "revision": "430a9d09b2416687018c8fe8edced2ad4858a439",
+  "file": "clip_vision/dino_v3_vit_l.safetensors",
+  "size": 1212559776,
+  "sha256": "5cb785e458de7c460579082418af81f5c62380c181599344bdc60898c63468ee"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/vae/trellis_2_shape_vae_bf16.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/TRELLIS.2",
+  "revision": "430a9d09b2416687018c8fe8edced2ad4858a439",
+  "file": "vae/trellis_2_shape_vae_bf16.safetensors",
+  "size": 1095844024,
+  "sha256": "de0cb4949a76c59ee5c091a995a69bcc8c51d5aeda939f0c641a50d2a72341f4"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/vae/trellis_2_texture_vae_bf16.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/TRELLIS.2",
+  "revision": "430a9d09b2416687018c8fe8edced2ad4858a439",
+  "file": "vae/trellis_2_texture_vae_bf16.safetensors",
+  "size": 948461364,
+  "sha256": "714e5ebf094a610e12a8e3b5175c18a62f37f6ea4218acb6073644456b73ab0e"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/diffusion_models/trellis_2_int8_convrot.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/TRELLIS.2",
+  "revision": "430a9d09b2416687018c8fe8edced2ad4858a439",
+  "file": "diffusion_models/trellis_2_int8_convrot.safetensors",
+  "size": 5253048192,
+  "sha256": "d01952ad137213f6a868f86b6b877026276f84af5eec23069217475a0bad3a31"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/clip_vision/dino_v3_L_naf_fp32.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/Pixal3D",
+  "revision": "f37641be376725d324c56626007cc477f1249a69",
+  "file": "clip_vision/dino_v3_L_naf_fp32.safetensors",
+  "size": 1215214176,
+  "sha256": "4ad2ec4e0879a5b5b04cd97325cc37da954a7b6edca5170b86510f17f2b2290f"
+ },
+ "C:/AI/ComfyUI_windows_portable/ComfyUI/models/diffusion_models/pixal3d_multiview_int8_convrot.safetensors": {
+  "ok": true,
+  "repo": "Comfy-Org/Pixal3D",
+  "revision": "f37641be376725d324c56626007cc477f1249a69",
+  "file": "diffusion_models/pixal3d_multiview_int8_convrot.safetensors",
+  "size": 5584555824,
+  "sha256": "6b1eb3328930d921d3b57508d9c46cceec1c174dcedeebc14f176ab67d49f477"
+ }
+}

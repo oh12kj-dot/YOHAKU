@@ -1,0 +1,161 @@
+[
+ {
+  "product": "dining",
+  "views": [
+   [
+    2,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    1.2,
+    2.9
+   ],
+   "condition": [
+    23.0,
+    3.3
+   ],
+   "structure": [
+    11.0,
+    5.9
+   ],
+   "structure decode": [
+    1.0,
+    5.7
+   ],
+   "shape 512": [
+    3.7,
+    5.8
+   ],
+   "upsample": [
+    1.4,
+    5.9
+   ],
+   "shape high": [
+    12.9,
+    6.1
+   ],
+   "shape decode": [
+    4.4,
+    5.7
+   ]
+  },
+  "fov": 59.00229703460017,
+  "tokens512": 1295,
+  "tokensHigh": 6505,
+  "seconds": 59.0,
+  "faces": 4175332,
+  "size": [
+   0.781,
+   0.755,
+   0.67
+  ]
+ },
+ {
+  "product": "coccole",
+  "views": [
+   [
+    0,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    3.0
+   ],
+   "condition": [
+    23.1,
+    3.4
+   ],
+   "structure": [
+    5.9,
+    5.9
+   ],
+   "structure decode": [
+    1.1,
+    5.7
+   ],
+   "shape 512": [
+    3.7,
+    5.9
+   ],
+   "upsample": [
+    1.4,
+    6.0
+   ],
+   "shape high": [
+    11.9,
+    6.1
+   ],
+   "shape decode": [
+    3.4,
+    5.7
+   ]
+  },
+  "fov": 21.201889084670828,
+  "tokens512": 1315,
+  "tokensHigh": 6120,
+  "seconds": 51.4,
+  "faces": 3845090,
+  "size": [
+   0.973,
+   0.589,
+   0.797
+  ]
+ },
+ {
+  "product": "demi",
+  "views": [
+   [
+    1,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    3.0
+   ],
+   "condition": [
+    22.7,
+    3.4
+   ],
+   "structure": [
+    5.9,
+    5.9
+   ],
+   "structure decode": [
+    1.1,
+    5.7
+   ],
+   "shape 512": [
+    5.5,
+    5.9
+   ],
+   "upsample": [
+    4.9,
+    6.7
+   ],
+   "shape high": [
+    22.0,
+    6.1
+   ],
+   "shape decode": [
+    4.4,
+    5.5
+   ]
+  },
+  "fov": 22.019183791542886,
+  "tokens512": 2062,
+  "tokensHigh": 9641,
+  "seconds": 67.4,
+  "faces": 7612412,
+  "size": [
+   0.957,
+   0.469,
+   0.643
+  ]
+ }
+]

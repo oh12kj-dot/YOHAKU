@@ -1,4 +1,4 @@
-"""Create native catalog, runtime finish materials and one clean editor map."""
+﻿"""Create native catalog, runtime finish materials and one clean editor map."""
 import unreal
 import json
 from pathlib import Path
@@ -8,7 +8,14 @@ root = Path(unreal.Paths.project_dir()).resolve()
 sys.path.insert(0, str(root / "Tools"))
 from material_usage import ensure_nanite_usage
 from runtime_materials import prepare_runtime_materials
+from generated_material import prepare as prepare_generated_material
+from catalog_photos import prepare as prepare_catalog_photos
+exec((root / "Tools/editor_grid_material.py").read_text(encoding="utf-8-sig"))
 prepare_runtime_materials()
+prepare_generated_material()
+prepare_catalog_photos()
+exec((root / "Tools/text_furniture_materials.py").read_text(encoding="utf-8"))
+exec((root / "Tools/door_materials.py").read_text(encoding="utf-8"))
 source = json.loads((root / "Tools/catalog-source.json").read_text(encoding="utf-8"))
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 lib = unreal.MaterialEditingLibrary
@@ -41,6 +48,7 @@ for entry in source["catalog"]:
         part.set_editor_property("transform",transform)
         parts.append(part)
     asset.set_editor_property("parts",parts)
+    assert asset.prepare_surface_geometry(), 'Source mesh surface preparation failed'
     unreal.EditorAssetLibrary.save_loaded_asset(asset)
 
 def scalar(mat,value,prop,y):

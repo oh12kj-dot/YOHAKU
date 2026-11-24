@@ -2,10 +2,10 @@
 	"devices": [
 		{
 			"deviceName": "KJPC",
-			"instance": "D86E43514EA8BD7CD6C1E0A9C4420156",
-			"instanceName": "KJPC-36168",
+			"instance": "F92AB4984AA008964D1AC9B9ABDD9F09",
+			"instanceName": "KJPC-4688",
 			"platform": "WindowsEditor",
-			"oSVersion": "Windows 11 (26H2) [10.0.26300.9711] ",
+			"oSVersion": "Windows 11 (26H2) [10.0.26300.9974] ",
 			"model": "Default",
 			"gPU": "NVIDIA GeForce RTX 4060 Ti",
 			"cPUModel": "AMD Ryzen 7 5700X 8-Core Processor             ",
@@ -15,26 +15,192 @@
 			"appInstanceLog": ""
 		}
 	],
-	"reportCreatedOn": "2026.11.08-07.39.22",
-	"succeeded": 4,
+	"reportCreatedOn": "2026.11.22-13.05.32",
+	"succeeded": 37,
 	"succeededWithWarnings": 0,
-	"failed": 0,
+	"failed": 1,
 	"notRun": 0,
 	"inProcess": 0,
-	"totalDuration": 0.18300971388816833,
+	"totalDuration": 2.7602074146270752,
 	"comparisonExported": false,
 	"comparisonExportDirectory": "",
 	"tests": [
+		{
+			"testDisplayName": "ArchitectureV3",
+			"fullTestPath": "Yohaku.Core.ArchitectureV3",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0078448988497257233,
+			"dateTime": "2026.11.22-13.05.29",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "BuildOperations",
+			"fullTestPath": "Yohaku.Core.BuildOperations",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0082122981548309326,
+			"dateTime": "2026.11.22-13.05.29",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.29"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.29"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.29"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.29"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.29"
+				}
+			],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "Daylight",
+			"fullTestPath": "Yohaku.Core.Daylight",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.008203800767660141,
+			"dateTime": "2026.11.22-13.05.29",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "DoorAndLightTypes",
+			"fullTestPath": "Yohaku.Core.DoorAndLightTypes",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0081651993095874786,
+			"dateTime": "2026.11.22-13.05.29",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "Expansion",
+			"fullTestPath": "Yohaku.Core.Expansion",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0083361975848674774,
+			"dateTime": "2026.11.22-13.05.29",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "FurnitureGuides",
+			"fullTestPath": "Yohaku.Core.FurnitureGuides",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0083342008292675018,
+			"dateTime": "2026.11.22-13.05.29",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "OwnedProduct",
+			"fullTestPath": "Yohaku.Core.OwnedProduct",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0081711001694202423,
+			"dateTime": "2026.11.22-13.05.29",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
 		{
 			"testDisplayName": "ProductSource",
 			"fullTestPath": "Yohaku.Core.ProductSource",
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"D86E43514EA8BD7CD6C1E0A9C4420156"
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
 			],
-			"duration": 0.042886503040790558,
-			"dateTime": "2026.11.08-07.39.21",
+			"duration": 1.3341789245605469,
+			"dateTime": "2026.11.22-13.05.29",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -46,10 +212,228 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"D86E43514EA8BD7CD6C1E0A9C4420156"
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
 			],
-			"duration": 0.0080708004534244537,
-			"dateTime": "2026.11.08-07.39.21",
+			"duration": 0.0080996006727218628,
+			"dateTime": "2026.11.22-13.05.30",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "WallRay",
+			"fullTestPath": "Yohaku.Core.WallRay",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0082491971552371979,
+			"dateTime": "2026.11.22-13.05.30",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "WallTopology",
+			"fullTestPath": "Yohaku.Core.WallTopology",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0080188997089862823,
+			"dateTime": "2026.11.22-13.05.30",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.30"
+				},
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "穴や入れ子の部屋はまだ作れません",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.30"
+				}
+			],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "WindowTypes",
+			"fullTestPath": "Yohaku.Core.WindowTypes",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0080677010118961334,
+			"dateTime": "2026.11.22-13.05.30",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "AppLog",
+			"fullTestPath": "Yohaku.Native.AppLog",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.055128801614046097,
+			"dateTime": "2026.11.22-13.05.30",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "CameraFraming",
+			"fullTestPath": "Yohaku.Native.CameraFraming",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0080038011074066162,
+			"dateTime": "2026.11.22-13.05.31",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "EvidenceManifest",
+			"fullTestPath": "Yohaku.Native.EvidenceManifest",
+			"tags": [],
+			"state": "Fail",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.080907106399536133,
+			"dateTime": "2026.11.22-13.05.31",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Error",
+						"message": "Explicit isolated evidence fixture and model root required",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "C:\\AI\\App_Dev\\YOHAKU\\apps\\ue\\Source\\Yohaku\\Private\\MaterialManifestTests.cpp",
+					"lineNumber": 108,
+					"timestamp": "2026.11.22-13.05.31"
+				}
+			],
+			"warnings": 0,
+			"errors": 1,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "GenerationEstimate",
+			"fullTestPath": "Yohaku.Native.GenerationEstimate",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0078693032264709473,
+			"dateTime": "2026.11.22-13.05.31",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "GenerationFailureWording",
+			"fullTestPath": "Yohaku.Native.GenerationFailureWording",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0084983035922050476,
+			"dateTime": "2026.11.22-13.05.31",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "GenerationQueue",
+			"fullTestPath": "Yohaku.Native.GenerationQueue",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.075390294194221497,
+			"dateTime": "2026.11.22-13.05.31",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "LayoutSaves",
+			"fullTestPath": "Yohaku.Native.LayoutSaves",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.30757281184196472,
+			"dateTime": "2026.11.22-13.05.31",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "MaterialManifest",
+			"fullTestPath": "Yohaku.Native.MaterialManifest",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.008657701313495636,
+			"dateTime": "2026.11.22-13.05.31",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "ModelLibrary",
+			"fullTestPath": "Yohaku.Native.ModelLibrary",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0082492008805274963,
+			"dateTime": "2026.11.22-13.05.31",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -61,10 +445,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"D86E43514EA8BD7CD6C1E0A9C4420156"
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
 			],
-			"duration": 0.12354600429534912,
-			"dateTime": "2026.11.08-07.39.22",
+			"duration": 0.26606708765029907,
+			"dateTime": "2026.11.22-13.05.31",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -76,10 +460,300 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"D86E43514EA8BD7CD6C1E0A9C4420156"
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
 			],
-			"duration": 0.0085064023733139038,
-			"dateTime": "2026.11.08-07.39.22",
+			"duration": 0.31363248825073242,
+			"dateTime": "2026.11.22-13.05.31",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "AnalyticProduct",
+			"fullTestPath": "Yohaku.Rendering.AnalyticProduct",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0047344975173473358,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "Analytic import fixtures require explicit isolated YohakuModelRoot",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.32"
+				}
+			],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "AppearanceFallback",
+			"fullTestPath": "Yohaku.Rendering.AppearanceFallback",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0083636976778507233,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "Appearance fixture requires isolated root and generated fixture",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.32"
+				}
+			],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "CollisionEnclosure",
+			"fullTestPath": "Yohaku.Rendering.CollisionEnclosure",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0061520002782344818,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "ComponentHeight",
+			"fullTestPath": "Yohaku.Rendering.ComponentHeight",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.019861198961734772,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "FastMesh",
+			"fullTestPath": "Yohaku.Rendering.FastMesh",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0070032998919487,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "Fast mesh test requires isolated root and generated fixture",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.32"
+				}
+			],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "GeneratedFrames",
+			"fullTestPath": "Yohaku.Rendering.GeneratedFrames",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0086117982864379883,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "ManifestV8",
+			"fullTestPath": "Yohaku.Rendering.ManifestV8",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0088464990258216858,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "V8 fixture requires isolated root and generated fixture",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.32"
+				}
+			],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "MipIdentity",
+			"fullTestPath": "Yohaku.Rendering.MipIdentity",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.056791801005601883,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "MultiviewProduct",
+			"fullTestPath": "Yohaku.Rendering.MultiviewProduct",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0074907988309860229,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "SurfaceDistance",
+			"fullTestPath": "Yohaku.Rendering.SurfaceDistance",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0092692002654075623,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "VerificationCache",
+			"fullTestPath": "Yohaku.Rendering.VerificationCache",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0091833025217056274,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "Verification cache test requires isolated root and generated fixture",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.22-13.05.32"
+				}
+			],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "FurnitureSupport",
+			"fullTestPath": "Yohaku.FurnitureSupport",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0084756985306739807,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "TextModels",
+			"fullTestPath": "Yohaku.TextModels",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.024254702031612396,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "TextModelThumbnail",
+			"fullTestPath": "Yohaku.TextModelThumbnail",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0089375004172325134,
+			"dateTime": "2026.11.22-13.05.32",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "WalkAndText",
+			"fullTestPath": "Yohaku.WalkAndText",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"F92AB4984AA008964D1AC9B9ABDD9F09"
+			],
+			"duration": 0.0083722993731498718,
+			"dateTime": "2026.11.22-13.05.32",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,

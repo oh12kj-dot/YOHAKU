@@ -1,0 +1,795 @@
+{
+  "engine": "5.8.2-56702186+++UE5+Release-5.8",
+  "source": "C:\\AI\\App_Dev\\YOHAKU\\experiments\\ue5-sofa\\material-source-v4\\sofa-geometry-only.glb",
+  "source_sha256": "afea8f1b8e2e2c518c0b027d83f0aa5f7b974a938ac0764faa5771cf0a5e35a7",
+  "source_provenance": "photo-referenced-code-model; unvalidated",
+  "bounds_cm": {
+    "min": [
+      -75.00000009536743,
+      -43.5,
+      0.0
+    ],
+    "max": [
+      75.00000009536743,
+      43.50019073486328,
+      82.0000005364418
+    ],
+    "size": [
+      150.00000019073485,
+      87.00019073486328,
+      82.0000005364418
+    ]
+  },
+  "mesh_actors": [
+    {
+      "label": "upholstered-base",
+      "center_cm": [
+        0.0,
+        0.0,
+        17.75
+      ],
+      "extent_cm": [
+        74.5,
+        42.75,
+        5.75
+      ]
+    },
+    {
+      "label": "rear-support-panel-photo-referenced",
+      "center_cm": [
+        0.0,
+        -37.5,
+        40.5
+      ],
+      "extent_cm": [
+        61.5,
+        6.0,
+        28.5
+      ]
+    },
+    {
+      "label": "left-arm",
+      "center_cm": [
+        -68.85,
+        0.0,
+        33.47420597076416
+      ],
+      "extent_cm": [
+        6.150000095367432,
+        43.5,
+        20.874207496643066
+      ]
+    },
+    {
+      "label": "arm-front-cap-seam--1",
+      "center_cm": [
+        -68.8499984741211,
+        43.0279655456543,
+        33.764275550842285
+      ],
+      "extent_cm": [
+        4.836463928222656,
+        0.4722251892089844,
+        18.770445823669434
+      ]
+    },
+    {
+      "label": "arm-side-topstitch--1",
+      "center_cm": [
+        -74.79999923706055,
+        0.0,
+        49.30286407470703
+      ],
+      "extent_cm": [
+        0.028530120849609375,
+        39.5,
+        0.027133941650390625
+      ]
+    },
+    {
+      "label": "right-arm",
+      "center_cm": [
+        68.85,
+        0.0,
+        33.47420597076416
+      ],
+      "extent_cm": [
+        6.150000095367432,
+        43.5,
+        20.874207496643066
+      ]
+    },
+    {
+      "label": "arm-front-cap-seam-1",
+      "center_cm": [
+        68.8499984741211,
+        43.0279655456543,
+        33.764275550842285
+      ],
+      "extent_cm": [
+        4.836463928222656,
+        0.4722251892089844,
+        18.770445823669434
+      ]
+    },
+    {
+      "label": "arm-side-topstitch-1",
+      "center_cm": [
+        74.79999923706055,
+        0.0,
+        49.30286407470703
+      ],
+      "extent_cm": [
+        0.028530120849609375,
+        39.5,
+        0.027133941650390625
+      ]
+    },
+    {
+      "label": "single-seat-cushion",
+      "center_cm": [
+        0.0,
+        8.5,
+        32.31674826145172
+      ],
+      "extent_cm": [
+        62.0,
+        34.5,
+        8.683251857757568
+      ]
+    },
+    {
+      "label": "seat-quilt--0_413333--0_0007",
+      "center_cm": [
+        -41.40119743347168,
+        12.00041675567627,
+        40.05191230773926
+      ],
+      "extent_cm": [
+        0.019899368286132812,
+        28.000800132751465,
+        0.36141014099121094
+      ]
+    },
+    {
+      "label": "seat-quilt--0_413333-0_0007",
+      "center_cm": [
+        -41.26119804382324,
+        12.000414848327637,
+        40.04063034057617
+      ],
+      "extent_cm": [
+        0.019899368286132812,
+        28.000798225402832,
+        0.37471771240234375
+      ]
+    },
+    {
+      "label": "seat-quilt--0_206667--0_0007",
+      "center_cm": [
+        -20.734599113464355,
+        12.0005521774292,
+        40.31851768493652
+      ],
+      "extent_cm": [
+        0.019898414611816406,
+        28.001049995422363,
+        0.25300025939941406
+      ]
+    },
+    {
+      "label": "seat-quilt--0_206667-0_0007",
+      "center_cm": [
+        -20.5945987701416,
+        12.00054931640625,
+        40.319393157958984
+      ],
+      "extent_cm": [
+        0.019899368286132812,
+        28.001049041748047,
+        0.25270843505859375
+      ]
+    },
+    {
+      "label": "seat-quilt-0--0_0007",
+      "center_cm": [
+        -0.0678991861641407,
+        12.00047492980957,
+        40.38516426086426
+      ],
+      "extent_cm": [
+        0.019899185746908188,
+        28.001142501831055,
+        0.2399120330810547
+      ]
+    },
+    {
+      "label": "seat-quilt-0-0_0007",
+      "center_cm": [
+        0.0721008125692606,
+        12.000478744506836,
+        40.40216255187988
+      ],
+      "extent_cm": [
+        0.019899187609553337,
+        28.00114631652832,
+        0.2229137420654297
+      ]
+    },
+    {
+      "label": "seat-quilt-0_206667--0_0007",
+      "center_cm": [
+        20.598800659179688,
+        12.000499725341797,
+        40.129106521606445
+      ],
+      "extent_cm": [
+        0.019899368286132812,
+        28.000999450683594,
+        0.4429912567138672
+      ]
+    },
+    {
+      "label": "seat-quilt-0_206667-0_0007",
+      "center_cm": [
+        20.738801956176758,
+        12.000502586364746,
+        40.138214111328125
+      ],
+      "extent_cm": [
+        0.019899368286132812,
+        28.00100040435791,
+        0.4333000183105469
+      ]
+    },
+    {
+      "label": "seat-quilt-0_413333--0_0007",
+      "center_cm": [
+        41.26540184020996,
+        12.000439643859863,
+        40.15912437438965
+      ],
+      "extent_cm": [
+        0.019899368286132812,
+        28.00082302093506,
+        0.2562274932861328
+      ]
+    },
+    {
+      "label": "seat-quilt-0_413333-0_0007",
+      "center_cm": [
+        41.4054012298584,
+        12.000433921813965,
+        40.134368896484375
+      ],
+      "extent_cm": [
+        0.019899368286132812,
+        28.00081729888916,
+        0.2789573669433594
+      ]
+    },
+    {
+      "label": "seat-cross-quilt",
+      "center_cm": [
+        0.0,
+        12.002291679382324,
+        40.21769714355469
+      ],
+      "extent_cm": [
+        59.50115203857422,
+        0.02170848846435547,
+        0.4026756286621094
+      ]
+    },
+    {
+      "label": "seat-front-piping",
+      "center_cm": [
+        0.000179290771484375,
+        43.043819427490234,
+        36.480743408203125
+      ],
+      "extent_cm": [
+        59.0007438659668,
+        0.0361785888671875,
+        0.20473480224609375
+      ]
+    },
+    {
+      "label": "left-back-cushion",
+      "center_cm": [
+        -31.1,
+        -28.08205956220627,
+        61.25000149011612
+      ],
+      "extent_cm": [
+        31.35000228881836,
+        14.417941093444824,
+        20.74999809265137
+      ]
+    },
+    {
+      "label": "back-cushion-piping--1",
+      "center_cm": [
+        -31.098353266716003,
+        -20.44230031967163,
+        61.24856185913086
+      ],
+      "extent_cm": [
+        30.121804356575012,
+        5.132542133331299,
+        19.795398712158203
+      ]
+    },
+    {
+      "label": "right-back-cushion",
+      "center_cm": [
+        31.1,
+        -28.082049548625946,
+        61.25001388788223
+      ],
+      "extent_cm": [
+        31.35000228881836,
+        14.417951107025146,
+        20.749986648559574
+      ]
+    },
+    {
+      "label": "back-cushion-piping-1",
+      "center_cm": [
+        31.10154876112938,
+        -20.454383373260498,
+        61.01810073852539
+      ],
+      "extent_cm": [
+        30.123197942972183,
+        5.1404194831848145,
+        19.568958282470703
+      ]
+    },
+    {
+      "label": "iron-leg",
+      "center_cm": [
+        -51.5,
+        -35.0,
+        6.25
+      ],
+      "extent_cm": [
+        1.3000000715255737,
+        1.3000000715255737,
+        5.75
+      ]
+    },
+    {
+      "label": "rubber-foot",
+      "center_cm": [
+        -51.5,
+        -35.0,
+        0.5
+      ],
+      "extent_cm": [
+        1.25,
+        1.25,
+        0.5
+      ]
+    },
+    {
+      "label": "iron-leg_b0a8ff9583ba541b954762a7528e54aa",
+      "center_cm": [
+        -51.5,
+        35.0,
+        6.25
+      ],
+      "extent_cm": [
+        1.3000000715255737,
+        1.3000000715255737,
+        5.75
+      ]
+    },
+    {
+      "label": "rubber-foot_ca4d1c87b5384eb938e72f188d9a7f8c",
+      "center_cm": [
+        -51.5,
+        35.0,
+        0.5
+      ],
+      "extent_cm": [
+        1.25,
+        1.25,
+        0.5
+      ]
+    },
+    {
+      "label": "iron-leg_9ee8c69124016edd2847f96420bca0b6",
+      "center_cm": [
+        51.5,
+        -35.0,
+        6.25
+      ],
+      "extent_cm": [
+        1.3000000715255737,
+        1.3000000715255737,
+        5.75
+      ]
+    },
+    {
+      "label": "rubber-foot_aed5863e22b2208fd817d0c82faab324",
+      "center_cm": [
+        51.5,
+        -35.0,
+        0.5
+      ],
+      "extent_cm": [
+        1.25,
+        1.25,
+        0.5
+      ]
+    },
+    {
+      "label": "iron-leg_05241ba1226a5af2c1edfc2ce18192b1",
+      "center_cm": [
+        51.5,
+        35.0,
+        6.25
+      ],
+      "extent_cm": [
+        1.3000000715255737,
+        1.3000000715255737,
+        5.75
+      ]
+    },
+    {
+      "label": "rubber-foot_3b756bfbcfc667dee4b348f8f4eb28e5",
+      "center_cm": [
+        51.5,
+        35.0,
+        0.5
+      ],
+      "extent_cm": [
+        1.25,
+        1.25,
+        0.5
+      ]
+    },
+    {
+      "label": "power-panel-approximation",
+      "center_cm": [
+        0.0,
+        43.05000000223517,
+        18.0
+      ],
+      "extent_cm": [
+        7.870150566101074,
+        0.2500000037252903,
+        1.4199999570846558
+      ]
+    },
+    {
+      "label": "socket-well",
+      "center_cm": [
+        -4.3,
+        43.37,
+        18.0
+      ],
+      "extent_cm": [
+        1.5499999523162842,
+        0.05000000074505806,
+        0.8500000238418579
+      ]
+    },
+    {
+      "label": "socket-slot",
+      "center_cm": [
+        -5.2,
+        43.43,
+        18.0
+      ],
+      "extent_cm": [
+        0.14000000059604645,
+        0.02500000037252903,
+        0.5
+      ]
+    },
+    {
+      "label": "socket-slot_094a98b281f1dceccb1dcaae05cb109e",
+      "center_cm": [
+        -3.3999999999999995,
+        43.43,
+        18.0
+      ],
+      "extent_cm": [
+        0.14000000059604645,
+        0.02500000037252903,
+        0.5
+      ]
+    },
+    {
+      "label": "socket-well_f89981484c9aeda4a4d0d543c39410fb",
+      "center_cm": [
+        0.19999999999999996,
+        43.37,
+        18.0
+      ],
+      "extent_cm": [
+        1.5499999523162842,
+        0.05000000074505806,
+        0.8500000238418579
+      ]
+    },
+    {
+      "label": "socket-slot_f52feae69ace94642a46cc688db89f03",
+      "center_cm": [
+        -0.7,
+        43.43,
+        18.0
+      ],
+      "extent_cm": [
+        0.14000000059604645,
+        0.02500000037252903,
+        0.5
+      ]
+    },
+    {
+      "label": "socket-slot_dbf193cfd4eccc83b6d7dd65fd73a56f",
+      "center_cm": [
+        1.0999999999999999,
+        43.43,
+        18.0
+      ],
+      "extent_cm": [
+        0.14000000059604645,
+        0.02500000037252903,
+        0.5
+      ]
+    },
+    {
+      "label": "usb-metal-surround",
+      "center_cm": [
+        4.0,
+        43.4,
+        18.0
+      ],
+      "extent_cm": [
+        0.949999988079071,
+        0.02500000037252903,
+        0.4000000059604645
+      ]
+    },
+    {
+      "label": "usb-port",
+      "center_cm": [
+        4.0,
+        43.43,
+        18.0
+      ],
+      "extent_cm": [
+        0.75,
+        0.02500000037252903,
+        0.22499999403953552
+      ]
+    },
+    {
+      "label": "back-side-boxing--1",
+      "center_cm": [
+        -61.29522514343262,
+        -24.802818298339844,
+        61.00058555603027
+      ],
+      "extent_cm": [
+        0.04522514343261719,
+        4.349952697753906,
+        18.00687599182129
+      ]
+    },
+    {
+      "label": "back-side-boxing-1",
+      "center_cm": [
+        61.30477333068848,
+        -24.802818298339844,
+        61.00058555603027
+      ],
+      "extent_cm": [
+        0.04522514343261719,
+        4.349952697753906,
+        18.00687599182129
+      ]
+    }
+  ],
+  "camera_cm": [
+    190.0,
+    270.0,
+    130.0
+  ],
+  "lighting": "three movable rectangular softboxes; Lumen software GI; manual exposure compensation -6 stops with physical camera disabled",
+  "ready_for_production": false,
+  "model_revision": 4,
+  "material": {
+    "new_materials": true,
+    "reused_textures": false,
+    "recipe": "new reference-guided built-in ImageGen albedo, native local-detail tangent normal and variable roughness",
+    "assignments": [
+      {
+        "actor": "upholstered-base",
+        "material": "/Game/UEFabricV4/M_PSF_BlueGray.M_PSF_BlueGray"
+      },
+      {
+        "actor": "rear-support-panel-photo-referenced",
+        "material": "/Game/UEFabricV4/M_PSF_BlueGray.M_PSF_BlueGray"
+      },
+      {
+        "actor": "left-arm",
+        "material": "/Game/UEFabricV4/M_PSF_BlueGray.M_PSF_BlueGray"
+      },
+      {
+        "actor": "arm-front-cap-seam--1",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "arm-side-topstitch--1",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "right-arm",
+        "material": "/Game/UEFabricV4/M_PSF_BlueGray.M_PSF_BlueGray"
+      },
+      {
+        "actor": "arm-front-cap-seam-1",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "arm-side-topstitch-1",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "single-seat-cushion",
+        "material": "/Game/UEFabricV4/M_PSF_BlueGray.M_PSF_BlueGray"
+      },
+      {
+        "actor": "seat-quilt--0_413333--0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt--0_413333-0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt--0_206667--0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt--0_206667-0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt-0--0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt-0-0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt-0_206667--0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt-0_206667-0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt-0_413333--0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-quilt-0_413333-0_0007",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-cross-quilt",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "seat-front-piping",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "left-back-cushion",
+        "material": "/Game/UEFabricV4/M_PSF_BlueGray.M_PSF_BlueGray"
+      },
+      {
+        "actor": "back-cushion-piping--1",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "right-back-cushion",
+        "material": "/Game/UEFabricV4/M_PSF_BlueGray.M_PSF_BlueGray"
+      },
+      {
+        "actor": "back-cushion-piping-1",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "iron-leg",
+        "material": "/Game/UEFabricV4/M_Powdercoat.M_Powdercoat"
+      },
+      {
+        "actor": "rubber-foot",
+        "material": "/Game/UEFabricV4/M_Rubber.M_Rubber"
+      },
+      {
+        "actor": "iron-leg_b0a8ff9583ba541b954762a7528e54aa",
+        "material": "/Game/UEFabricV4/M_Powdercoat.M_Powdercoat"
+      },
+      {
+        "actor": "rubber-foot_ca4d1c87b5384eb938e72f188d9a7f8c",
+        "material": "/Game/UEFabricV4/M_Rubber.M_Rubber"
+      },
+      {
+        "actor": "iron-leg_9ee8c69124016edd2847f96420bca0b6",
+        "material": "/Game/UEFabricV4/M_Powdercoat.M_Powdercoat"
+      },
+      {
+        "actor": "rubber-foot_aed5863e22b2208fd817d0c82faab324",
+        "material": "/Game/UEFabricV4/M_Rubber.M_Rubber"
+      },
+      {
+        "actor": "iron-leg_05241ba1226a5af2c1edfc2ce18192b1",
+        "material": "/Game/UEFabricV4/M_Powdercoat.M_Powdercoat"
+      },
+      {
+        "actor": "rubber-foot_3b756bfbcfc667dee4b348f8f4eb28e5",
+        "material": "/Game/UEFabricV4/M_Rubber.M_Rubber"
+      },
+      {
+        "actor": "power-panel-approximation",
+        "material": "/Game/UEFabricV4/M_PowerPanel.M_PowerPanel"
+      },
+      {
+        "actor": "socket-well",
+        "material": "/Game/UEFabricV4/M_Socket.M_Socket"
+      },
+      {
+        "actor": "socket-slot",
+        "material": "/Game/UEFabricV4/M_Cavity.M_Cavity"
+      },
+      {
+        "actor": "socket-slot_094a98b281f1dceccb1dcaae05cb109e",
+        "material": "/Game/UEFabricV4/M_Cavity.M_Cavity"
+      },
+      {
+        "actor": "socket-well_f89981484c9aeda4a4d0d543c39410fb",
+        "material": "/Game/UEFabricV4/M_Socket.M_Socket"
+      },
+      {
+        "actor": "socket-slot_f52feae69ace94642a46cc688db89f03",
+        "material": "/Game/UEFabricV4/M_Cavity.M_Cavity"
+      },
+      {
+        "actor": "socket-slot_dbf193cfd4eccc83b6d7dd65fd73a56f",
+        "material": "/Game/UEFabricV4/M_Cavity.M_Cavity"
+      },
+      {
+        "actor": "usb-metal-surround",
+        "material": "/Game/UEFabricV4/M_USB.M_USB"
+      },
+      {
+        "actor": "usb-port",
+        "material": "/Game/UEFabricV4/M_Cavity.M_Cavity"
+      },
+      {
+        "actor": "back-side-boxing--1",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      },
+      {
+        "actor": "back-side-boxing-1",
+        "material": "/Game/UEFabricV4/M_Stitch_BlueGray.M_Stitch_BlueGray"
+      }
+    ],
+    "validation": "photo-estimated; no measured PBR"
+  },
+  "map": "/Game/SofaStudyV4BlueGray",
+  "component_proportions_cm": {
+    "base": 11.5,
+    "seat": 17.366503715515137,
+    "source": "photo estimates, not measured dimensions"
+  }
+}

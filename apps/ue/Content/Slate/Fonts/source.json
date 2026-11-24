@@ -1,0 +1,19 @@
+{
+  "repository": "https://github.com/google/fonts",
+  "revision": "66a36c8c94b1a5d992ee4e7f392fccfe4945767c",
+  "source": "ofl/notosansjp/NotoSansJP[wght].ttf",
+  "sourceSha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f",
+  "license": "OFL-1.1",
+  "staticInstances": [
+    {
+      "file": "NotoSansJP-Regular.ttf",
+      "weight": 400,
+      "sha256": "9a735c8797bc0c71e74d0a58290f2274988992a4ebc1d0eb5af15ed8968f5cc1"
+    },
+    {
+      "file": "NotoSansJP-SemiBold.ttf",
+      "weight": 600,
+      "sha256": "996b52eaba13c7d16e58cd5e7fae7e0ccf5e780ce1d344c6c2e2e9c0d20f3f78"
+    }
+  ]
+}

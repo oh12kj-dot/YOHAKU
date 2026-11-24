@@ -1,21 +1,47 @@
-#pragma once
+﻿#pragma once
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "SceneDocument.h"
+#include "TextModels.h"
+#include "GenerationQueue.h"
 #include "RoomController.generated.h"
+// A failed generation shown in a card that stays until the user closes it or retries.
+struct FGenerationFailureNotice
+{
+    FString Name, Reason, Status, Details;
+    FGenerationJob Job;
+    int32 Others = 0; // further failures since this card appeared
+};
 class AYSceneProjection;
 class ACameraActor;
 class SRoomEditor;
 class FProductResearch;
+struct FYohakuPerformanceRun;
 enum class ERoomTool : uint8
 {
     Select,
     Place,
-    DrawRoom,
+    DrawWall,
+    EraseWall,
+    Eyedropper,
+    MoveRoom,
     AddRoom,
     Polygon,
     PassageStart,
-    PassageEnd
+    PassageEnd,
+    MoveWall,
+    PlaceDoor,
+    PlaceWindow,
+    PlaceColumn,
+    PlaceAreaLight,
+    PlacePointLight,
+    PaintSurface,
+    CameraOrbit,
+    CameraPan,
+    WalkStart,
+    PlaceCeilingLight,
+    PlacePendantLight,
+    PlaceSwitch
 };
 UCLASS()
 class YOHAKU_API ARoomController : public APlayerController
@@ -34,18 +60,106 @@ class YOHAKU_API ARoomController : public APlayerController
     bool bSnap = true;
     Yohaku::ESurface Surface = Yohaku::ESurface::Floor;
     FString Notice;
+    // Notices are brief: shown for a few seconds after they change, then hidden.
+    bool NoticeVisible() const;
+    void ToggleDoorAtCursor();
+    void ToggleSelectedDoor();
+    bool IsSelectedDoorOpen() const;
+    bool SetDoorClosed(const FGuid &Door, bool Closed);
+    void PickWalkStart();
+    bool EnterWalkAt(FVector2D Start, double YawDegrees);
     TSharedPtr<FProductResearch, ESPMode::ThreadSafe> Research;
     bool bShowResearch = false;
+    // In-app browser for FLYMEe / unico product pages (over the editor, like the product panel).
+    bool bShowBrowser = false;
+    void OpenProductBrowser(const FString &Url);
+    // bShowProduct: go on to the product panel (a page was added).
+    void CloseProductBrowser(bool bShowProduct);
+    bool bGenerationFrameLimit = false;
+    float GenerationPreviousMaxFPS = 0.f;
     FGuid ActiveRoomId = FGuid(0, 0, 0, 1), SelectedWall, SelectedOpening;
+    FGuid SelectedColumn, SelectedLight;
+    bool bRoomSelected = false, bOrthogonalDrawing = true, bPaintFloor = true;
+    int32 PaintFinish = 0;
+    bool bWallPreviewValid = false;
+    TOptional<Yohaku::FScene> WallPreview;
+    void ClearSelection();
+    void StartPainting(int32 Finish, bool Floor);
+    void EditColumn(const Yohaku::FColumn &);
+    void EditLight(const Yohaku::FLight &);
+    // Room-wide light of the active room; bOn = false leaves only the faint ambient.
+    void SetRoomLighting(double Intensity, double Temperature, bool bOn = true);
+    void SetLightOn(const FGuid &Light, bool bOn);
+    // Wall switch: the pose on the wall nearest P (plate on the room side, facing the room). False when no wall is near.
+    bool SwitchOnWall(FVector2D P, Yohaku::FLight &Switch) const;
+    // Flips every light of the switch's room (all off if any is on, otherwise all on).
+    bool ToggleSwitch(const FGuid &Switch);
+    // Walk view: the switch looked at within reach, else the nearest switch just ahead. Returns false if none.
+    bool ToggleSwitchAhead();
+    const Yohaku::FColumn *SelectedColumnData() const;
+    const Yohaku::FLight *SelectedLightData() const;
+    bool NearestWall(FVector2D Point, Yohaku::FWallSegment &Out, double MaxDistance = 220) const;
+    // The first visible wall under the cursor, from the layout itself (stable while a preview reshapes meshes).
+    bool WallUnderCursor(const TArray<Yohaku::FWallSegment> &Walls, Yohaku::FWallSegment &Out, FVector2D &At) const;
     bool bKeepWallDistance = false, bReplacePolygon = false;
+    void SetWindowType(Yohaku::EWindowType Type);
+    Yohaku::EWindowType OpeningWindowType = Yohaku::EWindowType::Generic;
     double OpeningOffset = 500, OpeningWidth = 800, OpeningHeight = 2000, OpeningSill = 900, PassageWidth = 800;
+    // Door style for the next door, and the remembered width (mm) of each style (DoorWidth = current style's).
+    Yohaku::EDoorType DraftDoorType = Yohaku::EDoorType::Hinged;
+    double DoorWidths[4] = {800, 800, 1200, 900};
+    double DoorWidth = 800;
+    double EntranceHeight = 2200; // 200–240 cm
+    void SetDoorType(Yohaku::EDoorType Type);
+    void SetDoorWidth(double Mm);
+    void SetEntranceHeight(double Mm);
+    static void DoorWidthRange(Yohaku::EDoorType Type, double &Min, double &Max);
+    // Width for new windows (mm); 0 keeps each window type's standard width.
+    double WindowWidth = 0;
+    // Shape for the next pendant light; a placed pendant's shape is changed in its inspector.
+    Yohaku::EPendantStyle DraftPendantStyle = Yohaku::EPendantStyle::Cone;
+    // Daylight (sun and sky through the windows), remembered across launches. Hour is local solar time.
+    bool bDaylight = true;
+    int32 DaylightMonth = 6;
+    double DaylightHour = 12, NorthDeg = 0;
+    void SetDaylight(bool bOn, int32 Month, double Hour, double North);
+    void SetPendantStyle(Yohaku::EPendantStyle Style);
+    void SetWindowWidth(double Mm);
     bool bHingeAtEnd = false, bSwingInward = true;
     TArray<FVector2D> PolygonPoints;
     TOptional<FVector2D> PassageStart, PassageEnd;
     Yohaku::FPassageResult PassageResult;
     TArray<Yohaku::FWarning> CachedWarnings;
     TArray<Yohaku::FAsset> ModelLibrary;
+    uint64 LastLibraryRevision = 0;
+    void ReloadModelLibrary(bool RebuildCatalog = true);
+    // The newest model the generation queue finished, offered for placement in a short toast.
+    TOptional<Yohaku::FAsset> ReadyModel;
+    double ReadyModelAt = -1000;
+    bool ReadyModelVisible() const;
+    void PlaceReadyModel();
+    TOptional<FGenerationFailureNotice> FailedGeneration;
+    bool bShowFailureDetails = false;
+    bool FailureVisible() const;
+    void RetryFailedGeneration();
+    void OpenLogFolder() const;
+    // "手持ちの家具": the user's own piece from measured size and photos (queued like product generation).
+    bool bShowOwnFurniture = false;
+    FString OwnName;
+    double OwnWidthCm = 80, OwnDepthCm = 45, OwnHeightCm = 80;
+    TArray<FString> OwnPhotos;
+    int32 OwnReferencePhoto = 0;
+    FString OwnStatus;
+    void PickOwnPhotos();
+    void RegisterOwnFurniture();
+    void SetLibraryHidden(const TArray<FString> &Ids, bool Hidden);
+    // Removes a generated 3D model (product, own or text) with its files: they go to the Recycle Bin after a
+    // confirmation. Refused while this layout or any saved layout uses the model.
+    void DeleteModelFiles(const Yohaku::FAsset &Model);
+    // Layout names (and "このレイアウト") that use the model; empty when none does.
+    TArray<FString> LayoutsUsingModel(const FString &Id, FString &Error) const;
     void PlaceStudyAsset(const Yohaku::FAsset &);
+    void InspectStudy(const Yohaku::FAsset &);
     const Yohaku::FRoom &CurrentRoom() const;
     void ChooseRoom(FGuid);
     void StartPolygon(bool Replace);
@@ -59,6 +173,7 @@ class YOHAKU_API ARoomController : public APlayerController
     void StartPlacementAsset(const FString &);
     void ReplaceAsset(const FString &);
     bool Execute(const Yohaku::FEdit &Edit);
+    void StartReferencePlacement(Yohaku::EVariant Variant);
     void StartPlacement(Yohaku::EVariant Variant);
     void SetTool(ERoomTool NewTool);
     void SetRoom(double W, double D, double H);
@@ -66,46 +181,176 @@ class YOHAKU_API ARoomController : public APlayerController
     void EditPose(double X, double Z, double YawDegrees);
     void ChangeVariant(Yohaku::EVariant Variant);
     void Rotate();
+    void RotateFurniture(double Degrees);
+    bool BeginFurnitureMove(FGuid Id);
+    bool DropFurniture(bool Repeat = false);
+    bool HoldingFurniture() const
+    {
+        return bDragging || Tool == ERoomTool::Place;
+    }
+    bool SnapFurniture() const;
+    const Yohaku::FAsset *PreviewAsset() const;
+    FString FurniturePlacementError() const;
+    void OpenProduct();
     void Duplicate();
     void DeleteSelected();
     void Undo();
     void Redo();
     void Cancel();
-    void Save();
+    void Save(bool bQuiet = false);
     void Load();
+    // Several layouts (LayoutStorage). Each action first saves the open layout and stops if that save fails.
+    // bKeepRooms: the new layout starts with this one's rooms, walls, doors, windows, columns and lights, but no furniture.
+    void NewLayout(bool bKeepRooms = false);
+    void OpenLayout(const FString &Id);
+    bool RenameLayout(const FString &Id, const FString &Name);
+    void DeleteLayout(const FString &Id, bool bConfirmed = false);
     void View(int32 Preset);
+    void SetDoorSwing(bool HingeEnd, bool Inward);
+    bool bWalking = false, bShowSettings = false;
+    double MouseSensitivity = .15;
+    bool bInvertMouseX = false, bInvertMouseY = false;
+    void SetMouseSettings(double Sensitivity, bool InvertX, bool InvertY);
+    void ToggleSettings();
+    void ConfigureWalkInput();
+    double PersonHeightCm = 170;
+    FVector2D WalkPosition;
+    double WalkYaw = 90, WalkPitch = 0;
+    FString FurniturePrompt;
+    void SetPersonHeight(double Cm);
+    void EnterWalk();
+    void ExitWalk();
+    void TickWalk(float Dt);
+    void ApplyWalkLook(double X, double Y);
+    void CreateTextFurniture();
+    void PrepareLegacyTextFurniture();
+    void PlaceTextAsset(const Yohaku::FAsset &);
     const Yohaku::FItem *SelectedItem() const;
     FString Status() const;
-    bool IsInteracting() const { return bDragging || bDrawing || Tool == ERoomTool::Place; }
+    bool IsInteracting() const
+    {
+        return OpeningDraft.IsSet() || bBuildingWall || bPaintingCells || bDragging || bMovingWall || bMovingColumn ||
+               bMovingLight || Tool == ERoomTool::Place;
+    }
     void Refresh();
+    void MeasureSurfaceDistance();
+    FString SurfaceMeasureStatus;
+    FString SurfaceMeasureScene;
+    FGuid SurfaceMeasureItem;
+    bool bSurfaceMeasureBusy = false;
     UPROPERTY() TObjectPtr<AYSceneProjection> Projection;
     UPROPERTY() TObjectPtr<ACameraActor> ViewCamera;
     bool FloorPoint(FVector2D &Out) const;
-    const Yohaku::FItem* DisplayPose() const {return Tool==ERoomTool::Place||bDragging?&Preview:SelectedItem();}
-    bool PendingRectangle(FVector2D& A,FVector2D& B) const {if(!bDrawing)return false;A=DrawStart;return FloorPoint(B);}
+    bool PointerAtHeight(double HeightMm, FVector2D &Out) const;
+    bool bPlaceOnFurniture = true;
+    FString PlacementSurfaceName;
+    bool FurniturePointer(FVector2D &Out, double &Height, FString &Name) const;
+    void SetFurnitureHeight(double Cm);
+    double HeldBaseHeight = 0;
+    const Yohaku::FItem *DisplayPose() const
+    {
+        return Tool == ERoomTool::Place || bDragging ? &Preview : SelectedItem();
+    }
+    bool bShowGrid = true;
+    bool bShowShortcuts = false;
+    // Generation focus: the 3D view stops drawing and a full-screen panel shows the generation progress.
+    // Ends with Esc / the button, or by itself when nothing is left to generate.
+    bool bGenerationFocus = false;
+    double GenerationFocusStarted = 0;
+    void SetGenerationFocus(bool bOn);
+    // Tab hides every panel and overlay so only the room is on screen; Tab or Esc brings them back.
+    bool bHideInterface = false;
+    void ToggleInterface();
+    // Same path as the engine's F11 / Alt+Enter, so the button and the keys never disagree.
+    void ToggleFullscreen();
+    bool IsFullscreen() const;
+    // One short line shown beside the pointer for the active tool (empty in plain selection).
+    FString CursorHint() const;
+    bool IsPlanView() const
+    {
+        return !bWalking && OrbitPitch > 80;
+    }
+    const Yohaku::FEdit *BuildPreviewEdit() const
+    {
+        return bBuildingWall ? &BuildGesture : nullptr;
+    }
+    // Digits typed while dragging a wall or room (cm); shown beside the dimension label.
+    FString LengthEntry;
+    bool TypedLengths(double &First, TOptional<double> &Second) const;
+    bool TypeBuildLength(const FKey &Key);
 
   private:
+    TOptional<Yohaku::FOpening> OpeningDraft;
+    bool UpdateOpeningPreview(FVector2D);
+    bool bBuildingWall = false, bPaintingCells = false;
+    bool bWallRectangle = false;
+    FVector2D BuildStart;
+    TOptional<FVector2D> LastBuildPointer;
+    FGuid PaintRoom;
+    FIntPoint PaintStart;
+    Yohaku::FEdit BuildGesture;
+    bool UpdateBuildGesture();
+    bool UpdateBuildGesture(FVector2D P);
+    void CommitBuildGesture();
     void LeftDown();
     void LeftUp();
+    bool HandleArchitectureDown(FVector2D);
+    bool HandleArchitectureUp();
+    bool UpdateArchitecturePointer();
     void RightDown();
     void RightUp();
     void ZoomIn();
     void ZoomOut();
     void UpdatePointerPose();
+    void UpdateFurniturePose(FVector2D Point, double BaseHeight, const FString &SurfaceName);
     void UpdateOrbit();
     void CommitDrag();
     void UpdateCamera();
     bool ConfirmClose();
     void RunSmokeTest();
     void RunProductSmokeTest();
+    void RunGenerationSmokeTest();
+    void RunGenerationQueueSmokeTest();
     void RunExpansionSmokeTest();
+    void RunPerformanceSmokeTest();
+    void RunInteractionSmokeTest();
+    void RunSurfaceTextSmokeTest();
+    void RunBrowserSmokeTest();
+    void TickPerformanceSmokeTest();
+    TSharedPtr<FYohakuPerformanceRun> PerformanceRun;
     TSharedPtr<SRoomEditor> Widget;
-    bool bDragging = false, bDrawing = false, bOrbit = false, bDragMoved = false;
+    bool bDragging = false, bOrbit = false, bDragMoved = false;
+    bool bCameraPanFromTool = false;
+    bool bRightGesture = false, bRightMoved = false;
+    TOptional<Yohaku::FAsset> PendingPlacementAsset;
     TSet<FKey> ModifierKeys;
+    TSet<FKey> WalkKeys;
+    TSet<FKey> CameraKeys;
+    void TickCameraKeys(float Dt);
+    bool bFurniturePress = false;
+    FVector2D FurniturePressAt;
+    TOptional<FVector2D> WalkPickPoint;
+    FString ShownNotice;
+    double NoticeChangedAt = -1000;
+    FVector SavedCameraLocation;
+    FRotator SavedCameraRotation;
+    float SavedCameraFOV = 48;
     Yohaku::FItem Preview;
-    FVector2D GrabOffset, DragPointerStart, DrawStart, LastMouse;
-    double OrbitYaw = -90, OrbitPitch = 54, Distance = 950;
+    FVector2D GrabOffset, DragPointerStart, LastMouse;
+    bool bInitialCameraFitPending = true;
+    double OrbitYaw = -90, OrbitPitch = 54, Distance = 1150;
     FVector CameraTarget = FVector(250, 200, 45);
     bool bSmoke = false;
     double LoadArmedUntil = 0;
+    // Autosave: the normal layout is saved once committed changes have been stable for a few seconds.
+    void TickAutosave();
+    bool bAutosave = false;
+    FString AutosaveSeen;
+    double AutosaveChangedAt = 0, AutosaveCheckAt = 0, AutosaveRetryAt = 0;
+    bool bMovingWall = false, bMovingColumn = false, bMovingLight = false;
+    bool bVertexWallDrag = false;
+    FVector2D WallDragStart, WallDelta;
+    Yohaku::FColumn PreviewColumn;
+    Yohaku::FLight PreviewLight;
+    FString AnalysisJson;
 };

@@ -1,0 +1,309 @@
+"""Project distinct real photos onto visible surfaces of one reconstructed mesh."""
+import numpy as np
+from PIL import Image
+from scipy.ndimage import distance_transform_edt,map_coordinates,gaussian_filter
+from texture_baker import raster_positions
+from numba import njit
+
+CAMERAS={'front':([0,1,0],[1,0,0]),'left':([-1,0,0],[0,1,0]),'back':([0,-1,0],[-1,0,0]),'right':([1,0,0],[0,-1,0])}
+MATERIAL_WARNING='写真の貼付位置は未確認のため、表面色は掲載写真の前景から推定しています。'
+
+def foreground_material(photo):
+    """A color estimate has no spatial photo correspondence or texture contribution."""
+    values=np.asarray(photo)[np.asarray(photo)[:,:,3]>.8,:3]
+    if len(values)<500:raise ValueError('Insufficient foreground for material estimate')
+    light=values@np.array([.2126,.7152,.0722])
+    middle=values[(light>=np.quantile(light,.2))&(light<=np.quantile(light,.8))]
+    color=np.median(middle,axis=0)
+    if not np.isfinite(color).all():raise ValueError('Invalid foreground color')
+    return color
+
+TEXTURE_ONLY_RIM_PX=6
+EXTRA_MAX_DELTA_E=15.   # other-angle photo vs shape-input photos, overall foreground colour (same finish: 1-11)
+EXTRA_EDGE_SIGMA=2.     # px; other-angle photos: edges between faces, above grain scale
+EXTRA_EDGE_FACTOR=4.    # an edge is this many times the photo's median gradient
+EXTRA_EDGE_PX=3
+EXTRA_MIN_FACING=.5     # other-angle photos: faces seen at least 30 degrees from edge-on
+EXTRA_DETAIL_SCALE=.025  # other-angle photos: detail finer than this share of the object's size
+OCCLUSION_JUMP=.02      # depth step, share of the scene depth, that marks one object passing in front of another
+OCCLUSION_EDGE_PX=8
+PHOTO_FEATHER=.008     # share of the object's photo size over which a photo fades out toward its outline
+GRAZE_MIN_FACING=.05    # ~3 degrees: below this a surface spans too few photo pixels
+GRAZE_RAMP=.08
+DETAIL_MODE='photo-colour-detail-v2'
+DETAIL_SCALE=.12
+def photo_detail(photo,scale=None):
+    """Multiplicative per-channel detail (H,W,3): grain, creases, seams and, with a wider scale, board/hide
+    colour variation. Variation wider than `scale` x object size is treated as lighting and divided out.
+    The silhouette rim never contributes."""
+    alpha=photo[:,:,3];fg=alpha>.8;rgb=photo[:,:,:3]
+    ys,xs=np.where(fg);sigma=max(4.,max(np.ptp(xs),np.ptp(ys))*(DETAIL_SCALE if scale is None else scale))
+    weight=gaussian_filter(fg.astype(np.float32),sigma)
+    low=np.stack([gaussian_filter(rgb[:,:,k]*fg,sigma) for k in range(3)],-1)/np.maximum(weight,1e-3)[:,:,None]
+    ratio=np.clip(rgb/np.maximum(low,.02),.4,1.8)
+    inner=distance_transform_edt(fg);fade=np.clip((inner-3)/6,0,1)[:,:,None]
+    return np.where(fg[:,:,None],1+(ratio-1)*fade,1.).astype(np.float32)
+
+def photo_local_colour(photo):
+    """Foreground colour averaged over ~1.5% of the object: identifies the photographed material locally
+    (a black leg stays black) without texture or crease shading."""
+    fg=photo[:,:,3]>.8;ys,xs=np.where(fg);sigma=max(2.,max(np.ptp(xs),np.ptp(ys))*.015)
+    weight=np.maximum(gaussian_filter(fg.astype(np.float32),sigma),1e-3)
+    return np.stack([gaussian_filter(photo[:,:,k]*fg,sigma)/weight for k in range(3)],-1).astype(np.float32)
+
+def detail_luminance(detail):
+    return detail@np.array([.2126,.7152,.0722],np.float32)
+
+def depth_buffer(px,py,depth,triangles,shape,perspective):
+    projected_vertices=np.ascontiguousarray(np.column_stack((px,py,1/depth if perspective else depth)),np.float64)
+    return _depth_buffer(projected_vertices,np.ascontiguousarray(triangles,np.int64),int(shape[0]),int(shape[1]))
+
+@njit(cache=False)
+def _depth_buffer(projected_vertices,triangles,height,width):
+    # Same rule as the former NumPy loop: inclusive barycentric test on integer pixel centres, max depth wins.
+    zbuffer=np.full((height,width),-np.inf,np.float32)
+    for t in range(len(triangles)):
+        a=projected_vertices[triangles[t,0]];b=projected_vertices[triangles[t,1]];c=projected_vertices[triangles[t,2]]
+        xmin=max(0,int(min(a[0],b[0],c[0])));xmax=min(width-1,int(np.ceil(max(a[0],b[0],c[0]))))
+        ymin=max(0,int(min(a[1],b[1],c[1])));ymax=min(height-1,int(np.ceil(max(a[1],b[1],c[1]))))
+        if xmin>xmax or ymin>ymax:continue
+        den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
+        if abs(den)<1e-9:continue
+        for y in range(ymin,ymax+1):
+            for x in range(xmin,xmax+1):
+                wa=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den
+                wb=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den;wc=1-wa-wb
+                if wa>=0 and wb>=0 and wc>=0:
+                    z=wa*a[2]+wb*b[2]+wc*c[2]
+                    if z>zbuffer[y,x]:zbuffer[y,x]=z
+    return zbuffer
+
+def _depth_buffer_reference(px,py,depth,triangles,shape,perspective):
+    zbuffer=np.full(shape,-np.inf,np.float32)
+    projected_vertices=np.column_stack((px,py,1/depth if perspective else depth))
+    for tri in triangles:
+        a,b,c=projected_vertices[tri]
+        xmin=max(0,int(min(a[0],b[0],c[0])));xmax=min(shape[1]-1,int(np.ceil(max(a[0],b[0],c[0]))))
+        ymin=max(0,int(min(a[1],b[1],c[1])));ymax=min(shape[0]-1,int(np.ceil(max(a[1],b[1],c[1]))))
+        if xmin>xmax or ymin>ymax:continue
+        y,x=np.mgrid[ymin:ymax+1,xmin:xmax+1]
+        den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
+        if abs(den)<1e-9:continue
+        wa=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den
+        wb=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den;wc=1-wa-wb
+        region=zbuffer[ymin:ymax+1,xmin:xmax+1];inside=(wa>=0)&(wb>=0)&(wc>=0)
+        region[inside]=np.maximum(region[inside],(wa*a[2]+wb*b[2]+wc*c[2])[inside])
+    return zbuffer
+
+def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None):
+    assert len(photos)==1 if single_view else len(photos)>=2
+    import xatlas,trimesh
+    from reconstruction_recipe import atomic_json
+    atlas=xatlas.Atlas();atlas.add_mesh(vertices.astype(np.float32),faces.astype(np.uint32))
+    pack=xatlas.PackOptions();pack.resolution=resolution;pack.padding=6;atlas.generate(pack_options=pack)
+    mapping,triangles,uv=atlas[0];reference_vertices=vertices[mapping]
+    v=reference_vertices if projection_vertices is None else np.asarray(projection_vertices)[mapping]
+    positions,coverage=raster_positions(v.astype(np.float32),np.asarray(triangles,np.int64),uv,resolution)
+    mesh=trimesh.Trimesh(v,triangles,process=False)
+    normals,_=raster_positions(np.asarray(mesh.vertex_normals,np.float32),np.asarray(triangles,np.int64),uv,resolution)
+    normals/=np.maximum(np.linalg.norm(normals,axis=2,keepdims=True),1e-8)
+    # A rejected camera retains the original photo framing and visibility space.
+    # UV layout stays tied to the original mesh; accepted cameras project the
+    # aligned, dimension-fitted surface through the same vertex mapping.
+    reference_positions,_=raster_positions(reference_vertices.astype(np.float32),np.asarray(triangles,np.int64),uv,resolution)
+    reference_mesh=trimesh.Trimesh(reference_vertices,triangles,process=False)
+    reference_normals,_=raster_positions(np.asarray(reference_mesh.vertex_normals,np.float32),np.asarray(triangles,np.int64),uv,resolution)
+    reference_normals/=np.maximum(np.linalg.norm(reference_normals,axis=2,keepdims=True),1e-8)
+    valid=coverage.astype(bool);colors=np.zeros((*coverage.shape,3),np.float32);best=np.zeros(coverage.shape,np.float32);owner=np.full(coverage.shape,-1,np.int32)
+    primary=np.zeros(coverage.shape,bool)
+    graze_facing=np.zeros(coverage.shape,np.float32);graze_lum=np.ones(coverage.shape,np.float32);graze_colour=np.zeros((*coverage.shape,3),np.float32)
+    camera_reports=[];detail=np.ones((*coverage.shape,3),np.float32);observed_low=np.zeros((*coverage.shape,3),np.float32);registered=np.zeros(coverage.shape,bool)
+    near_occlusion=np.zeros(coverage.shape,bool);seen_facing=np.zeros(coverage.shape,np.float32)
+    source_xy=np.full((*coverage.shape,2),np.nan,np.float32);source_view=np.full(coverage.shape,-1,np.int32);views=[]
+    def project_photo(i,row,photo,texture_only=False):
+        """Project one photo; texture-only side photos are used only through an accepted camera."""
+        cam,right=map(np.asarray,CAMERAS[row['view']]);up=np.array([0,0,1])
+        from photo_camera import fit,project,to_world
+        dims=np.asarray(dimensions if dimensions is not None else np.ptp(v,axis=0))
+        photo_dims=dims if row['view'] in ['front','back'] else dims[[1,0,2]]
+        # A texture-only side profile tolerates a wider outline difference (ADR-031: the generated depth
+        # profile differs locally, e.g. at handles); the full-resolution IoU check below still applies.
+        limits={'boundary_limits':(3.,10.)} if texture_only else {}
+        # ADR-041: the pose search answers differently after small outline changes. A near-frontal photo fits about as
+        # well turned 5 degrees either way (SALA: IoU 0.984-0.988 at -3.85, +5 and -5 degrees), and squaring the shape
+        # switched it to the wrong side (doubled drawer lines). Fit on the generated shape before squaring first (the
+        # pose it always had); only a photo it cannot fit is fitted on the squared shape (Coccole: IoU 0.74 -> 0.85).
+        # Either way the squared surface is projected and checked against the photo outline below.
+        first_v,first_f=(np.asarray(fit_mesh[0]),np.asarray(fit_mesh[1])) if fit_mesh is not None else (v,triangles)
+        pose=fit(photo,photo_dims,alignment or {},np.column_stack([first_v@right,first_v@cam,first_v@up]),first_f,**limits)
+        if not pose['accepted'] and fit_mesh is not None:
+            retry=fit(photo,photo_dims,alignment or {},np.column_stack([v@right,v@cam,v@up]),triangles,**limits)
+            if retry['accepted']:pose=dict(retry,fittedOn='squared-shape')
+        if pose['accepted']:
+            camera=to_world(pose['camera'],cam,right);pose['camera']=camera
+            screen,depth=project(v,camera);px,py=screen.T
+        else:camera=None
+        marks={k:row[k] for k in ('textureOnly','mirrored') if k in row}
+        camera_reports.append(dict(id=row['id'],view=row['view'],**marks,**pose))
+        if texture_only and camera is None:
+            from reconstruction_recipe import atomic_json
+            atomic_json(out/'camera-fit-diagnostics.json',camera_reports);return False
+        xy=np.column_stack((reference_vertices@right,reference_vertices@up));low=xy.min(0);span=np.maximum(np.ptp(xy,axis=0),1e-8)
+        # Prepared photos have the same reviewed foreground framing for each input.
+        alpha=photo[:,:,3];ys,xs=np.where(alpha>.8);assert len(xs)>100
+        x0,x1=xs.min(),xs.max();y0,y1=ys.min(),ys.max()
+        if camera is None:
+            projected=(xy-low)/span
+            px=projected[:,0]*(x1-x0)+x0;py=(1-projected[:,1])*(y1-y0)+y0
+            depth=reference_vertices@cam
+        # Reciprocal depth interpolates linearly in screen space for pinhole cameras.
+        zbuffer=depth_buffer(px,py,depth,triangles,alpha.shape,camera is not None)
+        if camera:
+            actual_mask=np.isfinite(zbuffer);photograph_mask=alpha>.8
+            actual_iou=float(np.sum(actual_mask&photograph_mask)/max(1,np.sum(actual_mask|photograph_mask)))
+            pose['meshSilhouetteIoU']=actual_iou
+            from mesh_photo_camera import iou_floor
+            if actual_iou<=iou_floor(photograph_mask,.84):
+                pose['rejectedCamera']=pose.pop('camera');pose.update(accepted=False,reason='actual-mesh-silhouette-disagreement');camera=None
+                projected=(xy-low)/span;px=projected[:,0]*(x1-x0)+x0;py=(1-projected[:,1])*(y1-y0)+y0;depth=reference_vertices@cam
+                zbuffer=depth_buffer(px,py,depth,triangles,alpha.shape,False)
+            camera_reports[-1]=dict(id=row['id'],view=row['view'],**marks,**pose)
+        from reconstruction_recipe import atomic_json
+        atomic_json(out/'camera-fit-diagnostics.json',camera_reports)
+        if texture_only and camera is None:return False
+        if camera:
+            uv_image,point_depth=project(positions.reshape(-1,3),camera)
+            u=uv_image[:,0].reshape(coverage.shape);w=uv_image[:,1].reshape(coverage.shape);point_depth=point_depth.reshape(coverage.shape)
+            ray=np.array(camera['target'])+np.array(camera['normal'])*camera['distance']-positions
+            ray/=np.maximum(np.linalg.norm(ray,axis=2,keepdims=True),1e-8)
+            facing=np.sum(normals*ray,axis=2)
+        else:
+            u=((reference_positions@right)-low[0])/span[0]*(x1-x0)+x0
+            w=(1-((reference_positions@up)-low[1])/span[1])*(y1-y0)+y0
+            facing=reference_normals@cam
+        extra=bool(row.get('extraView'))
+        if extra:
+            # Other-angle photos: their silhouette rim holds floor shadow and background; keep the interior only.
+            from scipy.ndimage import binary_erosion
+            alpha=alpha*binary_erosion(alpha>.8,iterations=TEXTURE_ONLY_RIM_PX)
+            # ADR-040: the edges between faces (a tabletop's rim line) are registered only to the outline's accuracy
+            # (several px for these photos) and landed inside the top as a dark arc. Leave edge pixels out; the
+            # photographed grain is continued across them. Wood grain is far weaker than these edges.
+            from scipy.ndimage import gaussian_gradient_magnitude,binary_dilation
+            fg=alpha>.8;edge=gaussian_gradient_magnitude(detail_luminance(photo[:,:,:3]),EXTRA_EDGE_SIGMA)
+            if fg.any():alpha=alpha*~binary_dilation(edge>np.median(edge[fg])*EXTRA_EDGE_FACTOR,iterations=EXTRA_EDGE_PX)
+        coords=np.array([w,u]);sample_alpha=map_coordinates(alpha,coords,order=0,mode='constant',cval=0)
+        # ADR-040: fade each photo out toward its outline. A hard stop where one photo's view ends (shape and
+        # registration differ by a few pixels) left a visible step in the grain on a tabletop.
+        inside=distance_transform_edt(alpha>.8);reach=max(2.,max(x1-x0,y1-y0)*PHOTO_FEATHER)
+        feather=map_coordinates(np.clip(inside/reach,0,1),coords,order=1,mode='constant',cval=0)
+        surface_depth=map_coordinates(zbuffer,coords,order=0,mode='constant',cval=-1e6)
+        # ADR-040: within a few px of an occlusion edge (a leg in front of a panel) the photo's pixels of the nearer
+        # object land on the farther surface within the registration error (Porto: the leg's pale surface on the panel).
+        from scipy.ndimage import binary_dilation,maximum_filter,minimum_filter
+        finite=np.isfinite(zbuffer);zb=np.where(finite,zbuffer,np.nan)
+        hi=maximum_filter(np.where(finite,zbuffer,-np.inf),3);lo=minimum_filter(np.where(finite,zbuffer,np.inf),3)
+        jump=finite&np.isfinite(hi)&np.isfinite(lo)&((hi-lo)>OCCLUSION_JUMP*np.nanmax(np.abs(zb)))
+        occluding=binary_dilation(jump,iterations=OCCLUSION_EDGE_PX)
+        occluded_here=map_coordinates(occluding.astype(np.float32),coords,order=0,mode='constant',cval=0)>.5
+        visible=(1/point_depth>=surface_depth-max(np.max(dims)*.01/np.min(depth)**2,1e-8)) if camera else (reference_positions@cam)>=surface_depth-max(np.ptp(depth)*.015,1e-5)
+        score=np.maximum(facing,0)**3*sample_alpha*visible*valid*feather
+        # ADR-040: an other-angle photo is registered only to its outline (several px). On a face it sees at a slant
+        # that error is stretched (Porto: the top's edge landed on the side panel as a diagonal streak).
+        if extra:score=score*(facing>=EXTRA_MIN_FACING)
+        choose=(score>best)&(sample_alpha>.8)&(score>.02)
+        # ADR-039: other-angle photos only fill surfaces no shape-input or studio photo saw; they never replace them.
+        if row.get('extraView'):choose&=~primary
+        for k in range(3):colors[:,:,k][choose]=map_coordinates(photo[:,:,k],coords,order=1,mode='constant',cval=0)[choose]
+        if material_plan is not None:
+            # ADR-040: an other-angle photo has its own lighting; its broader light and shade (a shadow cast by a top's
+            # overhang) painted a diagonal streak on Porto's panel. From it take only fine detail: grain and joints.
+            ratio=photo_detail(photo,EXTRA_DETAIL_SCALE if extra else None)
+            # Another photo's white balance must not tint this surface: take only its lightness detail.
+            if extra:ratio=np.repeat(detail_luminance(ratio)[:,:,None],3,axis=2)
+            for k in range(3):detail[:,:,k][choose]=map_coordinates(ratio[:,:,k],coords,order=1,mode='constant',cval=1)[choose]
+            low=photo_local_colour(photo)
+            for k in range(3):observed_low[:,:,k][choose]=map_coordinates(low[:,:,k],coords,order=1,mode='constant',cval=0)[choose]
+            if camera is not None and not extra:
+                # Shallow views (a tabletop seen from 10-15 degrees) are below the projection threshold, yet resolve
+                # boards, knots and colour along the surface. Keep their lightness detail and colour separately.
+                shallow=(facing>=GRAZE_MIN_FACING)&(facing>graze_facing)&(sample_alpha>.8)&visible&valid
+                graze_facing[shallow]=facing[shallow]
+                graze_lum[shallow]=map_coordinates(detail_luminance(ratio),coords,order=1,mode='constant',cval=1)[shallow]
+                for k in range(3):graze_colour[:,:,k][shallow]=map_coordinates(low[:,:,k],coords,order=1,mode='constant',cval=0)[shallow]
+        near_occlusion[choose]=occluded_here[choose];seen_facing[choose]=facing[choose]
+        best[choose]=score[choose];owner[choose]=i;registered[choose]=camera is not None;primary[choose]=not row.get('extraView')
+        if camera is not None:
+            # Where each texel was photographed: lets material synthesis take large exemplars from the photo.
+            source_xy[choose]=np.stack([u,w],-1)[choose];source_view[choose]=len(views);views.append((photo,camera))
+        else:source_view[choose]=-1
+        return True
+    for i,row in enumerate(photos):
+        photo=texture_photos[row['id']] if texture_photos is not None else np.asarray(Image.open(out/row['processedFile']).convert('RGBA'),np.float32)/255
+        project_photo(i,row,photo)
+    # Studio side profiles (ADR-027) are texture evidence only, never shape conditioning. Which side a
+    # profile shows is decided by the registered silhouette: the photo on one side and its mirror on the
+    # other, trying the opposite assignment only when the first is rejected.
+    extra_views=[row for row in side_photos or [] if row.get('extraView')]
+    if extra_views:
+        # ADR-040: a listing mixes finishes (Porto: oak and walnut shot from other angles, both labelled the same
+        # product). An other-angle photo whose overall colour is far from the shape-input photos shows another
+        # finish or an ambience shot, and its grain and tone do not belong on this surface.
+        from multiview_photos import srgb_to_lab
+        def overall(image):return srgb_to_lab(np.clip(foreground_material(image)[None],0,1))[0]
+        reference=np.median([overall(texture_photos[r['id']] if texture_photos is not None else np.asarray(Image.open(out/r['processedFile']).convert('RGBA'),np.float32)/255) for r in photos],axis=0)
+        kept=[]
+        for row in extra_views:
+            difference=float(np.linalg.norm(overall(texture_photos[row['id']])-reference))
+            if difference<=EXTRA_MAX_DELTA_E:kept.append(row)
+            else:camera_reports.append(dict(id=row['id'],view=row['assessment']['view'],textureOnly=True,accepted=False,reason='different-overall-colour',overallDeltaE=round(difference,1)))
+        extra_views=kept
+    from multiview_reconstruction import EXTRA_TEXTURE_PHOTOS
+    used_extra=0
+    for row in extra_views:
+        if used_extra>=EXTRA_TEXTURE_PHOTOS:break
+        # Whole-product photos from other angles (3/4 views are often labelled front): try the labelled side first.
+        labelled=row['assessment']['view'];order=[labelled]+[v for v in ('front','back','left','right') if v!=labelled]
+        for view in order:
+            if project_photo(len(photos),dict(row,view=view,textureOnly=True),texture_photos[row['id']],True):used_extra+=1;break
+    for row in [r for r in side_photos or [] if not r.get('extraView')]:
+        image=texture_photos[row['id']];mirror=np.ascontiguousarray(image[:,::-1])
+        for first,second in (('left','right'),('right','left')):
+            if project_photo(len(photos),dict(row,view=first,textureOnly=True),image,True):
+                project_photo(len(photos),dict(row,view=second,textureOnly=True,mirrored=True),mirror,True);break
+    seen=best>0
+    if material_plan is not None:
+        from material_synthesis import generate_atlas
+        from surface_parts import face_parts,part_map
+        labels,fraction,parts_report=face_parts(v,np.asarray(triangles,np.int64))
+        parts=dict(map=part_map(np.asarray(triangles,np.int64),uv,resolution,labels),fraction=fraction,report=parts_report)
+        synthesis=generate_atlas(positions,normals,valid,colors,seen,material_plan,out,photos,detail=detail,detail_weight=np.clip(best/.2,0,1)*registered,observed_low=observed_low,exemplar_views=dict(xy=source_xy,view=source_view,views=views),surface_parts=parts,colour_override=primary,near_occlusion=near_occlusion,seen_facing=seen_facing,
+            shallow=dict(weight=np.clip((graze_facing-GRAZE_MIN_FACING)/GRAZE_RAMP,0,1)*(graze_facing>0),lightness=graze_lum,colour=graze_colour))
+        contributions=[dict(id=p['id'],texels=int(np.sum(owner==i))) for i,p in enumerate(photos)]
+        appearance=dict(contributions=contributions,coveredTexels=int(seen.sum()),inferredTexels=int(np.sum(valid&~seen)),
+            projection='material-identification-and-photo-colour-detail',photoDetail=DETAIL_MODE,cameras=camera_reports,synthesis=synthesis)
+        return v,np.asarray(triangles,np.int64),np.column_stack((uv[:,0],1-uv[:,1])),appearance
+    atomic_json(out/'surface-coverage-diagnostics.json',dict(covered=int(seen.sum()),total=int(valid.sum()),fraction=float(seen.sum()/max(1,valid.sum())),perPhoto=[int(np.sum(owner==i)) for i in range(len(photos))]))
+    fraction=float(seen.sum()/max(1,valid.sum()))
+    material_fallback=None
+    if fraction<=.15:
+        # Only an explicitly disclosed single-photo material estimate may omit
+        # registered texture. Multi-view/accepted-camera failures remain failures.
+        assert single_view and not any(c['accepted'] for c in camera_reports),'Insufficient real-photo surface coverage'
+        color=foreground_material(photo)
+        material_fallback=dict(mode='foreground-color-estimate',reason='insufficient-confirmed-texture-coverage',measuredProjectedFraction=fraction,foregroundRgb=color.tolist())
+        colors[:]=color;seen[:]=False;owner[:]=-1
+    contributions=[dict(id=p['id'],texels=int(np.sum(owner==i))) for i,p in enumerate(photos)]
+    assert material_fallback or sum(c['texels']>max(100,valid.sum()*.001) for c in contributions)>=(1 if single_view else 2),'Input photographs must actually contribute visible texture texels'
+    # Unobserved surfaces are estimated. Do not stretch edge highlights/background
+    # into strips across an unseen top or side. Use the robust observed body color.
+    if material_fallback is None:
+        observed=colors[seen];light=observed@np.array([.2126,.7152,.0722])
+        mid=observed[(light>=np.quantile(light,.2))&(light<=np.quantile(light,.8))]
+        colors[~seen]=np.median(mid,axis=0)
+    Image.fromarray(np.uint8(np.clip(colors[::-1],0,1)*255)).save(out/'base-color.png')
+    Image.new('RGB',(resolution,resolution),(128,128,255)).save(out/'normal.png')
+    Image.new('L',(resolution,resolution),175).save(out/'roughness.png');Image.new('L',(resolution,resolution),0).save(out/'metallic.png')
+    appearance=dict(contributions=contributions,coveredTexels=int(seen.sum()),inferredTexels=int(np.sum(valid&~seen)),projection='per-photo-pinhole-with-depth-visibility-and-recorded-fallback',cameras=camera_reports)
+    if material_fallback:appearance.update(fallback=material_fallback,projection='foreground-color-estimate',warning=MATERIAL_WARNING)
+    return v,np.asarray(triangles,np.int64),np.column_stack((uv[:,0],1-uv[:,1])),appearance

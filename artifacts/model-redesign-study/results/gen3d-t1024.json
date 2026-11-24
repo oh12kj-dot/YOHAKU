@@ -1,0 +1,574 @@
+[
+ {
+  "product": "psf",
+  "views": [
+   [
+    0,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    1.1,
+    2.9
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    8.0,
+    5.5
+   ],
+   "structure decode": [
+    0.9,
+    5.3
+   ],
+   "shape 512": [
+    11.4,
+    5.5
+   ],
+   "upsample": [
+    13.3,
+    7.0
+   ],
+   "shape high": [
+    59.7,
+    5.4
+   ],
+   "shape decode": [
+    6.7,
+    5.6
+   ]
+  },
+  "tokens512": 4082,
+  "tokensHigh": 18135,
+  "seconds": 102.0,
+  "faces": 14233614,
+  "size": [
+   1.0,
+   0.543,
+   0.627
+  ]
+ },
+ {
+  "product": "flymee",
+  "views": [
+   [
+    0,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    2.9
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.5,
+    5.7
+   ],
+   "structure decode": [
+    0.9,
+    5.4
+   ],
+   "shape 512": [
+    6.7,
+    5.6
+   ],
+   "upsample": [
+    4.5,
+    6.9
+   ],
+   "shape high": [
+    31.1,
+    5.9
+   ],
+   "shape decode": [
+    5.1,
+    5.3
+   ]
+  },
+  "tokens512": 2403,
+  "tokensHigh": 11277,
+  "seconds": 56.5,
+  "faces": 8939414,
+  "size": [
+   0.996,
+   0.621,
+   0.496
+  ]
+ },
+ {
+  "product": "tron",
+  "views": [
+   [
+    0,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    2.9
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.4,
+    5.7
+   ],
+   "structure decode": [
+    0.9,
+    5.3
+   ],
+   "shape 512": [
+    10.7,
+    5.7
+   ],
+   "upsample": [
+    6.4,
+    6.9
+   ],
+   "shape high": [
+    48.4,
+    5.5
+   ],
+   "shape decode": [
+    5.3,
+    4.8
+   ]
+  },
+  "tokens512": 3709,
+  "tokensHigh": 15743,
+  "seconds": 79.8,
+  "faces": 9689636,
+  "size": [
+   1.0,
+   0.588,
+   0.541
+  ]
+ },
+ {
+  "product": "kaino",
+  "views": [
+   [
+    1,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.8,
+    2.9
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.6,
+    5.7
+   ],
+   "structure decode": [
+    0.8,
+    5.4
+   ],
+   "shape 512": [
+    6.6,
+    5.6
+   ],
+   "upsample": [
+    1.5,
+    6.3
+   ],
+   "shape high": [
+    31.0,
+    5.9
+   ],
+   "shape decode": [
+    4.9,
+    5.3
+   ]
+  },
+  "tokens512": 2394,
+  "tokensHigh": 11366,
+  "seconds": 53.2,
+  "faces": 7938366,
+  "size": [
+   0.652,
+   1.0,
+   0.739
+  ]
+ },
+ {
+  "product": "adday",
+  "views": [
+   [
+    0,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.6,
+    2.9
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.5,
+    5.7
+   ],
+   "structure decode": [
+    0.8,
+    5.4
+   ],
+   "shape 512": [
+    3.8,
+    5.5
+   ],
+   "upsample": [
+    1.1,
+    6.2
+   ],
+   "shape high": [
+    12.5,
+    5.6
+   ],
+   "shape decode": [
+    2.9,
+    5.3
+   ]
+  },
+  "tokens512": 1291,
+  "tokensHigh": 5513,
+  "seconds": 29.2,
+  "faces": 3170790,
+  "size": [
+   1.0,
+   0.108,
+   1.0
+  ]
+ },
+ {
+  "product": "porto",
+  "views": [
+   [
+    0,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    2.9
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.5,
+    5.7
+   ],
+   "structure decode": [
+    0.8,
+    5.4
+   ],
+   "shape 512": [
+    13.7,
+    5.5
+   ],
+   "upsample": [
+    8.8,
+    7.0
+   ],
+   "shape high": [
+    70.7,
+    5.3
+   ],
+   "shape decode": [
+    7.0,
+    5.9
+   ]
+  },
+  "tokens512": 4763,
+  "tokensHigh": 20295,
+  "seconds": 109.2,
+  "faces": 15214144,
+  "size": [
+   1.0,
+   0.759,
+   0.823
+  ]
+ },
+ {
+  "product": "sala",
+  "views": [
+   [
+    7,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    2.9
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.5,
+    5.7
+   ],
+   "structure decode": [
+    0.9,
+    5.4
+   ],
+   "shape 512": [
+    13.6,
+    5.5
+   ],
+   "upsample": [
+    18.9,
+    7.3
+   ],
+   "shape high": [
+    104.4,
+    5.3
+   ],
+   "shape decode": [
+    17.0,
+    8.1
+   ]
+  },
+  "tokens512": 4731,
+  "tokensHigh": 26099,
+  "seconds": 162.8,
+  "faces": 25109994,
+  "size": [
+   1.0,
+   0.671,
+   0.403
+  ]
+ },
+ {
+  "product": "usm",
+  "views": [
+   [
+    0,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    2.9
+   ],
+   "condition": [
+    1.9,
+    1.3
+   ],
+   "structure": [
+    6.7,
+    5.7
+   ],
+   "structure decode": [
+    0.9,
+    5.5
+   ],
+   "shape 512": [
+    20.8,
+    5.6
+   ],
+   "upsample": [
+    21.6,
+    7.7
+   ],
+   "shape high": [
+    159.4,
+    5.4
+   ],
+   "shape decode": [
+    32.2,
+    10.8
+   ]
+  },
+  "tokens512": 6563,
+  "tokensHigh": 34079,
+  "seconds": 244.2,
+  "faces": 39459840,
+  "size": [
+   0.993,
+   1.0,
+   0.586
+  ]
+ },
+ {
+  "product": "dining",
+  "views": [
+   [
+    2,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.8,
+    3.0
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.7,
+    5.7
+   ],
+   "structure decode": [
+    0.9,
+    5.6
+   ],
+   "shape 512": [
+    10.1,
+    5.7
+   ],
+   "upsample": [
+    11.0,
+    7.3
+   ],
+   "shape high": [
+    71.0,
+    5.4
+   ],
+   "shape decode": [
+    7.1,
+    5.8
+   ]
+  },
+  "tokens512": 3519,
+  "tokensHigh": 20378,
+  "seconds": 108.7,
+  "faces": 15168996,
+  "size": [
+   1.0,
+   0.968,
+   0.732
+  ]
+ },
+ {
+  "product": "coccole",
+  "views": [
+   [
+    0,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    3.0
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.5,
+    5.7
+   ],
+   "structure decode": [
+    0.9,
+    5.4
+   ],
+   "shape 512": [
+    5.5,
+    5.6
+   ],
+   "upsample": [
+    4.3,
+    6.8
+   ],
+   "shape high": [
+    37.4,
+    5.7
+   ],
+   "shape decode": [
+    4.5,
+    5.1
+   ]
+  },
+  "tokens512": 1960,
+  "tokensHigh": 13119,
+  "seconds": 60.6,
+  "faces": 9201330,
+  "size": [
+   1.0,
+   0.552,
+   0.693
+  ]
+ },
+ {
+  "product": "demi",
+  "views": [
+   [
+    1,
+    0.0
+   ]
+  ],
+  "steps": {
+   "cutout": [
+    0.7,
+    3.0
+   ],
+   "condition": [
+    0.8,
+    1.3
+   ],
+   "structure": [
+    6.2,
+    5.5
+   ],
+   "structure decode": [
+    0.9,
+    5.4
+   ],
+   "shape 512": [
+    5.3,
+    5.5
+   ],
+   "upsample": [
+    3.4,
+    6.7
+   ],
+   "shape high": [
+    22.0,
+    5.8
+   ],
+   "shape decode": [
+    4.4,
+    5.4
+   ]
+  },
+  "tokens512": 1916,
+  "tokensHigh": 8816,
+  "seconds": 43.8,
+  "faces": 11075852,
+  "size": [
+   1.0,
+   0.321,
+   0.321
+  ]
+ }
+]

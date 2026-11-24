@@ -1,4 +1,4 @@
-#include "RoomController.h"
+﻿#include "RoomController.h"
 #include "SceneProjection.h"
 #include "LayoutStorage.h"
 #include "FurnitureDefinition.h"
@@ -43,7 +43,8 @@ void ARoomController::RunSmokeTest()
         Check(FLayoutStorage::Load(Json, Error) && Document.ReplaceLoaded(Json, Error), TEXT("Load in second process"));
         Refresh();
         View(0);
-        Check(Document.Get().Rooms[0].Width() == 6200 && Document.Get().Items.Num() == 1, TEXT("Restart restores room and count"));
+        Check(Document.Get().Rooms[0].Width() == 6200 && Document.Get().Items.Num() == 1,
+              TEXT("Restart restores room and count"));
         if (Document.Get().Items.Num() == 1)
         {
             Selected = Document.Get().Items[0].Id;
@@ -63,7 +64,10 @@ void ARoomController::RunSmokeTest()
             SetFinish(I == 0 ? 0 : 1);
         }
         Surface = ESurface::Floor;
-        Check(Document.Get().Rooms[0].FloorFinish == 0 && Document.Get().Rooms[0].Walls[0].Finish == 1 && Document.Get().Rooms[0].Walls[1].Finish == 1 && Document.Get().Rooms[0].Walls[2].Finish == 1 && Document.Get().Rooms[0].Walls[3].Finish == 1, TEXT("Independent floor and all four walls"));
+        Check(Document.Get().Rooms[0].FloorFinish == 0 && Document.Get().Rooms[0].Walls[0].Finish == 1 &&
+                  Document.Get().Rooms[0].Walls[1].Finish == 1 && Document.Get().Rooms[0].Walls[2].Finish == 1 &&
+                  Document.Get().Rooms[0].Walls[3].Finish == 1,
+              TEXT("Independent floor and all four walls"));
         FEdit Add;
         Add.Type = EEditType::Add;
         Add.Item.X = 2200;
@@ -109,10 +113,12 @@ void ARoomController::RunSmokeTest()
         Check(Document.UndoCount() == BeforeDrag + 1, TEXT("Gesture commit creates exactly one history entry"));
         const Yohaku::FScene BeforeKeys = Document.Get();
         auto Key = [this](FKey K, EInputEvent Event) { InputKey(FInputKeyEventArgs::CreateSimulated(K, Event, 1.0f)); };
-        Key(EKeys::R, IE_Pressed);
-        Key(EKeys::R, IE_Released);
+        BeginFurnitureMove(Selected);
+        Key(EKeys::RightMouseButton, IE_Pressed);
+        Key(EKeys::RightMouseButton, IE_Released);
+        DropFurniture();
         const Yohaku::FScene Rotated = Document.Get();
-        Check(Rotated != BeforeKeys, TEXT("Ordered key press rotates immediately"));
+        Check(Rotated != BeforeKeys, TEXT("Right click rotates held furniture before one drop"));
         Key(EKeys::LeftControl, IE_Pressed);
         Key(EKeys::Z, IE_Pressed);
         Key(EKeys::Z, IE_Released);
@@ -150,6 +156,10 @@ void ARoomController::RunSmokeTest()
         View(0);
         Check(Document.Get() == CameraBefore, TEXT("Camera presets do not change furniture"));
         Duplicate();
+        Check(Document.Get().Items.Num() == 1 && HoldingFurniture(), TEXT("Duplicate waits for placement"));
+        Preview.X += 200;
+        Preview.Z += 200;
+        DropFurniture();
         Check(Document.Get().Items.Num() == 2, TEXT("Duplicate"));
         DeleteSelected();
         Check(Document.Get().Items.Num() == 1, TEXT("Delete"));

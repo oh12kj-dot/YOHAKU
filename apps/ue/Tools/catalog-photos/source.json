@@ -1,0 +1,14 @@
+[
+  {
+    "name": "PSFBrown",
+    "url": "https://static2.flymee.jp/product_images/dfad-106294/202007061231396401.jpg",
+    "sha256": "c78b91ea4b41e02458c96741da38f7d275ad513daddab11db18ddc87f1e954d7",
+    "retrievedAt": "2026-11-09T08:36:37.294155+00:00"
+  },
+  {
+    "name": "PSFBlueGray",
+    "url": "https://static2.flymee.jp/product_images/dfad-106294/202411120944381564.jpg",
+    "sha256": "7c82f2d43217300fefbbaa3fc8bb65f789b76e2b831a8b8ae177be8bdf1a65e2",
+    "retrievedAt": "2026-11-09T08:36:37.390184+00:00"
+  }
+]

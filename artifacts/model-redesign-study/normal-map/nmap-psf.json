@@ -1,0 +1,21 @@
+{
+ "psf": {
+  "remesh": 12.8,
+  "decimate": 0.7,
+  "faces": 49944,
+  "watertight": false,
+  "volume": 0.1237,
+  "components": 3,
+  "unwrap": 3.8,
+  "verts": 33213,
+  "uvMin": 0.0,
+  "uvMax": 1.0,
+  "openEdges": 372,
+  "nonManifoldEdges": 0,
+  "bake2048": 6.3,
+  "bake4096": 20.9,
+  "b4med5": 6.0,
+  "speck2": 4.8,
+  "speck4": 18.8
+ }
+}

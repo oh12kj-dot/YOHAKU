@@ -51,7 +51,7 @@ bool FYohakuSceneContract::RunTest(const FString &)
     TestTrue(TEXT("Unknown asset preserves scene"), Kept == Loaded.Get());
     TestFalse(
         TEXT("Extra field rejected"),
-        Loaded.ReplaceLoaded(Saved.Replace(TEXT("\"version\": 2"), TEXT("\"unexpected\":0,\"version\":2")), Error));
+        Loaded.ReplaceLoaded(Saved.Replace(TEXT("\"format\":"), TEXT("\"unexpected\":0,\"format\":")), Error));
     FEdit Bad;
     Bad.Type = EEditType::Room;
     Bad.Width = 0;

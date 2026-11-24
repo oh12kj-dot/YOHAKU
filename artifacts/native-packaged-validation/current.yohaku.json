@@ -1,26 +1,81 @@
 {
 	"format": "yohaku-local-study",
-	"version": 1,
-	"room":
-	{
-		"widthMm": 6200,
-		"depthMm": 4600,
-		"heightMm": 2600
-	},
-	"finishes": [
-		0,
-		1,
-		1,
-		1,
-		1
+	"version": 10,
+	"columns": [],
+	"lights": [],
+	"rooms": [
+		{
+			"id": "00000000-0000-0000-0000-000000000001",
+			"name": "部屋1",
+			"heightMm": 2600,
+			"floorFinish": 0,
+			"lightIntensity": 16000,
+			"lightTemperature": 5500,
+			"roomLight": false,
+			"polygon": [
+				[
+					0,
+					0
+				],
+				[
+					6200,
+					0
+				],
+				[
+					6200,
+					4600
+				],
+				[
+					0,
+					4600
+				]
+			],
+			"walls": [
+				{
+					"id": "00000000-0000-0000-0000-000000000003",
+					"finish": 1,
+					"built": true
+				},
+				{
+					"id": "00000000-0000-0000-0000-000000000004",
+					"finish": 1,
+					"built": true
+				},
+				{
+					"id": "00000000-0000-0000-0000-000000000002",
+					"finish": 1,
+					"built": true
+				},
+				{
+					"id": "00000000-0000-0000-0000-000000000005",
+					"finish": 1,
+					"built": true
+				}
+			]
+		}
+	],
+	"openings": [],
+	"assets": [
+		{
+			"id": "study-psf-v3-brown",
+			"manifestHash": "builtin-v3"
+		},
+		{
+			"id": "study-psf-v3-blue-gray",
+			"manifestHash": "builtin-v3"
+		}
 	],
 	"furniture": [
 		{
-			"id": "32618F5E-465F-6682-C4C4-C3B261F2804D",
+			"id": "61D225F0-4CDB-17FB-1E77-F986CDFAFC1E",
+			"roomId": "00000000-0000-0000-0000-000000000001",
 			"assetVersionId": "study-psf-v3-blue-gray",
 			"xMm": 2600,
 			"zMm": 2400,
-			"yawRad": -3.141592566167013
+			"yawRad": -3.141592566167013,
+			"baseHeightMm": 0
 		}
-	]
+	],
+	"strokeWalls": [],
+	"floorCells": []
 }

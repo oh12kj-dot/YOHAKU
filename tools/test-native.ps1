@@ -10,7 +10,7 @@ if(-not $SkipCore){
  & "$engineRoot/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $nativeProject '-ExecCmds=Automation RunTests Yohaku' '-TestExit=Automation Test Queue Empty' "-ReportExportPath=$workspaceRoot/artifacts/native-core-tests" -NullRHI -unattended -nosplash -nosound -NoSourceControl -NoLiveCoding "-abslog=$workspaceRoot/artifacts/native-core-tests.log"
  if($LASTEXITCODE -ne 0){throw 'Core automation failed'}
  $core=Get-Content "$workspaceRoot/artifacts/native-core-tests/index.json" -Raw | ConvertFrom-Json
- if($core.failed -ne 0 -or $core.succeeded -lt 4){throw 'Native automation did not pass all four suites'}
+ if($core.failed -ne 0 -or $core.succeeded -lt 9){throw 'Native automation did not pass all nine suites'}
 }
 foreach($mode in @('YohakuSmoke','YohakuReloadSmoke')){
  $startTime=Get-Date

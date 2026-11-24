@@ -1,0 +1,611 @@
+{
+ "tag": "g4-26b-s",
+ "edge": 1024,
+ "think": false,
+ "args": [
+  "-c",
+  "8192",
+  "--fit",
+  "on",
+  "--fit-target",
+  "700",
+  "--load-mode",
+  "none"
+ ],
+ "load": 20.3,
+ "score": {
+  "struct": "71/85",
+  "view": "47/54",
+  "pair": "16/18",
+  "box": "15/16"
+ },
+ "total": 86.1,
+ "meanBoxIoU": 0.877,
+ "secPerQuestion": 3.41,
+ "genTps": 25.9,
+ "promptTps": 283,
+ "tokensPerAnswer": 40,
+ "peakVramMiB": 7665,
+ "minFreeRamGB": 4.2,
+ "perProduct": {
+  "porto": "12/14",
+  "coccole": "10/10",
+  "greeniche": "12/15",
+  "nora": "7/7",
+  "psf": "13/15",
+  "sala": "12/17",
+  "usm": "8/10",
+  "flymee": "7/8",
+  "tron": "6/9",
+  "fika": "11/11",
+  "kaino": "14/15",
+  "meraki": "8/9",
+  "demi": "11/13",
+  "adday": "7/7",
+  "dining": "11/13"
+ },
+ "field": {
+  "category": "14/15",
+  "leg_shape": "6/12",
+  "drawers": "13/14",
+  "doors": "9/9",
+  "top_outline": "6/9",
+  "legs": "9/10",
+  "open_compartments": "5/5",
+  "seat_cushions": "4/4",
+  "back_cushions": "2/2",
+  "armrests": "2/3",
+  "closed_fronts": "0/1",
+  "headboard": "1/1",
+  "view:angled": "17/17",
+  "view:not_whole": "18/18",
+  "view:front": "11/11",
+  "view:back": "1/3",
+  "view:end": "0/5",
+  "same": "7/7",
+  "different": "9/11"
+ },
+ "answers": {
+  "struct": {
+   "porto": {
+    "category": "table",
+    "legs": 2,
+    "leg_shape": "none",
+    "drawers": 0,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": true,
+    "top_outline": "cut_corners"
+   },
+   "coccole": {
+    "category": "table",
+    "legs": 4,
+    "leg_shape": "turned",
+    "drawers": 0,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": true,
+    "top_outline": "rectangle"
+   },
+   "greeniche": {
+    "category": "cabinet",
+    "legs": 4,
+    "leg_shape": "tapered_square",
+    "drawers": 0,
+    "doors": 1,
+    "open_compartments": 2,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": false,
+    "top_outline": "rectangle"
+   },
+   "nora": {
+    "category": "cabinet",
+    "legs": 4,
+    "leg_shape": "none",
+    "drawers": 1,
+    "doors": 1,
+    "open_compartments": 2,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": false,
+    "top_outline": "rectangle"
+   },
+   "psf": {
+    "category": "sofa_or_bench",
+    "legs": 2,
+    "leg_shape": "none",
+    "drawers": 0,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 1,
+    "back_cushions": 2,
+    "armrests": 2,
+    "headboard": false,
+    "top_outline": "not_applicable"
+   },
+   "sala": {
+    "category": "cabinet",
+    "legs": 4,
+    "leg_shape": "tapered_square",
+    "drawers": 3,
+    "doors": 1,
+    "open_compartments": 0,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": false,
+    "top_outline": "rectangle"
+   },
+   "usm": {
+    "category": "cabinet",
+    "legs": 4,
+    "leg_shape": "none",
+    "drawers": 2,
+    "doors": 2,
+    "open_compartments": 0,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": false,
+    "top_outline": "rectangle"
+   },
+   "flymee": {
+    "category": "chair",
+    "legs": 4,
+    "leg_shape": "tapered_round",
+    "drawers": 0,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 1,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": true,
+    "top_outline": "half_round"
+   },
+   "tron": {
+    "category": "sofa_or_bench",
+    "legs": 4,
+    "leg_shape": "none",
+    "drawers": 0,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 1,
+    "back_cushions": 2,
+    "armrests": 2,
+    "headboard": false,
+    "top_outline": "not_applicable"
+   },
+   "fika": {
+    "category": "table",
+    "legs": 4,
+    "leg_shape": "tapered_round",
+    "drawers": 0,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": true,
+    "top_outline": "half_round"
+   },
+   "kaino": {
+    "category": "chair",
+    "legs": 4,
+    "leg_shape": "tapered_round",
+    "drawers": 0,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 1,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": false,
+    "top_outline": "not_applicable"
+   },
+   "meraki": {
+    "category": "desk",
+    "legs": 2,
+    "leg_shape": "none",
+    "drawers": 2,
+    "doors": 0,
+    "open_compartments": 1,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": true,
+    "top_outline": "rectangle"
+   },
+   "demi": {
+    "category": "cabinet",
+    "legs": 4,
+    "leg_shape": "tapered_round",
+    "drawers": 0,
+    "doors": 2,
+    "open_compartments": 0,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": false,
+    "top_outline": "half_round"
+   },
+   "adday": {
+    "category": "bed",
+    "legs": 4,
+    "leg_shape": "none",
+    "drawers": 0,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": true,
+    "top_outline": "rectangle"
+   },
+   "dining": {
+    "category": "table",
+    "legs": 4,
+    "leg_shape": "tapered_square",
+    "drawers": 1,
+    "doors": 0,
+    "open_compartments": 0,
+    "seat_cushions": 0,
+    "back_cushions": 0,
+    "armrests": 0,
+    "headboard": false,
+    "top_outline": "rectangle"
+   }
+  },
+  "view": {
+   "porto0": "angled",
+   "porto3": "angled",
+   "porto7": "not_whole",
+   "porto8": "not_whole",
+   "coccole0": "angled",
+   "coccole2": "not_whole",
+   "coccole3": "not_whole",
+   "greeniche3": "front",
+   "greeniche4": "front",
+   "greeniche5": "front",
+   "greeniche8": "front",
+   "greeniche9": "angled",
+   "greeniche10": "not_whole",
+   "greeniche11": "not_whole",
+   "nora0": "front",
+   "nora5": "not_whole",
+   "nora8": "not_whole",
+   "psf0": "angled",
+   "psf1": "front",
+   "psf2": "angled",
+   "psf9": "not_whole",
+   "psf10": "not_whole",
+   "sala0": "front",
+   "sala1": "angled",
+   "sala6": "angled",
+   "sala7": "front",
+   "sala9": "angled",
+   "sala10": "back",
+   "sala11": "front",
+   "usm0": "angled",
+   "usm1": "front",
+   "flymee0": "angled",
+   "tron0": "front",
+   "tron1": "back",
+   "fika0": "angled",
+   "fika9": "not_whole",
+   "kaino0": "angled",
+   "kaino1": "angled",
+   "kaino2": "angled",
+   "kaino3": "angled",
+   "kaino4": "not_whole",
+   "kaino10": "not_whole",
+   "meraki1": "front",
+   "meraki4": "not_whole",
+   "meraki5": "not_whole",
+   "demi1": "angled",
+   "demi2": "front",
+   "demi8": "not_whole",
+   "demi10": "not_whole",
+   "adday0": "angled",
+   "adday3": "not_whole",
+   "dining1": "not_whole",
+   "dining2": "angled",
+   "dining3": "angled"
+  },
+  "pair": [
+   [
+    "porto",
+    0,
+    4,
+    true
+   ],
+   [
+    "porto",
+    0,
+    8,
+    true
+   ],
+   [
+    "porto",
+    0,
+    10,
+    false
+   ],
+   [
+    "porto",
+    0,
+    11,
+    false
+   ],
+   [
+    "psf",
+    0,
+    2,
+    true
+   ],
+   [
+    "psf",
+    0,
+    11,
+    false
+   ],
+   [
+    "usm",
+    0,
+    3,
+    false
+   ],
+   [
+    "usm",
+    0,
+    1,
+    false
+   ],
+   [
+    "sala",
+    7,
+    0,
+    true
+   ],
+   [
+    "sala",
+    7,
+    4,
+    true
+   ],
+   [
+    "fika",
+    0,
+    9,
+    true
+   ],
+   [
+    "fika",
+    0,
+    4,
+    false
+   ],
+   [
+    "demi",
+    1,
+    7,
+    false
+   ],
+   [
+    "coccole",
+    0,
+    1,
+    false
+   ],
+   [
+    "flymee",
+    0,
+    1,
+    false
+   ],
+   [
+    "kaino",
+    1,
+    5,
+    true
+   ],
+   [
+    "kaino",
+    0,
+    1,
+    true
+   ],
+   [
+    "tron",
+    0,
+    1,
+    true
+   ]
+  ],
+  "box": [
+   [
+    "porto",
+    3,
+    [
+     254,
+     312,
+     859,
+     978
+    ],
+    0.89
+   ],
+   [
+    "psf",
+    1,
+    [
+     58,
+     247,
+     807,
+     764
+    ],
+    0.95
+   ],
+   [
+    "sala",
+    0,
+    [
+     156,
+     246,
+     854,
+     847
+    ],
+    0.93
+   ],
+   [
+    "usm",
+    3,
+    [
+     465,
+     500,
+     785,
+     921
+    ],
+    0.92
+   ],
+   [
+    "usm",
+    5,
+    [
+     93,
+     0,
+     538,
+     701
+    ],
+    0.11
+   ],
+   [
+    "flymee",
+    1,
+    [
+     314,
+     208,
+     880,
+     756
+    ],
+    0.92
+   ],
+   [
+    "fika",
+    3,
+    [
+     232,
+     201,
+     835,
+     901
+    ],
+    0.94
+   ],
+   [
+    "meraki",
+    1,
+    [
+     215,
+     228,
+     820,
+     898
+    ],
+    0.95
+   ],
+   [
+    "demi",
+    4,
+    [
+     119,
+     494,
+     899,
+     868
+    ],
+    0.92
+   ],
+   [
+    "kaino",
+    5,
+    [
+     281,
+     185,
+     738,
+     895
+    ],
+    0.93
+   ],
+   [
+    "adday",
+    4,
+    [
+     194,
+     361,
+     1000,
+     821
+    ],
+    0.88
+   ],
+   [
+    "greeniche",
+    9,
+    [
+     52,
+     300,
+     954,
+     921
+    ],
+    0.92
+   ],
+   [
+    "dining",
+    0,
+    [
+     23,
+     163,
+     985,
+     971
+    ],
+    0.93
+   ],
+   [
+    "dining",
+    2,
+    [
+     19,
+     103,
+     941,
+     958
+    ],
+    0.96
+   ],
+   [
+    "dining",
+    3,
+    [
+     28,
+     83,
+     937,
+     888
+    ],
+    0.95
+   ],
+   [
+    "dining",
+    4,
+    [
+     107,
+     164,
+     913,
+     926
+    ],
+    0.93
+   ]
+  ]
+ }
+}
