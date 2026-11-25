@@ -9,7 +9,7 @@
 - 配布: 2026-11-25 10:17 ユーザー承認（「反映してよいです」）でpromote-native。受領 `artifacts/model-redesign-release.json`（206ファイル、hashesMatch・storesPreserved）、旧版 `build/削除対象_windows_before_model-redesign_20261125-101744`。設定は `tools/setup-generation.py` で切替（モデル7個のSHA一致、旧設定 `%LOCALAPPDATA%/Yohaku/LocalGeneration/runtime.previous.json`）。戻すときは旧版と旧設定を同時に戻す（旧モデルが必要）。反映後の通常版で interaction 107・Smoke 28・Reload 4・文章から家具 71秒・TRON 4分3秒（自動確認OK、候補2つ目）に合格、利用者データ1,177ファイル不変。TRONの座面に小さい黒い点が出た（未対応）。
 - 20商品の画像: `local-models/result-1..4.jpg`（ユーザーの写真を含むためコミット禁止）。元データ `local-models/final2`・`g2`・`g3`、アプリ内 `local-models/live`。
 - 削除済み（2026-11-25ユーザー承認）: 旧アプリ25フォルダー（退役コピー12・検証用の配布13、計27.6GB前後）、旧モデル（Hunyuan3D-2mv・Qwen3-VL-4B・isnet・u2netp）、未使用のSAM 3.1・MoGe-3。`build/`は`windows`のみ。旧版へは戻せない。削除後の通常版で interaction 107・文章から家具・SALAに合格。
-- 改善A〜D（2026-11-25 ユーザー承認「進めてよいです」で実装、ADR-043 第12節）: 縦横比・位置合わせ・ガラス・写真の順番と、背面の平板化・木目の方向・色の混入の修正。コミット済み・未プッシュ・**通常版へは未反映（反映の承認待ち）**。パッケージ `build/redesign-pending/Windows`。自動試験39成功（EvidenceManifestは専用引数が必要）、interaction 107・Smoke 28・Reload 4、アプリ内生成 NORA 4分39秒・SALA 6分41秒・USM 5分49秒に合格。ユーザーのレイアウトと既存モデルの写しが開くことを確認。20商品の比較元 `local-models/e6`（PORTOとSALAは `e7`）。
+- 改善A〜D（2026-11-25 ユーザー承認「進めてよいです」で実装、ADR-043 第12節）: 縦横比・位置合わせ・ガラス・写真の順番と、背面の平板化・木目の方向・色の混入の修正。コミット済み・未プッシュ・**通常版へは未反映（反映の承認待ち）**。パッケージ `build/redesign-pending/Windows`。自動試験40成功（EvidenceManifestは専用引数が必要）、interaction 107・Smoke 28・Reload 4、アプリ内生成 NORA 4分39秒・SALA 6分41秒・USM 5分49秒に合格。ユーザーのレイアウトと既存モデルの写しが開くことを確認。20商品の比較元 `local-models/e6`（PORTOとSALAは `e7`）。
 - 反映後の候補: 段階6（MERAKI・noraなど箱ものの部品化）、DEMIの桟、ガラスの縁。
 
 ## アプリ内ブラウザで商品を追加（FLYMEe・unico）（2026-11-22、通常版へ反映済み・未コミット）
