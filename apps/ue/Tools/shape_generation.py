@@ -3,11 +3,11 @@ surface for the normal map (ADR-043 section 9). The same settings for every prod
 import time
 import numpy as np
 import comfy_runtime
-GENERATOR='TRELLIS.2';RESOLUTION=512;REMESH=256;MAX_FACES=50000;TARGET_FACES=49000   # closing holes adds a few hundred
+GENERATOR='TRELLIS.2';RESOLUTION=512;REMESH=384;MAX_FACES=50000;TARGET_FACES=49000   # closing holes adds a few hundred
 SEEDS=dict(structure=56,shape=42,texture=43)
 # Connected pieces below these shares of the largest piece's surface AND bounding diagonal are cut-out crumbs.
 CRUMB_AREA=.002;CRUMB_SPAN=.06
-SHREDDED=1.9                  # wrapped surface against its bounding box (sound products: 0.3-1.6)
+FELL_IN=.7                    # area of a wider wrap against the first one (one skin: .85-1)
 
 def _log(timings,name,fn):
     began=time.perf_counter();value=fn();timings[name]=round(time.perf_counter()-began,2);return value
@@ -208,32 +208,126 @@ def close_holes(v,f):
         if loop and len(loop)>=3:added+=fan(v,loop)
     return np.vstack([f,np.asarray(added,f.dtype).reshape(-1,3)]) if added else f
 
+GENTLE=(1.5,2,3,4,5,7)
+def fewer_faces(v,f,target):
+    """Quadric edge collapse with optimal placement, as gently as the target allows. (ComfyUI's decimation places new
+    vertices at edge middles: it left rims and corners nicked, up to 26 degrees off at the worst 3% of the surface
+    against 1-3 degrees.)"""
+    import fast_simplification
+    for gentle in GENTLE:
+        rv,rf=fast_simplification.simplify(np.asarray(v,np.float32),np.asarray(f,np.int32),target_count=target,agg=gentle)
+        if len(rf)<=target*1.005:break
+    rv,rf=np.asarray(rv,np.float64),np.asarray(rf,np.int64);a,b,c=rv[rf[:,0]],rv[rf[:,1]],rv[rf[:,2]]
+    good=(np.linalg.norm(np.cross(b-a,c-a),axis=1)>1e-14)&(rf[:,0]!=rf[:,1])&(rf[:,1]!=rf[:,2])&(rf[:,0]!=rf[:,2]);rf=rf[good]
+    used=np.unique(rf);index=np.full(len(rv),-1);index[used]=np.arange(len(used));return rv[used],index[rf]
+
 SEE_THROUGH=.003             # share of the surface the generator made see-through (opaque products: none)
-def rebuild(v,f,timings=None,see_through=False):
-    """Light surface from TRELLIS.2's double-layered one. Returns (vertices, faces, report) as NumPy arrays.
-    `see_through`: what lies closed in behind glass is kept."""
-    timings={} if timings is None else timings
+WRAP=(384,1.5);WRAP_SMALL=(256,1.);EVEN_OUT=4;WRAP_CLOSER=((384,2.),(384,3.))   # cells along the product, distance of the wrap in cells
+ROUNDING=.0008                # share of the size the skin stays outside: a real edge is never a knife edge (about 1 mm)
+SMALL_PIECE=.01
+def own_pieces(v,f,see_through):
+    """(piece per face, kept pieces): closed-in cavities go (their volume is negative), and so do crumbs of the skin."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    e=np.concatenate([f[:,[0,1]],f[:,[1,2]]]);_,label=connected_components(coo_matrix((np.ones(len(e),np.int8),(e[:,0],e[:,1])),shape=(len(v),)*2),directed=False)
+    face=label[f[:,0]];count=int(label.max())+1;a,b,c=v[f[:,0]],v[f[:,1]],v[f[:,2]];cross=np.cross(b-a,c-a)
+    area=np.bincount(face,np.linalg.norm(cross,axis=1)/2,count);volume=np.bincount(face,np.sum(a*cross,axis=1)/6,count)
+    main=int(np.argmax(area))
+    if volume[np.argmax(np.abs(volume))]<0:volume=-volume
+    keep=area>=SMALL_PIECE*area[main]
+    if not see_through:keep&=volume>0
+    keep[main]=True;return face,keep
+
+def wrapped(v,f,wrap,see_through=False):
+    """(vertices, faces) of a smooth skin around the generator's double-layered, cracked surface, put back onto it."""
     import torch,comfy_extras.nodes_mesh_postprocess as MP
+    res,band=wrap;low,high=v.min(0).values,v.max(0).values;size=float((high-low).max());scale=(res+3*band)/res*size
+    a,b,_=MP.remesh_narrow_band_dc(v,f,resolution=res,scale=scale,center=(low+high)/2,colors=None,band=band,project_back=0.,qef=False,sign_mode='udf',drop_small_components=0.,drop_inverted_components=False,drop_enclosed_components=False)
+    # (ComfyUI's own filter of components also cut the tips off table legs.)
+    a,b=a.double(),b.long();face,keep=own_pieces(a.cpu().numpy(),b.cpu().numpy(),see_through)
+    b=b[torch.as_tensor(keep[face],device=b.device)];used=torch.zeros(len(a),dtype=torch.bool,device=b.device);used[b.reshape(-1)]=True
+    index=torch.cumsum(used.long(),0)-1;a,b=a[used],index[b]
+    edges=torch.cat([b[:,[0,1]],b[:,[1,2]],b[:,[2,0]]]);degree=torch.zeros(len(a),1,dtype=a.dtype,device=a.device).index_add_(0,edges[:,0],torch.ones(len(edges),1,dtype=a.dtype,device=a.device)).clamp(min=1)
+    around=lambda x:torch.zeros_like(x).index_add_(0,edges[:,0],x[edges[:,1]])/degree
+    def normals(p):
+        n=torch.linalg.cross(p[b[:,1]]-p[b[:,0]],p[b[:,2]]-p[b[:,0]]);out=torch.zeros_like(p)
+        for k in range(3):out.index_add_(0,b[:,k],n)
+        out=torch.nn.functional.normalize(out,dim=1)
+        for _ in range(2):out=torch.nn.functional.normalize(out+around(out),dim=1)
+        return out
+    n=torch.linalg.cross(a[b[:,1]]-a[b[:,0]],a[b[:,2]]-a[b[:,0]])
+    if float((a[b[:,0]]*n).sum())<0:b=b.flip(1);edges=edges.flip(1)
+    # Back onto the surface in steps of a cell, then the cell pattern off the edges (shrinking and growing in turn).
+    steps=max(1,int(np.ceil(band)));move=(band*scale/res-ROUNDING*size)/steps
+    for _ in range(steps):a=a-normals(a)*move
+    for _ in range(EVEN_OUT):
+        for share in (.5,-.53):a=a+share*(around(a)-a)
+    return a,b
+
+PIT_DEPTH=.0012;PIT_SPAN=.07;PIT_NEAR=.06;PIT_CROWD=5;PITTED=60
+def pitted(a,b,closed_a,closed_b,size):
+    """How many dents of a flat face stand crowded together: relief the generator broke into dashes and dots (fine slats).
+    Compared with a wider wrap that closes them."""
+    from scipy.spatial import cKDTree
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    def normals(p,t):
+        n=np.cross(p[t[:,1]]-p[t[:,0]],p[t[:,2]]-p[t[:,0]]);out=np.zeros_like(p)
+        for k in range(3):np.add.at(out,t[:,k],n)
+        if np.sum(p[t[:,0]]*n)<0:out=-out
+        return out/np.maximum(np.linalg.norm(out,axis=1,keepdims=True),1e-20)
+    normal=normals(closed_a,closed_b);distance,near=cKDTree(closed_a).query(a,workers=-1)
+    dent=(np.sum((closed_a[near]-a)*normal[near],axis=1)>PIT_DEPTH*size)&(distance<.02*size);ids=np.flatnonzero(dent)
+    if not len(ids):return 0
+    e=np.concatenate([b[:,[0,1]],b[:,[1,2]],b[:,[2,0]]]);e=e[dent[e[:,0]]&dent[e[:,1]]]
+    _,label=connected_components(coo_matrix((np.ones(len(e),np.int8),(e[:,0],e[:,1])),shape=(len(a),)*2),directed=False)
+    u,inv,count=np.unique(label[ids],return_inverse=True,return_counts=True);low=np.full((len(u),3),np.inf);high=-low
+    for j in range(3):np.minimum.at(low[:,j],inv,a[ids,j]);np.maximum.at(high[:,j],inv,a[ids,j])
+    mean=np.stack([np.bincount(inv,normal[near[ids],j]) for j in range(3)],1);mean/=np.maximum(np.linalg.norm(mean,axis=1,keepdims=True),1e-12)
+    flat=np.bincount(inv,np.sum(normal[near[ids]]*mean[inv],axis=1)>np.cos(np.radians(18)))/count
+    short=(np.linalg.norm(high-low,axis=1)<PIT_SPAN*size)&(flat>.85)&(count>=3)
+    if short.sum()<PIT_CROWD:return 0
+    centre=np.stack([np.bincount(inv,a[ids,j])/count for j in range(3)],1)
+    crowd=cKDTree(centre[short]).query_ball_point(a[ids],PIT_NEAR*size,return_length=True,workers=-1)
+    return int(((np.bincount(inv,crowd>=PIT_CROWD)/count>.5)&(flat>.6)).sum())
+
+def rebuild(v,f,timings=None,see_through=False,soft=False):
+    """Light surface from TRELLIS.2's double-layered one, and the fine surface it was made from. Returns (vertices, faces,
+    fine vertices, fine faces, report) as NumPy arrays. `see_through`: what lies closed in behind glass is kept."""
+    timings={} if timings is None else timings
+    import torch
     with torch.inference_mode():
-        gv,gf=v.cuda().float(),f.cuda().long()
-        wrap=lambda band:MP.remesh_narrow_band_dc(gv,gf,resolution=REMESH,scale=(REMESH+3)/REMESH,center=torch.zeros(3,device='cuda'),colors=None,band=band,project_back=.9,qef=False,sign_mode='udf',drop_inverted_components=not see_through,drop_enclosed_components=not see_through)
+        gv,gf=v.cuda().float(),f.cuda().long();span=gv.max(0).values-gv.min(0).values;size=float(span.max());box=2*float(span[0]*span[1]+span[1]*span[2]+span[2]*span[0])
         area=lambda p,t:float(torch.linalg.cross(p[t[:,1]]-p[t[:,0]],p[t[:,2]]-p[t[:,0]]).norm(dim=1).sum()/2)
-        a,b,_=_log(timings,'remesh',lambda:wrap(1.));span=gv.max(0).values-gv.min(0).values;box=2*float(span[0]*span[1]+span[1]*span[2]+span[2]*span[0]);band=1.;first=area(a,b.long())
-        if first>SHREDDED*box:
-            # The generator left gaps wider than the wrap in a large smooth surface: the wrap fell through and shredded it.
-            c,d,_=_log(timings,'remeshWide',lambda:wrap(2.))
-            if area(c,d.long())<first*.6:a,b,band=c,d,2.
+        def make(wrap):
+            try:return wrapped(gv,gf,wrap,see_through),wrap
+            except torch.OutOfMemoryError:
+                torch.cuda.empty_cache();return wrapped(gv,gf,WRAP_SMALL,see_through),WRAP_SMALL
+        (a,b),chosen=_log(timings,'remesh',lambda:make(WRAP));first=area(a,b);pits=0
+        ratio=1.
+        if not see_through and chosen==WRAP:
+            (c,d),_=_log(timings,'remeshCloser',lambda:make((256,2.4)));cpu=lambda x:x.cpu().numpy();ratio=area(c,d)/first
+            if not soft:pits=_log(timings,'pits',lambda:pitted(cpu(a),cpu(b),cpu(c),cpu(d),size))
             del c,d
-        del gv,gf
-        out=_log(timings,'decimate',lambda:MP.qem_decimate_simplify(a,b,TARGET_FACES,colors=None,config=MP.QEMConfig()))
-        rv,rf=out[0].float().cpu().numpy().astype(np.float64),out[1].long().cpu().numpy();del a,b,out
+            # Cracks wider than the wrap let it into the hollow body (its inside is as large again), or relief is broken.
+            if ratio<FELL_IN or pits>=PITTED:
+                for wrap in WRAP_CLOSER[-1:] if pits>=PITTED else WRAP_CLOSER:
+                    (c,d),wider=_log(timings,'remeshWide',lambda:make(wrap));sealed=area(c,d)<first*(FELL_IN+.1)
+                    if pits>=PITTED or sealed:a,b,chosen=c,d,wider
+                    del c,d
+                    if sealed:break
+                if chosen!=WRAP:
+                    # The far way back folds thin rims a little: one ordinary skin around the closed surface.
+                    (a,b),_=_log(timings,'remeshAgain',lambda:(wrapped(a.float(),b,WRAP,False),WRAP))
+        del gv,gf;a,b=a.float().cpu().numpy(),b.cpu().numpy()
     comfy_runtime.release()
+    rv,rf=_log(timings,'decimate',lambda:fewer_faces(a,b,TARGET_FACES))
     face,area,span=pieces(rv,rf);main=int(np.argmax(area))
     drop=(area<area[main]*CRUMB_AREA)&(span<span[main]*CRUMB_SPAN)
     kept=rf[~drop[face]];used=np.unique(kept);index=np.full(len(rv),-1);index[used]=np.arange(len(used));rv,rf=rv[used],index[kept]
     before=open_edges(rf);rf=close_holes(rv,rf);after=open_edges(rf)
-    report=dict(band=band,areaToBox=round(first/box,2),faces=len(rf),vertices=len(rv),droppedPieces=int(drop.sum()),pieces=int((~drop).sum()),openEdgesBefore=before[0],openEdges=after[0],nonManifoldEdges=after[1])
-    return rv,rf,report
+    report=dict(wrap=list(chosen),pits=pits,areaToBox=round(first/box,2),closerArea=round(ratio,2),faces=len(rf),vertices=len(rv),droppedPieces=int(drop.sum()),pieces=int((~drop).sum()),openEdgesBefore=before[0],openEdges=after[0],nonManifoldEdges=after[1])
+    return rv,rf,a.astype(np.float64),b,report
 
 def to_editor(v,f):
     """TRELLIS.2 frame (Y up, front toward +Z) -> editor frame (Z up, front toward +Y, positive volume)."""
@@ -366,7 +460,7 @@ def generate(rgba,profile,dims,out,status=lambda text:None,whole_size=True):
     photo,_=normalized_foreground(rgba,1024);tries=[];best=None;soft=is_soft(out);residual=None
     for attempt in range(ATTEMPTS):
         timings={};raw_v,raw_f,field=trellis(rgba,profile,status,timings,SEED_OF[attempt],dims if whole_size and (CORRECTED[attempt] or residual is not None) else None,photo,residual if SEED_OF[attempt]==0 else None)
-        status('形の表面を整えています');rv,rf,mesh_report=rebuild(raw_v,raw_f,timings,float((field['values'][:,5]<.65).mean())>=SEE_THROUGH);low_v,low_f=to_editor(rv,rf)
+        status('形の表面を整えています');rv,rf,fine_v,fine_f,mesh_report=rebuild(raw_v,raw_f,timings,float((field['values'][:,5]<.65).mean())>=SEE_THROUGH,soft);low_v,low_f=to_editor(rv,rf)
         pose=_log(timings,'camera',lambda:fit_mesh(photo,upright(low_v),low_f,azimuth_limit=180,prefer_near=True,accept_outer=True))
         iou=float(pose.get('fullMeshSilhouetteIoU') or pose.get('metrics',{}).get('iou') or 0)
         tries.append(dict(attempt=attempt,accepted=bool(pose['accepted']),reason=pose['reason'],iou=round(iou,4),azimuthDegrees=pose.get('azimuthDegrees'),timings=timings,mesh=mesh_report))
@@ -383,15 +477,15 @@ def generate(rgba,profile,dims,out,status=lambda text:None,whole_size=True):
         # Between shapes that both match the photo, the one whose back repeats the front least.
         both=best is not None and fits and best[0][0];close=both and abs(score-best[0][-1])<BACK_IOU
         better=best is None or (back.get('share',0)<best_back.get('share',0) if close and best_repeated else rank>best[0])
-        if better:best_back=back;best_repeated=repeated;best_good=good;best=(rank,raw_v,raw_f,field,low_v,low_f,pose,attempt)
+        if better:best_back=back;best_repeated=repeated;best_good=good;best=(rank,fine_v,fine_f,field,low_v,low_f,pose,attempt)
         corrected=bool((timings.get('proportions') or {}).get('corrected'));again=corrected and off>PROPORTION_LIMIT and residual is None
         residual=None
         if again:
             quarter=turns(pose.get('azimuthDegrees',0.),span,dims);residual=proportion_gap(span,np.asarray(dims,float)[[1,0,2] if quarter%2 else [0,1,2]])
         if best_good and not best_repeated and not again:break
         if attempt+1<ATTEMPTS:status('縦横の比が掲載寸法と合わないため、作り直しています' if again else '背面が正面と同じ形になったため、別の候補を生成しています' if best_good else '脚や底が床に届いていない形になったため、別の候補を生成しています' if not standing else '形が写真と合わないため、別の候補を生成しています')
-    _,raw_v,raw_f,field,low_v,low_f,pose,attempt=best
-    high_v,high_f=to_editor(raw_v.numpy(),raw_f.numpy())
+    _,fine_v,fine_f,field,low_v,low_f,pose,attempt=best
+    high_v,high_f=to_editor(fine_v,fine_f)
     span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);field=dict(field,points=rotate(field['points'][:,[0,2,1]],turn).astype(np.float32));span=np.ptp(low_v,axis=0)
     ratio=np.log(span/np.asarray(dims,float));ratio-=np.median(ratio)
     panel=dict(applied=False)

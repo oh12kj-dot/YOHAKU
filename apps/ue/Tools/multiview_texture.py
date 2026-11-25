@@ -304,11 +304,12 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
                 elif pose['accepted'] and abs((pose['azimuthDegrees']+180)%360-180)>90:
                     # A table's back has the outline of its front: a photo fits the rear only when it does not fit the
                     # front as well, or when its pattern is not the front's.
-                    twin=fit_camera(photo,v,triangles,azimuth_limit=80)
-                    if twin['accepted'] and twin['metrics']['iou']>=pose['metrics']['iou']-TWIN_IOU:
-                        scores=[pattern_agreement(photo,twin['camera']),None];picked=choose_by_pattern(scores);pose['patternAgreement']=[None if x is None else round(float(x),3) for x in scores]
-                        if picked==0:pose=dict(twin,reason='ambiguous-outline-decided-by-shared-pattern',patternAgreement=pose['patternAgreement'])
-                        elif picked is None:pose.update(accepted=False,reason='ambiguous-photo-alignment')
+                    twin=fit_camera(photo,v,triangles,azimuth_limit=100)
+                    if (twin['accepted'] or twin['reason']=='ambiguous-photo-alignment') and twin['metrics']['iou']>=pose['metrics']['iou']-TWIN_IOU:
+                        fronts=[twin['camera']] if twin['accepted'] else twin['alternatives'];turned=[twin['azimuthDegrees']] if twin['accepted'] else twin['alternativeAzimuths']
+                        scores=[pattern_agreement(photo,c) for c in fronts]+[None];picked=choose_by_pattern(scores);agreement=[None if x is None else round(float(x),3) for x in scores]
+                        if picked is None:pose.update(accepted=False,reason='ambiguous-photo-alignment',patternAgreement=agreement)
+                        elif picked<len(fronts):pose=dict(twin,accepted=True,reason='ambiguous-outline-decided-by-shared-pattern',camera=fronts[picked],azimuthDegrees=turned[picked],patternAgreement=agreement)
                 pose.pop('alternatives',None)
         else:
          first_v,first_f=(np.asarray(fit_mesh[0]),np.asarray(fit_mesh[1])) if fit_mesh is not None else (v,triangles)
