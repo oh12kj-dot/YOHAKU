@@ -8,7 +8,8 @@
 - パッケージ: `build/redesign-pending/Windows`（Shipping）。自動試験40成功（EvidenceManifestは専用引数が必要）、interaction 107・Smoke 28・Reload 4、アプリ内生成4商品・文章から家具・手持ち写真に合格。
 - 配布: 2026-11-25 10:17 ユーザー承認（「反映してよいです」）でpromote-native。受領 `artifacts/model-redesign-release.json`（206ファイル、hashesMatch・storesPreserved）、旧版 `build/削除対象_windows_before_model-redesign_20261125-101744`。設定は `tools/setup-generation.py` で切替（モデル7個のSHA一致、旧設定 `%LOCALAPPDATA%/Yohaku/LocalGeneration/runtime.previous.json`）。戻すときは旧版と旧設定を同時に戻す（旧モデルが必要）。反映後の通常版で interaction 107・Smoke 28・Reload 4・文章から家具 71秒・TRON 4分3秒（自動確認OK、候補2つ目）に合格、利用者データ1,177ファイル不変。TRONの座面に小さい黒い点が出た（未対応）。
 - 20商品の画像: `local-models/result-1..4.jpg`（ユーザーの写真を含むためコミット禁止）。元データ `local-models/final2`・`g2`・`g3`、アプリ内 `local-models/live`。
-- 要承認（未実施）: 旧モデル（Hunyuan3D-2mv 4.9GB・Qwen3-VL-4B 3.0GB・isnet/u2netp 0.2GB）と使わなかったSAM 3.1（1.7GB）・MoGe-3（0.7GB）の削除。今の版はどれも読まない（u2netpを読む旧TripoSRの処理は呼び出し元なし）。
+- 削除済み（2026-11-25ユーザー承認）: 旧アプリ25フォルダー（退役コピー12・検証用の配布13、計27.6GB前後）、旧モデル（Hunyuan3D-2mv・Qwen3-VL-4B・isnet・u2netp）、未使用のSAM 3.1・MoGe-3。`build/`は`windows`のみ。旧版へは戻せない。削除後の通常版で interaction 107・文章から家具・SALAに合格。
+- 次の改善案: ADR-043 第11節（A 構造の段階で寸法比、B 内側の線で位置合わせ、C ガラスの透明、D 複数写真）。ユーザーの承認待ち。
 - 反映後の候補: 段階6（MERAKI・noraなど箱ものの部品化）、DEMIの桟、ガラスの透明。
 
 ## アプリ内ブラウザで商品を追加（FLYMEe・unico）（2026-11-22、通常版へ反映済み・未コミット）
