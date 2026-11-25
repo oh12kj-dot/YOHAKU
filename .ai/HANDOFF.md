@@ -2,13 +2,13 @@
 
 更新: 2026-11-22。ユーザーの「続けて」は元の残1〜4を含む継続。UE5の編集時から写実的に配置し、アプリ側で商品寸法を調査する要求を維持。今回の改善を商品正式採用/全受入完了とは扱わない。
 
-## 3Dモデル作成の再設計（2026-11-25、ADR-043、ブランチ `model-redesign` にコミット済み・未プッシュ・通常版は未変更）
+## 3Dモデル作成の再設計（2026-11-25、ADR-043、ブランチ `model-redesign` にコミット済み・未プッシュ・通常版へ反映済み）
 
 - 流れ: BiRefNet切り抜き→Gemma 4 12Bで写真判定と素材→TRELLIS.2（構造・形・色）→張り直し256・5万面→写真に合うカメラ→掲載寸法→色の場で素材を割り当て写真で色と細部→法線マップ2048。実装の結果・実測・残る問題は ADR-043 第10節。
 - パッケージ: `build/redesign-pending/Windows`（Shipping）。自動試験40成功（EvidenceManifestは専用引数が必要）、interaction 107・Smoke 28・Reload 4、アプリ内生成4商品・文章から家具・手持ち写真に合格。
-- 新しい設定: `local-models/runtime-new.json`（`tools/setup-generation.py --output`）。通常版の `%LOCALAPPDATA%/Yohaku/LocalGeneration/runtime.json` は旧設定のまま。旧アプリと新設定、新アプリと旧設定は組み合わせられない（同時に切り替える）。
+- 配布: 2026-11-25 10:17 ユーザー承認（「反映してよいです」）でpromote-native。受領 `artifacts/model-redesign-release.json`（206ファイル、hashesMatch・storesPreserved）、旧版 `build/削除対象_windows_before_model-redesign_20261125-101744`。設定は `tools/setup-generation.py` で切替（モデル7個のSHA一致、旧設定 `%LOCALAPPDATA%/Yohaku/LocalGeneration/runtime.previous.json`）。戻すときは旧版と旧設定を同時に戻す（旧モデルが必要）。反映後の通常版で interaction 107・Smoke 28・Reload 4・文章から家具 71秒・TRON 4分3秒（自動確認OK、候補2つ目）に合格、利用者データ1,177ファイル不変。TRONの座面に小さい黒い点が出た（未対応）。
 - 20商品の画像: `local-models/result-1..4.jpg`（ユーザーの写真を含むためコミット禁止）。元データ `local-models/final2`・`g2`・`g3`、アプリ内 `local-models/live`。
-- 要承認（未実施）: 1) 通常版への反映（`build/windows`＋`runtime.json`）、2) 旧モデル（Hunyuan3D-2mv 4.9GB・Qwen3-VL-4B 3.0GB・isnet/u2netp 0.2GB）と使わなかったSAM 3.1（1.7GB）・MoGe-3（0.7GB）の削除。反映前に消さない。
+- 要承認（未実施）: 旧モデル（Hunyuan3D-2mv 4.9GB・Qwen3-VL-4B 3.0GB・isnet/u2netp 0.2GB）と使わなかったSAM 3.1（1.7GB）・MoGe-3（0.7GB）の削除。今の版はどれも読まない（u2netpを読む旧TripoSRの処理は呼び出し元なし）。
 - 反映後の候補: 段階6（MERAKI・noraなど箱ものの部品化）、DEMIの桟、ガラスの透明。
 
 ## アプリ内ブラウザで商品を追加（FLYMEe・unico）（2026-11-22、通常版へ反映済み・未コミット）
