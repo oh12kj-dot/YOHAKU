@@ -12,11 +12,11 @@ def tex(a):return torch.from_numpy(np.asarray(a,np.float32)/255).cuda().reshape(
 def sample(t,u):return torch.nn.functional.grid_sample(t,(u*2-1)[None,None],mode='bilinear',align_corners=False,padding_mode='border')[0,:,0].T
 class Model:
     def __init__(s,folder):
-        m=json.loads((folder/'mesh.json').read_text(encoding='utf-8'));s.v=np.array(m['vertices']);s.f=np.array(m['triangles']).reshape(-1,3);s.uv=np.array(m['uvs']);n,t,b=frames(s.v,s.f,s.uv)
+        m=json.loads((folder/'mesh.json').read_text(encoding='utf-8'));s.v=np.array(m['vertices']);s.f=np.array(m['triangles']).reshape(-1,3);s.glass=np.zeros(len(s.f),bool);s.glass[m.get('glass',[])]=True;s.uv=np.array(m['uvs']);n,t,b=frames(s.v,s.f,s.uv)
         g=lambda x:torch.from_numpy(np.asarray(x,np.float32)).cuda();s.V,s.F,s.UV,s.N,s.T,s.B=g(s.v),torch.from_numpy(s.f).cuda(),g(s.uv),g(n),g(t),g(b)
         s.base=tex(Image.open(folder/'base-color.png').convert('RGB'));s.nm=tex(Image.open(folder/'normal.png').convert('RGB'));s.rough=tex(Image.open(folder/'roughness.png').convert('L'))
     def points(s,N=6000000):
-        f=s.F;a=torch.linalg.cross(s.V[f[:,1]]-s.V[f[:,0]],s.V[f[:,2]]-s.V[f[:,0]]).norm(dim=1).double().cumsum(0);torch.manual_seed(0)
+        f=s.F[torch.from_numpy(~s.glass).cuda()];a=torch.linalg.cross(s.V[f[:,1]]-s.V[f[:,0]],s.V[f[:,2]]-s.V[f[:,0]]).norm(dim=1).double().cumsum(0);torch.manual_seed(0)
         i=torch.searchsorted(a,torch.rand(N,device='cuda').double()*a[-1]).clamp(max=len(f)-1);r=torch.rand(N,2,device='cuda');q=r[:,:1].sqrt();b=torch.cat([1-q,q*(1-r[:,1:]),q*r[:,1:]],1)
         I=lambda x:(x[f[i]]*b[...,None]).sum(1);nz=lambda x:torch.nn.functional.normalize(x,dim=1)
         u=I(s.UV);n=nz(I(s.N));t=I(s.T);t=nz(t-n*(t*n).sum(1,keepdim=True));w=I(s.B);w=nz(w-n*(w*n).sum(1,keepdim=True));m=sample(s.nm,u)*2-1
@@ -33,7 +33,7 @@ def draw(P,N,C,cam,S,light,flat=False,G=None):
     if flat:val=C
     else:
         L=torch.tensor(light,device='cuda',dtype=torch.float32);L=L/L.norm();toward=R[2];lit=(n@L).clamp(0,1)*.75+.25*(.5+.5*n[:,2])+.12*(n@toward).clamp(0,1);val=C*lit[:,None]
-    sh=torch.zeros(S*S,3,device='cuda');w=torch.zeros(S*S,1,device='cuda');tol=float(cam['distance'])*.004
+    sh=torch.zeros(S*S,3,device='cuda');w=torch.zeros(S*S,1,device='cuda');tol=min(float(cam['distance']),3*float((P.amax(0)-P.amin(0)).max()))*.0012
     for i in ids:
         g=z<buf[i]+tol;sh.index_add_(0,i[g],val[g]);w.index_add_(0,i[g],torch.ones_like(val[g][:,:1]))
     return Image.fromarray(np.uint8(torch.where(w>0,sh/w.clamp(min=1),torch.ones_like(sh)).reshape(S,S,3).clamp(0,1).cpu().numpy()*255))

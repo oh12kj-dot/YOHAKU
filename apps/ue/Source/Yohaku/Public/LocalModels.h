@@ -11,6 +11,7 @@ struct FGeneratedMesh
     TArray<int32> Triangles;
     TArray<FVector2D> UVs;
     TArray<FLinearColor> Colors;
+    TArray<int32> Glass; // triangle numbers drawn as window glass, ascending
 };
 struct FModelColor
 {

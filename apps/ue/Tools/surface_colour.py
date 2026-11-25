@@ -93,6 +93,63 @@ def grain(colour,labels,positions,normals,valid,size):
             for j in range(3):result[m,j]=c[m,j]/np.maximum(map_coordinates(smooth(c[m,j]),at[m].T,order=1)/weight,.02)
     out[valid]=np.clip(result,*GRAIN_RANGE);return out
 
+ALONG=8;ALONG_SIGMA=4.;ALONG_STOP=.14;ALONG_WINDOW=16;ALONG_CLEAR=1.8;ALONG_WEAK=.75;ALONG_LONG=70;ALONG_LONG_SIGMA=30.
+def along_grain(field):
+    """The field with its colour averaged along the grain of flat faces. The generator draws some boards like a weave, with
+    stripes both ways; wood has them one way. The direction is the one in which the colour varies less nearby. Knots and
+    joints (a clear step) stay."""
+    from scipy.ndimage import gaussian_filter
+    points=np.asarray(field['points'],np.float64);values=np.array(field['values'],np.float32,copy=True);low=points.min(0)
+    if len(points)<1000:return field
+    # The voxel pitch along each axis (the listed size stretches them a little differently).
+    def pitch(x):
+        gap=np.diff(np.unique(np.round((x-x.min())/max(np.ptp(x),1e-9)*1e5)));gap=gap[gap>20];return float(np.median(gap))/1e5*np.ptp(x) if len(gap) else 1.
+    at=np.rint((points-low)/np.array([pitch(points[:,k]) for k in range(3)])).astype(np.int32)
+    if at.max()>1024:return field
+    pad=ALONG+1;at+=pad;shape=at.max(0)+pad+1
+    index=np.full(shape,-1,np.int32);index[tuple(at.T)]=np.arange(len(at));flat=index.ravel();own=np.ravel_multi_index(at.T,shape);stride=np.array([shape[1]*shape[2],shape[2],1])
+    long_way=np.zeros(len(at),bool)
+    tone=np.log(np.maximum(values[:,:3]@np.array([.2126,.7152,.0722],np.float32),.03))
+    filled=np.stack([sum((flat[own+s*stride[k]]>=0).astype(np.int8) for s in (-3,-2,-1,1,2,3)) for k in range(3)],1)
+    axis=np.argmin(filled,axis=1);other=np.array([[1,2],[0,2],[0,1]])[axis]
+    flat_face=(filled[np.arange(len(axis)),axis]<=3)&(np.take_along_axis(filled,other,1).min(1)>=5)
+    # Variation along each of the two directions of the face, averaged over its surroundings.
+    cell=at//4;cs=tuple(cell.max(0)+1);ci=np.ravel_multi_index(cell.T,cs);total=int(np.prod(cs));choice=np.zeros(len(axis),np.int8)
+    for a in range(3):
+        m=flat_face&(axis==a)
+        if m.sum()<200:continue
+        energy=[];whole=[]
+        for k in other[np.argmax(m)]:
+            near=flat[own[m]+2*stride[k]];ok=near>=0;d=np.zeros(m.sum(),np.float32);d[ok]=np.minimum(np.abs(tone[m][ok]-tone[near[ok]]),.08)**2
+            whole.append(float(d.sum()/max(1,ok.sum())));energy.append(gaussian_filter(np.bincount(ci[m],d,total).reshape(cs),ALONG_WINDOW)/np.maximum(gaussian_filter(np.bincount(ci[m],ok.astype(float),total).reshape(cs),ALONG_WINDOW),1e-9))
+        if a==2:
+            # A top's boards run along the product, also where the generator drew its two halves differently.
+            longer=int(np.ptp(points[:,1])>np.ptp(points[:,0]));across=whole[longer]>whole[1-longer]*ALONG_CLEAR;choice[m]=1-longer if across else longer
+            # Without a clear direction the top is the generator's weave or bands across the boards: average much further.
+            if not across and whole[longer]>whole[1-longer]*ALONG_WEAK:long_way|=m
+            continue
+        choice[m]=(energy[1]<energy[0]).ravel()[ci[m]]
+    along=np.take_along_axis(other,choice[:,None].astype(int),1)[:,0];who=np.flatnonzero(flat_face);out=values[who,:3].copy();weight=np.ones(len(who),np.float32)
+    for direction in (-1,1):
+        going=np.ones(len(who),bool)
+        for step in range(1,ALONG+1):
+            near=flat[own[who]+direction*step*stride[along[who]]];going&=near>=0
+            g=np.exp(-.5*(step/ALONG_SIGMA)**2)*(np.abs(tone[near]-tone[who])<ALONG_STOP)*going
+            out+=values[near,:3]*g[:,None];weight+=g.astype(np.float32)
+    values[who,:3]=out/weight[:,None]
+    who=np.flatnonzero(long_way&flat_face)
+    if len(who):
+        start=values[:,:3].copy();out=start[who].copy();weight=np.ones(len(who),np.float32)
+        for direction in (-1,1):
+            going=np.ones(len(who),bool);place=own[who].copy()
+            for step in range(1,ALONG_LONG+1):
+                place=np.where(going,place+direction*stride[along[who]],place);near=flat[place];going&=near>=0
+                if not going.any():break
+                g=np.exp(-.5*(step/ALONG_LONG_SIGMA)**2)*(np.abs(tone[near]-tone[who])<2*ALONG_STOP)*going
+                out+=start[near]*g[:,None];weight+=g.astype(np.float32)
+        values[who,:3]=out/weight[:,None]
+    return dict(field,values=values)
+
 def photo_labels(labels,positions,valid,project,zbuffer,tolerance,foreground,count):
     """Which material each photo pixel shows, through the registered camera: shares (H,W,count), softened at the borders."""
     from scipy.ndimage import distance_transform_edt,gaussian_filter

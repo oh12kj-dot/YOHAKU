@@ -46,9 +46,78 @@ def without_floor(voxels):
                 if a and b and c and solid[np.ix_(a,b,c)].any():out[x,y,z]=True
     return out
 
-def trellis(rgba,profile,status=lambda text:None,timings=None,attempt=0):
+PROPORTION_STEP=.12;PROPORTION_REACH=.6;CELLS=32   # below about .1 the correction changes more than it repairs (KRUKI)
+def voxel_surface(voxels):
+    """Outer faces of a voxel grid (third axis up) as triangles in the editor frame (Z up, front toward +Y)."""
+    d=np.pad(np.asarray(voxels,bool),1);points=[];quads=[];total=0
+    for axis in range(3):
+        for side in (0,1):
+            hit=np.argwhere(d&~np.roll(d,1-2*side,axis));a,b=[k for k in range(3) if k!=axis]
+            corner=np.repeat(hit[:,None].astype(float),4,1);corner[:,:,axis]+=side;corner[:,[1,2],a]+=1;corner[:,[2,3],b]+=1
+            points.append(corner.reshape(-1,3));quads.append(total+np.arange(len(hit)*4).reshape(-1,4));total+=len(hit)*4
+    p,index=np.unique(np.concatenate(points),axis=0,return_inverse=True);q=index.ravel()[np.concatenate(quads)]
+    return p*[1,-1,1],np.concatenate([q[:,[0,1,2]],q[:,[0,2,3]]])
+
+def proportion_gap(span,dims):
+    """Log difference from the listed proportions per axis, against the axis in the middle."""
+    r=np.log(np.asarray(span,float)/np.asarray(dims,float));return r-np.median(r)
+
+GROW_SPREAD=.02
+def with_proportions(fine,gap,step=PROPORTION_STEP):
+    """64-cell structure -> 32-cell structure with only the axes that are clearly off (log `gap`) corrected, or None when an
+    axis cannot grow in the working volume. The detail of the shape is generated on it afterwards.
+
+    Longer: sections that equal their neighbour are repeated, so boards and legs keep their thickness. Shorter: the axis is
+    pooled from the fine cells (from the 32-cell structure legs and gaps one cell wide would merge). Other axes keep every
+    cell."""
+    d=np.asarray(fine,bool);w=np.argwhere(d);low=w.min(0)//2*2;high=-(-(w.max(0)+1)//2)*2;solid=d[tuple(slice(a,b) for a,b in zip(low,high))]
+    count=(np.ptp(w,axis=0)+1)/2
+    for k in range(3):
+        if gap[k]<=step:
+            solid=np.maximum(np.take(solid,range(0,solid.shape[k],2),axis=k),np.take(solid,range(1,solid.shape[k],2),axis=k));continue
+        n=max(1,int(np.rint(count[k]*np.exp(-gap[k]))));old=solid.shape[k]
+        solid=np.stack([np.take(solid,range(int(i*old/n+1e-6),max(int(i*old/n+1e-6)+1,int(np.ceil((i+1)*old/n-1e-6)))),axis=k).any(axis=k) for i in range(n)],axis=k)
+    for k in range(3):
+        if gap[k]>=-step:continue
+        n=max(solid.shape[k],int(np.rint(count[k]*np.exp(-gap[k]))))
+        if n>CELLS:return None
+        # How unlike its surroundings each section is. A leg or handle is short, so its neighbours differ.
+        section=np.moveaxis(solid,k,0);m=len(section);ids=list(range(m));used=np.zeros(m)
+        differ=np.array([np.mean([(section[a]!=section[b]).mean() for b in range(max(0,a-2),min(m,a+3)) if b!=a] or [0]) for a in range(m)])
+        while len(ids)<n:
+            cost=[(max(differ[a],differ[b])+GROW_SPREAD)*(1+used[a]+used[b]) for a,b in zip(ids[:-1],ids[1:])] if m>1 else [0]
+            i=int(np.argmin(cost));used[ids[i]]+=1
+            if m>1:used[ids[i+1]]+=1
+            ids.insert(i+1,ids[i])
+        solid=np.moveaxis(section[ids],0,k)
+    ext=np.array(solid.shape)
+    if ext.max()>CELLS:return None
+    out=np.zeros((CELLS,)*3,bool);at=(CELLS-ext)//2;out[tuple(slice(a,a+b) for a,b in zip(at,ext))]=solid;return out
+
+def listed_structure(fine,photo,dims,residual=None):
+    """(corrected 32-cell structure or None, report). Corrects only a clear disagreement with the listed size, along the
+    axes the photographed side says are width and depth. `residual`: what an earlier correction of this structure left on
+    the finished shape (the cells are coarse: a 45 cm depth of a tall cabinet spans eight)."""
+    from mesh_photo_camera import fit_mesh
+    extent=np.ptp(np.argwhere(fine),axis=0)+1.
+    plain=proportion_gap(extent,dims);sideways=proportion_gap(extent[[1,0,2]],dims)
+    if np.abs(plain).max()<=PROPORTION_STEP and np.abs(sideways).max()>np.abs(plain).max():return None,dict(before=np.round(plain,3).tolist())
+    v,f=voxel_surface(fine)
+    if len(f)>95000:return None,dict(before=np.round(plain,3).tolist(),skipped='structure-too-detailed')
+    pose=fit_mesh(photo,upright(v),f,azimuth_limit=180,prefer_near=True,accept_outer=True,boundary_limits=(4,10))
+    if not pose['accepted']:return None,dict(before=np.round(plain,3).tolist(),skipped='photo-side-unknown:'+pose['reason'])
+    turn=turns(pose.get('azimuthDegrees',0.),extent,dims);target=np.asarray(dims,float)[[1,0,2] if turn%2 else [0,1,2]];gap=proportion_gap(extent,target)
+    report=dict(before=np.round(gap,3).tolist(),quarterTurns=turn)
+    if np.abs(gap).max()<=PROPORTION_STEP or np.abs(gap).max()>PROPORTION_REACH:return None,report
+    if residual is not None:
+        report['residual']=np.round(residual,3).tolist();gap=np.where(np.abs(gap)>PROPORTION_STEP,gap+residual,0.)
+        return with_proportions(fine,gap,PROPORTION_STEP/3),report
+    return with_proportions(fine,gap),report
+
+def trellis(rgba,profile,status=lambda text:None,timings=None,attempt=0,dims=None,photo=None,residual=None):
     """Raw (vertices, faces) tensors and the colour of the surface voxels, in the model frame (Y up). `attempt` changes
-    the random seeds."""
+    the random seeds; `dims` (listed width, depth, height) with the normalised `photo` corrects the proportions before the
+    detail is generated."""
     timings={} if timings is None else timings
     comfy_runtime.start(profile)
     import torch,nodes,comfy.sd,comfy.utils
@@ -70,6 +139,10 @@ def trellis(rgba,profile,status=lambda text:None,timings=None,attempt=0):
         s0=_log(timings,'structure',lambda:sample(structure_model,SEEDS['structure']+attempt,12,p,q,T2.EmptyTrellis2LatentStructure.execute(1).args[0]))
         fine=_log(timings,'structureDecode',lambda:T2.VaeDecodeStructureTrellis2.execute(s0,vae,'64').args[0])
         product=without_floor(fine.data[0].bool().cpu().numpy());timings['floorRemoved']=product is not None
+        if dims is not None:
+            solid=fine.data[0].bool().cpu().numpy() if product is None else np.kron(product,np.ones((2,2,2),bool))
+            corrected,timings['proportions']=_log(timings,'proportionSeconds',lambda:listed_structure(solid,photo,dims,residual))
+            if corrected is not None:product=corrected;timings['proportions']['corrected']=True
         # The ordinary path is the node's own 32-cell decode: the same 64-cell structure, max-pooled.
         voxels=type(fine)(torch.nn.functional.max_pool3d(fine.data[:,None],2,2,0)[:,0] if product is None else torch.from_numpy(product)[None].to(fine.data))
         p1,q1,latent=T2.Trellis2ShapeStage.execute(p,q,voxels).args
@@ -79,7 +152,7 @@ def trellis(rgba,profile,status=lambda text:None,timings=None,attempt=0):
         p2,q2,latent=T2.Trellis2TextureStage.execute(p1,q1,s1).args
         s2=_log(timings,'colour',lambda:sample(model,SEEDS['texture']+attempt,12,p2,q2,latent,1.))
         voxels=_log(timings,'colourDecode',lambda:T2.VaeDecodeTextureTrellis.execute(s2,colour_vae,parts).args[0])
-        field=dict(points=((voxels.data[:,-3:].float().cpu()+.5)/RESOLUTION-.5).numpy(),values=voxels.voxel_colors[:,:5].float().cpu().numpy())
+        field=dict(points=((voxels.data[:,-3:].float().cpu()+.5)/RESOLUTION-.5).numpy(),values=voxels.voxel_colors[:,:6].float().cpu().numpy())
         v=mesh.vertices[0].float().cpu();f=mesh.faces[0].long().cpu()
         del mesh,parts,model,vae,colour_vae,vision,structure_model,shape_model,p,q,p1,q1,p2,q2,latent,s0,s1,s2,voxels
     comfy_runtime.release()
@@ -135,13 +208,15 @@ def close_holes(v,f):
         if loop and len(loop)>=3:added+=fan(v,loop)
     return np.vstack([f,np.asarray(added,f.dtype).reshape(-1,3)]) if added else f
 
-def rebuild(v,f,timings=None):
-    """Light surface from TRELLIS.2's double-layered one. Returns (vertices, faces, report) as NumPy arrays."""
+SEE_THROUGH=.003             # share of the surface the generator made see-through (opaque products: none)
+def rebuild(v,f,timings=None,see_through=False):
+    """Light surface from TRELLIS.2's double-layered one. Returns (vertices, faces, report) as NumPy arrays.
+    `see_through`: what lies closed in behind glass is kept."""
     timings={} if timings is None else timings
     import torch,comfy_extras.nodes_mesh_postprocess as MP
     with torch.inference_mode():
         gv,gf=v.cuda().float(),f.cuda().long()
-        wrap=lambda band:MP.remesh_narrow_band_dc(gv,gf,resolution=REMESH,scale=(REMESH+3)/REMESH,center=torch.zeros(3,device='cuda'),colors=None,band=band,project_back=.9,qef=False,sign_mode='udf',drop_inverted_components=True,drop_enclosed_components=True)
+        wrap=lambda band:MP.remesh_narrow_band_dc(gv,gf,resolution=REMESH,scale=(REMESH+3)/REMESH,center=torch.zeros(3,device='cuda'),colors=None,band=band,project_back=.9,qef=False,sign_mode='udf',drop_inverted_components=not see_through,drop_enclosed_components=not see_through)
         area=lambda p,t:float(torch.linalg.cross(p[t[:,1]]-p[t[:,0]],p[t[:,2]]-p[t[:,0]]).norm(dim=1).sum()/2)
         a,b,_=_log(timings,'remesh',lambda:wrap(1.));span=gv.max(0).values-gv.min(0).values;box=2*float(span[0]*span[1]+span[1]*span[2]+span[2]*span[0]);band=1.;first=area(a,b.long())
         if first>SHREDDED*box:
@@ -168,9 +243,12 @@ def to_editor(v,f):
     return v,np.ascontiguousarray(f)
 
 # --- one product -------------------------------------------------------------------------------------------------
-ATTEMPTS=3                    # other random seeds are tried only when the shape does not match its own photo
+ATTEMPTS=3                    # others are tried only when the shape does not match its own photo
+SEED_OF=(0,0,1);CORRECTED=(True,False,True)   # the second try drops the size correction, the third changes the seeds
 GOOD_IOU=.9
 PROPORTION_LIMIT=.15          # |log| difference from the listed proportions that is reported
+PROPORTION_MISS=.02          # a shape that must be stretched to its listed size, against one that fits it
+PROPORTION_COST=.2            # outline overlap one unit of it is worth between candidates
 
 def upright(v):
     """Centred on the floor, uniform scale kept."""
@@ -217,6 +295,51 @@ def back_relief(v,f):
     share=float(marked.sum()/max(1,both.sum()));repeats=float((marked&binary_dilation(rf,iterations=BACK_NEAR)).sum()/max(1,marked.sum()))
     return dict(share=round(share,4),repeats=round(repeats,3),inner=round(float(ib.mean()),4),copied=bool(share>=BACK_SHARE and repeats>=BACK_REPEATS and ib.mean()>=BACK_INNER))
 
+PANEL_SHARE=.5;PANEL_IN=.05;PANEL_OUT=.06;PANEL_RIM=3;PANEL_GAP=8;PANEL_FILL=.4;PANEL_TONE=.1;PANEL_SKIN=.006
+def plain_back(low_v,low_f,high_v,high_f,field):
+    """A back that repeats the front's drawers and knobs, made plain where the rear is one panel: (low vertices and
+    faces, high vertices and faces, field, report). Nothing changes when the rear is not mostly one flat panel (open shelves, tables)."""
+    from scipy.ndimage import binary_closing,binary_erosion,binary_fill_holes,median_filter
+    v=np.asarray(low_v,np.float64);lo=v.min(0);size=float(max(np.ptp(v[:,0]),np.ptp(v[:,2])));pitch=size/BACK_GRID;nx,nz=[int(np.ceil(np.ptp(v[:,k])/pitch))+1 for k in (0,2)]
+    cell=lambda p:(((p[:,0]-lo[0])/pitch).astype(int).clip(0,nx-1),((p[:,2]-lo[2])/pitch).astype(int).clip(0,nz-1))
+    rng=np.random.default_rng(0);a,b,c=v[low_f[:,0]],v[low_f[:,1]],v[low_f[:,2]];area=np.linalg.norm(np.cross(b-a,c-a),axis=1);i=rng.choice(len(low_f),2000000,p=area/area.sum());r=rng.random((len(i),2));q=np.sqrt(r[:,:1])
+    p=a[i]*(1-q)+b[i]*(q*(1-r[:,1:]))+c[i]*(q*r[:,1:]);level=np.full((nx,nz),np.inf);np.minimum.at(level,cell(p),p[:,1]);known=np.isfinite(level)
+    count,edge=np.histogram(level[known],np.arange(level[known].min(),level[known].max()+.008*size,.004*size));k=int(np.argmax(count));near=known&(np.abs(level-edge[k]-.002*size)<=.004*size);plane=float(np.median(level[near]))
+    relief=known&(level>=plane-PANEL_OUT*size)&(level<=plane+PANEL_IN*size)
+    panel=near|(binary_closing(np.pad(near,PANEL_GAP),iterations=PANEL_GAP)[PANEL_GAP:-PANEL_GAP,PANEL_GAP:-PANEL_GAP]&relief)
+    # Relief inside the panel: recessed grooves and knobs standing out of it, nothing deeper.
+    panel|=binary_fill_holes(panel)&relief;inner=binary_erosion(panel,iterations=PANEL_RIM);share=float(panel.sum()/known.sum())
+    if share<PANEL_SHARE or inner.sum()<PANEL_FILL*inner.size:return low_v,low_f,high_v,high_f,field,dict(applied=False,share=round(share,3))
+    # Only what is seen from behind moves; the inside of a thin sheet stays where it is.
+    def rear(x):ix=cell(x);return inner[ix]&(x[:,1]>=plane-PANEL_OUT*size)&(x[:,1]<=plane+PANEL_IN*size)&((x[:,1]<=level[ix]+PANEL_SKIN*size)|(x[:,1]<plane))
+    def flat(x):
+        x=np.array(x,dtype=float,copy=True);on=rear(x);x[on,1]=plane;return x,int(on.sum())
+    low2,moved=flat(low_v);report=dict(applied=True,share=round(share,3),movedVertices=moved)
+    if field is None:return low2,low_f,high_v,high_f,None,report
+    # Grooves between the repeated fronts are slits into the body: one thin sheet covers the panel.
+    cover=plane-PANEL_SKIN*size/4;spans=[];growing={}
+    for x in range(nx+1):
+        line=np.concatenate([[0],inner[x].astype(np.int8),[0]]) if x<nx else np.zeros(nz+2,np.int8);step=np.diff(line);here=set(zip(np.flatnonzero(step==1).tolist(),np.flatnonzero(step==-1).tolist()))
+        for run in [r for r in growing if r not in here]:spans.append((growing.pop(run),x,*run))
+        for run in here:growing.setdefault(run,x)
+    box=lambda x0,x1,z0,z1:[[lo[0]+x*pitch,cover,lo[2]+z*pitch] for x,z in ((x0,z0),(x1,z0),(x1,z1),(x0,z1))]
+    first=len(low2)+np.arange(len(spans))*4;low2=np.vstack([low2,np.array([box(*r) for r in spans]).reshape(-1,3)])
+    low_f=np.vstack([low_f,np.stack([first,first+1,first+2],1),np.stack([first,first+2,first+3],1)]);report['sheetParts']=len(spans)
+    # The fine surface, which the normal map is read from, gets one plain sheet there instead of its grooves.
+    high_v=np.asarray(high_v,np.float64);deep=(high_v[:,1]>=plane-PANEL_OUT*size)&(high_v[:,1]<=plane+PANEL_IN*size)&inner[cell(high_v)]
+    keep=np.asarray(high_f)[~deep[high_f].all(1)];gx,gz=np.nonzero(inner);corner=np.stack([np.stack([lo[0]+(gx+i)*pitch,np.full(len(gx),cover),lo[2]+(gz+j)*pitch],1) for i,j in ((0,0),(1,0),(1,1),(0,1))],1)
+    first=len(high_v)+np.arange(len(gx))*4;high2=np.vstack([high_v,corner.reshape(-1,3)]);faces2=np.vstack([keep,np.stack([first,first+1,first+2],1),np.stack([first,first+2,first+3],1)])
+    # The drawer lines drawn in colour on it: each place takes the usual colour of its surroundings when it is off it.
+    points=np.array(field['points'],copy=True);values=np.array(field['values'],copy=True);ix=cell(points);on=inner[ix]&(points[:,1]>=plane-PANEL_OUT*size)&(points[:,1]<=plane+PANEL_IN*size);seen=rear(points);repainted=0
+    if seen.sum()>1000:
+        ix=cell(points[seen]);to=cell(points[on]);total=np.zeros((nx,nz));np.add.at(total,ix,1);known2=total>0
+        from scipy.ndimage import distance_transform_edt
+        near2=distance_transform_edt(~known2,return_distances=False,return_indices=True);usual=[]
+        for k in range(3):
+            g=np.zeros((nx,nz));np.add.at(g,ix,values[seen,k]);g=np.where(known2,g/np.maximum(total,1),0)[near2[0],near2[1]];usual.append(median_filter(g,25)[to])
+        usual=np.stack(usual,1);w=np.array([.2126,.7152,.0722]);off=np.abs(values[on,:3]@w-usual@w)>PANEL_TONE*(usual@w);c=values[on];c[off,:3]=usual[off];values[on]=c;repainted=int(off.sum());points[on,1]=cover
+    return low2,low_f,high2,faces2,dict(field,points=points.astype(np.float32),values=values),dict(report,repainted=repainted)
+
 STAND_BAND=.02;STAND_MARGIN=.05
 def stands(v,f):
     """Whether the shape's centre of mass lies over what touches the floor, as a share of its smaller side (a table whose
@@ -235,33 +358,45 @@ def is_soft(out):
     plan=Path(out)/'material-plan.json'
     return plan.exists() and any(s['kind'] in ('fabric','leather') for s in json.loads(plan.read_text(encoding='utf-8'))['samples'])
 
-def generate(rgba,profile,dims,out,status=lambda text:None):
+def generate(rgba,profile,dims,out,status=lambda text:None,whole_size=True):
     """(vertices, faces, high vertices, high faces, colour field, report) in the editor frame, front toward +Y, one common
-    scale."""
+    scale. `whole_size`: the listed size measures the whole product (not only its base)."""
     from mesh_photo_camera import fit_mesh
     from photo_preparation import normalized_foreground
-    photo,_=normalized_foreground(rgba,1024);tries=[];best=None;soft=is_soft(out)
+    photo,_=normalized_foreground(rgba,1024);tries=[];best=None;soft=is_soft(out);residual=None
     for attempt in range(ATTEMPTS):
-        timings={};raw_v,raw_f,field=trellis(rgba,profile,status,timings,attempt)
-        status('形の表面を整えています');rv,rf,mesh_report=rebuild(raw_v,raw_f,timings);low_v,low_f=to_editor(rv,rf)
+        timings={};raw_v,raw_f,field=trellis(rgba,profile,status,timings,SEED_OF[attempt],dims if whole_size and (CORRECTED[attempt] or residual is not None) else None,photo,residual if SEED_OF[attempt]==0 else None)
+        status('形の表面を整えています');rv,rf,mesh_report=rebuild(raw_v,raw_f,timings,float((field['values'][:,5]<.65).mean())>=SEE_THROUGH);low_v,low_f=to_editor(rv,rf)
         pose=_log(timings,'camera',lambda:fit_mesh(photo,upright(low_v),low_f,azimuth_limit=180,prefer_near=True,accept_outer=True))
         iou=float(pose.get('fullMeshSilhouetteIoU') or pose.get('metrics',{}).get('iou') or 0)
         tries.append(dict(attempt=attempt,accepted=bool(pose['accepted']),reason=pose['reason'],iou=round(iou,4),azimuthDegrees=pose.get('azimuthDegrees'),timings=timings,mesh=mesh_report))
         standing,margin=stands(upright(low_v),low_f);tries[-1]['standMargin']=margin
-        fits=bool(pose['accepted']) and not pose.get('openingsDiffer') and standing;rank=(fits,bool(pose['accepted']) and not pose.get('openingsDiffer'),standing,bool(pose['accepted']),iou)
+        span=np.ptp(low_v,axis=0);turned=np.ptp(rotate(low_v,turns(pose.get('azimuthDegrees',0.),span,dims)),axis=0);off=float(np.abs(proportion_gap(turned,dims)).max()) if whole_size else 0.
+        tries[-1]['proportionGap']=round(off,3);score=iou-PROPORTION_COST*max(0.,off-PROPORTION_LIMIT)-(PROPORTION_MISS if off>PROPORTION_LIMIT else 0.)
+        fits=bool(pose['accepted']) and not pose.get('openingsDiffer') and standing;rank=(fits,bool(pose['accepted']) and not pose.get('openingsDiffer'),standing,bool(pose['accepted']),score)
         back=dict(copied=False) if soft else _log(timings,'back',lambda:back_relief(rotate(low_v,turns(pose.get('azimuthDegrees',0.),np.ptp(low_v,axis=0),dims)),low_f));tries[-1]['back']=back
+        if back['copied']:
+            # A rear that is one panel is simply made plain afterwards; only others (tables, open shelves) are worth another try.
+            seen=rotate(low_v,turns(pose.get('azimuthDegrees',0.),np.ptp(low_v,axis=0),dims));back['plain']=plain_back(seen,low_f,seen[:1],low_f,None)[5]['applied']
+        repeated=back['copied'] and not back.get('plain')
         good=fits and iou>=min(GOOD_IOU,pose.get('iouFloor',1)+.04)
         # Between shapes that both match the photo, the one whose back repeats the front least.
-        both=best is not None and fits and best[0][0];close=both and abs(iou-best[0][-1])<BACK_IOU
-        better=best is None or (back.get('share',0)<best_back.get('share',0) if close and best_back['copied'] else rank>best[0])
-        if better:best_back=back;best_good=good;best=(rank,raw_v,raw_f,field,low_v,low_f,pose,attempt)
-        if best_good and not best_back['copied']:break
-        if attempt+1<ATTEMPTS:status('背面が正面と同じ形になったため、別の候補を生成しています' if best_good else '脚や底が床に届いていない形になったため、別の候補を生成しています' if not standing else '形が写真と合わないため、別の候補を生成しています')
+        both=best is not None and fits and best[0][0];close=both and abs(score-best[0][-1])<BACK_IOU
+        better=best is None or (back.get('share',0)<best_back.get('share',0) if close and best_repeated else rank>best[0])
+        if better:best_back=back;best_repeated=repeated;best_good=good;best=(rank,raw_v,raw_f,field,low_v,low_f,pose,attempt)
+        corrected=bool((timings.get('proportions') or {}).get('corrected'));again=corrected and off>PROPORTION_LIMIT and residual is None
+        residual=None
+        if again:
+            quarter=turns(pose.get('azimuthDegrees',0.),span,dims);residual=proportion_gap(span,np.asarray(dims,float)[[1,0,2] if quarter%2 else [0,1,2]])
+        if best_good and not best_repeated and not again:break
+        if attempt+1<ATTEMPTS:status('縦横の比が掲載寸法と合わないため、作り直しています' if again else '背面が正面と同じ形になったため、別の候補を生成しています' if best_good else '脚や底が床に届いていない形になったため、別の候補を生成しています' if not standing else '形が写真と合わないため、別の候補を生成しています')
     _,raw_v,raw_f,field,low_v,low_f,pose,attempt=best
     high_v,high_f=to_editor(raw_v.numpy(),raw_f.numpy())
     span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);field=dict(field,points=rotate(field['points'][:,[0,2,1]],turn).astype(np.float32));span=np.ptp(low_v,axis=0)
     ratio=np.log(span/np.asarray(dims,float));ratio-=np.median(ratio)
-    report=dict(generator=GENERATOR,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,backMayRepeatFront=bool(best_back['copied']),attempts=tries,quarterTurns=turn,
-        matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),stands=tries[attempt]['standMargin']>=STAND_MARGIN,photoIoU=round(best[0][-1],4),photoReason=pose['reason'],
+    panel=dict(applied=False)
+    if best_back['copied']:low_v,low_f,high_v,high_f,field,panel=plain_back(low_v,low_f,high_v,high_f,field)
+    report=dict(generator=GENERATOR,plainBack=panel,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,backMayRepeatFront=bool(best_back['copied']) and not panel['applied'],attempts=tries,quarterTurns=turn,
+        matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),stands=tries[attempt]['standMargin']>=STAND_MARGIN,photoIoU=tries[attempt]['iou'],photoReason=pose['reason'],
         proportionLogDifference=np.round(ratio,3).tolist(),proportionsAgree=bool(np.abs(ratio).max()<=PROPORTION_LIMIT))
     return low_v,low_f,high_v,high_f,field,report

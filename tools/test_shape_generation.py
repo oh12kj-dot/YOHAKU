@@ -23,6 +23,24 @@ class Shape(unittest.TestCase):
         self.assertLess(abs((np.ptp(w,axis=0)[1]+1)/32-16/28),.08)
         table=np.zeros((64,64,64),bool);table[:,:,50:53]=True;table[30:34,30:34,10:50]=True;self.assertIsNone(SG.without_floor(table))      # a full top, not a floor
         plinth=np.zeros((64,64,64),bool);plinth[:,:,10:12]=True;plinth[2:62,2:62,12:40]=True;self.assertIsNone(SG.without_floor(plinth))     # a cabinet on its base
+    def test_structure_takes_the_listed_proportions_and_keeps_thin_parts(self):
+        d=np.zeros((64,64,64),bool);d[2:62,20:40,24:30]=True;d[2:62,20:40,18:20]=True            # a top and a shelf with a gap
+        for x in (4,58):
+            for y in (20,38):d[x:x+2,y:y+2,4:24]=True                  # legs one 32-cell wide
+        gap=SG.proportion_gap([60,20,26],[1200,800,520]);self.assertLess(gap[1],-.4)
+        out=SG.with_proportions(d,gap);w=np.argwhere(out);ext=np.ptp(w,axis=0)+1
+        self.assertLess(np.abs(SG.proportion_gap(ext,[1200,800,520])).max(),.06);self.assertEqual((ext[0],ext[2]),(30,13))
+        np.testing.assert_array_equal(out.any((0,1))[w[:,2].min():][:13],d.any((0,1))[4:30:2])
+        feet=np.argwhere(out[:,:,w[:,2].min()]);self.assertEqual(len(feet),4);self.assertEqual(np.ptp(feet[:,1])+1,ext[1])       # same thin legs, at the new corners
+        shrunk=SG.with_proportions(d,np.array([0,.5,0]));self.assertEqual(np.ptp(np.argwhere(shrunk),axis=0)[1]+1,6)
+        self.assertIsNone(SG.with_proportions(d,np.array([-.3,0,0])))                                 # no room to grow
+        odd=np.zeros((64,64,64),bool);odd[3:62,21:40,5:30]=True;self.assertEqual(SG.with_proportions(odd,np.array([0,.2,-.2])).shape,(32,32,32))
+    def test_voxel_surface_is_the_closed_outer_skin(self):
+        d=np.zeros((16,16,16),bool);d[2:12,4:8,0:6]=True;v,f=SG.voxel_surface(d);self.assertEqual(SG.open_edges(f),(0,0))
+        self.assertAlmostEqual(trimesh.Trimesh(v,f,process=False).area,2*(10*4+10*6+4*6));np.testing.assert_allclose(np.ptp(v,axis=0),(10,4,6))
+    def test_structure_stays_as_generated_when_it_agrees(self):
+        d=np.zeros((64,64,64),bool);d[2:62,10:40,0:20]=True
+        out,report=SG.listed_structure(d,None,[1200,600,400]);self.assertIsNone(out);self.assertLess(max(np.abs(report['before'])),SG.PROPORTION_STEP)
     def test_turn_puts_the_photographed_side_in_front(self):
         for azimuth,expected in ((0,0),(20,0),(-34,0),(65,0),(134,2),(-164,2),(176,2),(88,1),(-92,3)):
             self.assertEqual(SG.turns(azimuth,np.array([1.,.8,.7]),None),expected,azimuth)

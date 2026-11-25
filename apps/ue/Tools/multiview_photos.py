@@ -97,7 +97,20 @@ def configuration_rejection(reference_caption,candidate_caption):
     return 'different-configuration-caption' if any(k in candidate and candidate[k]!=v for k,v in reference.items()) else ''
 
 ASSESSED_PHOTOS=6        # photos asked about (about 10 s each); plain-background ones first
+BACKGROUND_WORTH=.3     # colour difference one unit of background unevenness is worth
 BOX_AGREEMENT=.55        # cut-out against the AI's box of the product: below this other objects are in the cut-out
+
+def assessment_order(photos,primary):
+    """Photos worth asking about, most promising first: the main one, plain backgrounds, then the cut-out whose colour is
+    nearest the main photo's (a staged room with other furniture joins other colours). A clearly different finish is
+    never asked about; it cannot be used."""
+    import numpy as np
+    for p in photos:
+        if p is not primary and not p['reason'] and not finish_color_match(primary['foregroundReview'],p['foregroundReview']):p['reason']='different-finish-colour'
+    def rank(p):
+        facts=p['foregroundReview'];colour=float(np.linalg.norm(np.array(facts['medianLab'])-np.array(primary['foregroundReview']['medianLab'])))
+        return (p is not primary,facts['backgroundDeviation']>STUDIO_BACKGROUND_DEVIATION,colour+facts['backgroundDeviation']*BACKGROUND_WORTH)
+    return sorted([p for p in photos if not p['reason']],key=rank)
 
 def choose_photos(photos,selected_url):
     """The one photo the shape is made from. The page's main photo wins unless it is staged (other furniture, people)
@@ -191,7 +204,7 @@ def collect(job,profile,out,status):
     timings['preprocessingSeconds']=time.perf_counter()-began-timings['downloadAndCacheSeconds']
     assert primary.get('foregroundReview'),'選択した仕様の主写真から家具を切り抜けませんでした。'
     reference=photo(out/primary['file'])
-    order=sorted([p for p in photos if not p['reason']],key=lambda p:(p is not primary,p['foregroundReview']['backgroundDeviation']>STUDIO_BACKGROUND_DEVIATION,-p['foregroundReview']['foregroundShare']))
+    order=assessment_order(photos,primary)
     for row in order[ASSESSED_PHOTOS:]:row['reason']='enough-photos-assessed'
     order=order[:ASSESSED_PHOTOS]
     def ask(images,prompt,schema,kind):

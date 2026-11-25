@@ -74,6 +74,7 @@ def mirror_sources(positions,normals,source,wanted,axis,size):
     ok=np.isfinite(distance);ok[ok]&=np.sum(n[t[ok]]*flip*n[keep[near[ok]]],axis=1)>MIRROR_NORMAL
     return t[ok],keep[near[ok]]
 
+OTHER_TONE=2.5;BORDER_PX=6
 LIGHT_REDUCTION=8       # light is smooth: its average is computed on a smaller copy of the photo
 CAST_SHADOW_SCALE=.04;CAST_SHADOW_SHARE=.5      # half of the shade at this scale (edges of cast shadows) is taken out too
 BOARD_STEPS=(.012,.02,.03,.045,.06)
@@ -117,10 +118,18 @@ def photo_detail(photo,scale=None,groups=None):
             level=gaussian_filter(median_filter(level,size=max(3,int(width/q*1.6)|1),mode='nearest'),width/q*.5)
             return map_coordinates(level,coords,order=1),map_coordinates(gaussian_filter(own.astype(np.float32),2),coords,order=1)>.02
         low=np.zeros_like(rgb);total=np.zeros((h,w,1),np.float32)
+        # The border between two materials is registered to a few pixels: the wood just across it must not colour the
+        # light of a cloth. Each material's light is read from its inside.
+        from scipy.ndimage import minimum_filter
+        inside=[minimum_filter(groups[:,:,k:k+6].sum(2),size=2*BORDER_PX+1)>.95 for k in range(0,groups.shape[2],6)] if groups.shape[2]>6 else [np.ones((h,w),bool)]
         for j in range(groups.shape[2]):
             share=groups[:,:,j]*fg
             if share.sum()<200:continue
-            tone=rgb@np.array([.2126,.7152,.0722],np.float32);share=share*(tone>.55*np.median(tone[share>.5]) if (share>.5).sum()>200 else 1)
+            core=share*inside[j//6]
+            if core.sum()>max(200,.3*share.sum()):share=core
+            tone=rgb@np.array([.2126,.7152,.0722],np.float32);middle_tone=np.median(tone[share>.5]) if (share>.5).sum()>200 else None
+            # Not the shade of a seam, and not the pale frame beside a dark cloth a few pixels across the border (FUMI).
+            if middle_tone is not None:share=share*(tone>.55*middle_tone)*(tone<OTHER_TONE*middle_tone)
             parts=[spread(rgb[:,:,k],share,sigma) for k in range(3)];take=(groups[:,:,j]*parts[0][1])[:,:,None]
             low+=np.stack([p[0] for p in parts],-1)*take;total+=take
         low=np.where(total>1e-3,low/np.maximum(total,1e-3),rgb)
@@ -131,7 +140,8 @@ def photo_detail(photo,scale=None,groups=None):
             if share.sum()<200:continue
             # A frame or handle is not a shadow.
             m,known=spread(light,share*(np.abs(light)<.4),max(3.,size*CAST_SHADOW_SCALE));middle+=m*groups[:,:,j]*known;share_sum+=groups[:,:,j]*known
-        ratio=np.clip(ratio*np.exp(-CAST_SHADOW_SHARE*middle/np.maximum(share_sum,1e-3))[:,:,None],.4,1.5)
+        middle/=np.maximum(share_sum,1e-3)
+        ratio=np.clip(ratio*np.exp(-CAST_SHADOW_SHARE*middle)[:,:,None],.4,1.5)
     inner=distance_transform_edt(fg);fade=np.clip((inner-3)/6,0,1)[:,:,None]
     return np.where(fg[:,:,None],1+(ratio-1)*fade,1.).astype(np.float32)
 
@@ -158,7 +168,7 @@ def detail_luminance(detail):
 
 MAIN_BOUNDARY=(2.5,6.)      # the listed size stretches the generated shape by a few percent
 PATTERN_FINE=.004;PATTERN_WIDE=.03   # share of the object's photo size
-PATTERN_MIN_TEXELS=1500;PATTERN_AGREES=.15;PATTERN_MARGIN=.1
+TWIN_IOU=.03;PATTERN_MIN_TEXELS=1500;PATTERN_AGREES=.15;PATTERN_MARGIN=.1
 def photo_pattern(photo):
     """Grain, knots, joints and fittings at a scale a registration error of a few pixels does not destroy."""
     fg=photo[:,:,3]>.8;ys,xs=np.where(fg);size=max(np.ptp(xs),np.ptp(ys));light=photo[:,:,:3]@np.array([.2126,.7152,.0722],np.float32)
@@ -216,9 +226,10 @@ def _depth_buffer_reference(px,py,depth,triangles,shape,perspective):
         region[inside]=np.maximum(region[inside],(wa*a[2]+wb*b[2]+wc*c[2])[inside])
     return zbuffer
 
-def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None,register=False,field=None):
+def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None,register=False,field=None,high=None):
     """register: ADR-043 camera registration. Every photo is fitted to the finished mesh from any side; the shape photo
-    prefers the front, and a photo that fits two sides alike is decided by the pattern it shares with the shape photo."""
+    prefers the front, and a photo that fits two sides alike is decided by the pattern it shares with the shape photo.
+    high: the generator's fine surface (vertices, faces) in the frame of projection_vertices, whose lines refine it."""
     assert len(photos)==1 if single_view else len(photos)>=2
     import xatlas,trimesh
     from reconstruction_recipe import atomic_json
@@ -244,7 +255,10 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
     if field is not None and material_plan is not None:
         import surface_colour as SC
         extent=float(np.ptp(v,axis=0).max());generated=SC.sample(field,positions,normals,valid,extent);guide_labels,found=SC.materials(generated,positions,valid,extent)
-        guide=dict(labels=guide_labels,materials=found,observed=[None]*len(found),grain=SC.grain(generated,guide_labels,positions,normals,valid,extent))
+        guide=dict(labels=guide_labels,materials=found,observed=[None]*len(found),grain=SC.grain(SC.sample(SC.along_grain(field),positions,normals,valid,extent),guide_labels,positions,normals,valid,extent))
+    if field is not None and high is not None:
+        from scipy.spatial import cKDTree
+        points_tree=cKDTree(np.asarray(field['points'],np.float32));colour_near=lambda p:np.asarray(field['values'])[points_tree.query(p,workers=-1)[1]][:,:3]
     camera_reports=[];detail=np.ones((*coverage.shape,3),np.float32);observed_low=np.zeros((*coverage.shape,3),np.float32);registered=np.zeros(coverage.shape,bool)
     near_occlusion=np.zeros(coverage.shape,bool);seen_facing=np.zeros(coverage.shape,np.float32)
     source_xy=np.full((*coverage.shape,2),np.nan,np.float32);source_view=np.full(coverage.shape,-1,np.int32);views=[]
@@ -287,6 +301,14 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
                     pose['patternAgreement']=[None if x is None else round(float(x),3) for x in scores]
                     if picked is not None:
                         camera=pose['alternatives'][picked];pose.update(accepted=True,reason='ambiguous-outline-decided-by-shared-pattern',camera=camera,azimuthDegrees=pose['alternativeAzimuths'][picked])
+                elif pose['accepted'] and abs((pose['azimuthDegrees']+180)%360-180)>90:
+                    # A table's back has the outline of its front: a photo fits the rear only when it does not fit the
+                    # front as well, or when its pattern is not the front's.
+                    twin=fit_camera(photo,v,triangles,azimuth_limit=80)
+                    if twin['accepted'] and twin['metrics']['iou']>=pose['metrics']['iou']-TWIN_IOU:
+                        scores=[pattern_agreement(photo,twin['camera']),None];picked=choose_by_pattern(scores);pose['patternAgreement']=[None if x is None else round(float(x),3) for x in scores]
+                        if picked==0:pose=dict(twin,reason='ambiguous-outline-decided-by-shared-pattern',patternAgreement=pose['patternAgreement'])
+                        elif picked is None:pose.update(accepted=False,reason='ambiguous-photo-alignment')
                 pose.pop('alternatives',None)
         else:
          first_v,first_f=(np.asarray(fit_mesh[0]),np.asarray(fit_mesh[1])) if fit_mesh is not None else (v,triangles)
@@ -295,7 +317,11 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             retry=fit(photo,photo_dims,alignment or {},np.column_stack([v@right,v@cam,v@up]),triangles,**limits)
             if retry['accepted']:pose=dict(retry,fittedOn='squared-shape')
         if pose['accepted']:
-            camera=to_world(pose['camera'],cam,right);pose['camera']=camera
+            camera=to_world(pose['camera'],cam,right)
+            if register and field is not None and high is not None:
+                import photo_registration as PR
+                camera,pose['innerLines']=PR.refine(photo,camera,lambda c,shape:PR.rendered(v,triangles,c,shape,colour_near,high),not texture_only)
+            pose['camera']=camera
             screen,depth=project(v,camera);px,py=screen.T
         else:camera=None
         marks={k:row[k] for k in ('textureOnly','mirrored') if k in row}

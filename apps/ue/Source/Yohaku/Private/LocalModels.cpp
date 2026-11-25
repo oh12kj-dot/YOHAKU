@@ -1167,16 +1167,25 @@ struct FMeshScanner
         }
     }
 };
+bool AcceptGlass(const TArray<double> &Glass, const FGeneratedMesh &M, TArray<int32> &Out)
+{
+    for (const double Value : Glass)
+    {
+        if (Value < 0 || Value >= M.Triangles.Num() / 3 || Value != FMath::FloorToDouble(Value) || (Out.Num() && Value <= Out.Last())) return false;
+        Out.Add(int32(Value));
+    }
+    return Out.Num() > 0 && Out.Num() < M.Triangles.Num() / 3;
+}
 bool FastMesh(const TArray<uint8> &Bytes, const FAsset &A, FGeneratedMesh &Out)
 {
     FMeshScanner S{Bytes.GetData(), Bytes.GetData() + Bytes.Num()};
     double Version = 0;
     FString Units;
     TArray<FVector> Vertices, Colors;
-    TArray<double> Triangles;
+    TArray<double> Triangles, Glass;
     TArray<FVector2D> UVs;
     TSet<FString> Keys;
-    bool HasUV = false, HasColors = false;
+    bool HasUV = false, HasColors = false, HasGlass = false;
     if (!S.Eat('{')) return false;
     for (;;)
     {
@@ -1187,15 +1196,17 @@ bool FastMesh(const TArray<uint8> &Bytes, const FAsset &A, FGeneratedMesh &Out)
         else if (Key == TEXT("units")) { if (!S.String(Units)) return false; }
         else if (Key == TEXT("vertices"))
         { if (!S.TupleArray<3>(150000, [&](const double *V) { Vertices.Add(FVector(V[0], V[1], V[2])); })) return false; }
-        else if (Key == TEXT("triangles"))
+        else if (Key == TEXT("triangles") || Key == TEXT("glass"))
         {
+            HasGlass |= Key == TEXT("glass");
+            TArray<double> &List = Key == TEXT("glass") ? Glass : Triangles;
             if (!S.Eat('[')) return false;
             if (!S.Eat(']'))
                 for (;;)
                 {
                     double Index;
-                    if (Triangles.Num() >= 900000 || !S.Number(Index)) return false;
-                    Triangles.Add(Index);
+                    if (List.Num() >= 900000 || !S.Number(Index)) return false;
+                    List.Add(Index);
                     if (S.Eat(']')) break;
                     if (!S.Eat(',')) return false;
                 }
@@ -1212,7 +1223,7 @@ bool FastMesh(const TArray<uint8> &Bytes, const FAsset &A, FGeneratedMesh &Out)
     if (S.P != S.E) return false;
     // Same acceptance rules as the general path.
     const bool V2 = !A.BaseColorFile.IsEmpty();
-    if (Version != (V2 ? 2 : 1) || Keys.Num() != (V2 ? 6 : 4) || Units != TEXT("mm-x-depth-height") ||
+    if (Version != (V2 ? 2 : 1) || (HasGlass && !V2) || Keys.Num() != (V2 ? 6 : 4) + (HasGlass ? 1 : 0) || Units != TEXT("mm-x-depth-height") ||
         !Keys.Contains(TEXT("vertices")) || !Keys.Contains(TEXT("triangles")) || Vertices.Num() < 100 ||
         Vertices.Num() > 150000 || Triangles.Num() < 300 || Triangles.Num() > (V2 ? 150000 : 900000) || Triangles.Num() % 3 ||
         (V2 && (!HasUV || !HasColors)))
@@ -1248,6 +1259,7 @@ bool FastMesh(const TArray<uint8> &Bytes, const FAsset &A, FGeneratedMesh &Out)
             M.Colors.Add(FLinearColor(P.X, P.Y, P.Z, 1));
         }
     }
+    if (HasGlass && !AcceptGlass(Glass, M, M.Glass)) return false;
     Out = MoveTemp(M);
     return true;
 }
@@ -1279,7 +1291,7 @@ bool ReadMeshGeneral(const FAsset &A, FGeneratedMesh &Out, FString &Error)
     FString Units;
     const TArray<TSharedPtr<FJsonValue>> *V = nullptr, *T = nullptr;
     if (!O->TryGetNumberField(TEXT("version"), Version) || Version != (A.BaseColorFile.IsEmpty() ? 1 : 2) ||
-        O->Values.Num() != (Version == 1 ? 4 : 6) || !O->TryGetStringField(TEXT("units"), Units) ||
+        (O->HasField(TEXT("glass")) && Version != 2) || O->Values.Num() != (Version == 1 ? 4 : 6) + (O->HasField(TEXT("glass")) ? 1 : 0) || !O->TryGetStringField(TEXT("units"), Units) ||
         Units != TEXT("mm-x-depth-height") || !O->TryGetArrayField(TEXT("vertices"), V) || V->Num() < 100 ||
         V->Num() > 150000 || !O->TryGetArrayField(TEXT("triangles"), T) || T->Num() < 300 ||
         T->Num() > (Version == 2 ? 150000 : 900000) || T->Num() % 3)
@@ -1331,6 +1343,19 @@ bool ReadMeshGeneral(const FAsset &A, FGeneratedMesh &Out, FString &Error)
             if (!Vec(Value, P) || P.GetMin() < 0 || P.GetMax() > 1)
                 return Fail();
             M.Colors.Add(FLinearColor(P.X, P.Y, P.Z, 1));
+        }
+        if (O->HasField(TEXT("glass")))
+        {
+            const TArray<TSharedPtr<FJsonValue>> *Values = nullptr;
+            TArray<double> Glass;
+            if (!O->TryGetArrayField(TEXT("glass"), Values)) return Fail();
+            for (const auto &Value : *Values)
+            {
+                double Index;
+                if (!Value->TryGetNumber(Index)) return Fail();
+                Glass.Add(Index);
+            }
+            if (!AcceptGlass(Glass, M, M.Glass)) return Fail();
         }
     }
     Out = MoveTemp(M);
@@ -1755,7 +1780,7 @@ bool FYohakuFastMeshTest::RunTest(const FString &)
     Yohaku::FAsset Published; FString Error;
     if (!Yohaku::FLocalModels::Publish(Fixture, Published, Error)) { AddError(Error); return false; }
     auto Same = [](const Yohaku::FGeneratedMesh &X, const Yohaku::FGeneratedMesh &Y) {
-        return X.Vertices == Y.Vertices && X.Triangles == Y.Triangles && X.UVs == Y.UVs && X.Colors == Y.Colors;
+        return X.Vertices == Y.Vertices && X.Triangles == Y.Triangles && X.UVs == Y.UVs && X.Colors == Y.Colors && X.Glass == Y.Glass;
     };
     int32 Compared = 0;
     for (const auto &A : Yohaku::FLocalModels::List(true))
@@ -1778,7 +1803,12 @@ bool FYohakuFastMeshTest::RunTest(const FString &)
         {Text.Replace(TEXT("\"version\":2"), TEXT("\"version\":3")), false},
         {Text.Left(Tri) + TEXT("9999999") + Text.Mid(TriEnd), false}, {Text.Left(Tri) + TEXT("1.5") + Text.Mid(TriEnd), false},
         {Text.Replace(TEXT("{\"version\""), TEXT("{ \"version\"")), true},
-        {Text.Replace(TEXT("mm-x-depth-height"), TEXT("mm-x-depth\\u002dheight")), true}};
+        {Text.Replace(TEXT("mm-x-depth-height"), TEXT("mm-x-depth\\u002dheight")), true},
+        // Glass: ascending triangle numbers of the mesh, never all of it.
+        {Text.LeftChop(1) + TEXT(",\"glass\":[0,2,5]}"), true}, {Text.LeftChop(1) + TEXT(",\"glass\":[]}"), false},
+        {Text.LeftChop(1) + TEXT(",\"glass\":[2,2]}"), false}, {Text.LeftChop(1) + TEXT(",\"glass\":[5,2]}"), false},
+        {Text.LeftChop(1) + TEXT(",\"glass\":[-1]}"), false}, {Text.LeftChop(1) + TEXT(",\"glass\":[1.5]}"), false},
+        {Text.LeftChop(1) + TEXT(",\"glass\":[9999999]}"), false}, {Text.LeftChop(1) + TEXT(",\"glass\":3}"), false}};
     const FString Temp = Root / TEXT("fast-mesh-case.json");
     for (int32 I = 0; I < Cases.Num(); ++I)
     {
@@ -1790,6 +1820,7 @@ bool FYohakuFastMeshTest::RunTest(const FString &)
         const bool FastOk = Yohaku::FastMesh(Bytes, A, Fast), GeneralOk = Yohaku::ReadMeshGeneral(A, General, Error);
         TestEqual(FString::Printf(TEXT("General verdict for case %d"), I), GeneralOk, Cases[I].Value);
         if (FastOk) TestTrue(FString::Printf(TEXT("Fast only accepts what general accepts, case %d"), I), GeneralOk && Same(Fast, General));
+        if (I == 7) TestTrue(TEXT("Glass triangles read by both paths"), FastOk && GeneralOk && Fast.Glass == TArray<int32>{0, 2, 5} && General.Glass == Fast.Glass);
         TestEqual(FString::Printf(TEXT("ReadMesh verdict for case %d"), I), Yohaku::FLocalModels::ReadMesh(A, Whole, Error), Cases[I].Value);
     }
     IFileManager::Get().Delete(*Temp);

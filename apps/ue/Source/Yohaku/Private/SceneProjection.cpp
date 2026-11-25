@@ -160,7 +160,20 @@ bool AYFurnitureActor::BuildGenerated(const Yohaku::FAsset &A, UMaterialInterfac
         UV = M.UVs;
     TArray<FProcMeshTangent> Tangents;
     Yohaku::GeneratedMeshFrames(V, T, UV, N, Tangents);
-    C->CreateMeshSection_LinearColor(0, V, T, N, UV, M.Colors, Tangents, false);
+    // Glass is the same surface drawn with the window material; its triangles keep the frames of the whole mesh.
+    TArray<int32> Solid, Glass;
+    for (int32 I = 0, Next = 0; I < T.Num(); I += 3)
+    {
+        const bool Clear = M.Glass.IsValidIndex(Next) && M.Glass[Next] == I / 3;
+        Next += Clear;
+        (Clear ? Glass : Solid).Append({T[I], T[I + 1], T[I + 2]});
+    }
+    C->CreateMeshSection_LinearColor(0, V, Solid, N, UV, M.Colors, Tangents, false);
+    if (Glass.Num())
+    {
+        C->CreateMeshSection_LinearColor(1, V, Glass, N, UV, M.Colors, Tangents, false);
+        C->SetMaterial(1, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Finishes/M_WindowGlass.M_WindowGlass")));
+    }
     C->SetMaterial(0, Material ? Material
                                : LoadObject<UMaterialInterface>(
                                      nullptr, TEXT("/Game/Finishes/M_GeneratedStudy.M_GeneratedStudy")));
