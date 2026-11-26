@@ -25,7 +25,7 @@ def context(job,profile,photos):
     generation=key(dict(analysis=analysis,candidate=job['candidateId'],seed=job['seed'],models=MODELS_DIGEST,
         reviewedCode={n:digest(here/n) for n in ['reviewed_reconstruction.py','surface_detail.py','upholstery_reconstruction.py','evidenced_surface.py','local_material_generation.py','local_material_client.py','owned_process_group.py','multiview_texture.py','material_synthesis.py']},
         comfyRevision=subprocess.check_output(['git','-C',profile['comfyRoot'],'rev-parse','HEAD'],text=True).strip(),
-        code={name:digest(here/name) for name in ['material_synthesis.py','comfy_runtime.py','segmentation.py','shape_generation.py','surface_colour.py','surface_normals.py','photo_registration.py','glass_surface.py','photo_preparation.py','mesh_photo_camera.py','dimension_fit.py','photo_camera.py','mesh_alignment.py','multiview_reconstruction.py','multiview_texture.py','surface_parts.py','texture_baker.py','reconstruction_recipe.py','local-3d-worker.py']},versions=versions))
+        code={name:digest(here/name) for name in ['material_synthesis.py','comfy_runtime.py','segmentation.py','shape_generation.py','surface_colour.py','surface_normals.py','photo_registration.py','glass_surface.py','invented_openings.py','photo_preparation.py','mesh_photo_camera.py','dimension_fit.py','photo_camera.py','mesh_alignment.py','multiview_reconstruction.py','multiview_texture.py','surface_parts.py','texture_baker.py','reconstruction_recipe.py','local-3d-worker.py']},versions=versions))
     return dict(analysis=analysis,generation=generation)
 
 def write(root,kind,cache_key,payload):

@@ -321,13 +321,53 @@ def rebuild(v,f,timings=None,see_through=False,soft=False):
                     (a,b),_=_log(timings,'remeshAgain',lambda:(wrapped(a.float(),b,WRAP,False),WRAP))
         del gv,gf;a,b=a.float().cpu().numpy(),b.cpu().numpy()
     comfy_runtime.release()
-    rv,rf=_log(timings,'decimate',lambda:fewer_faces(a,b,TARGET_FACES))
+    rv,rf,light=lighter(a,b,timings)
+    report=dict(wrap=list(chosen),pits=pits,areaToBox=round(first/box,2),closerArea=round(ratio,2),**light)
+    return rv,rf,a.astype(np.float64),b,report
+
+def lighter(a,b,timings=None):
+    """(vertices, faces, report) of the light surface the app shows, made from a fine skin."""
+    rv,rf=_log({} if timings is None else timings,'decimate',lambda:fewer_faces(a,b,TARGET_FACES))
     face,area,span=pieces(rv,rf);main=int(np.argmax(area))
     drop=(area<area[main]*CRUMB_AREA)&(span<span[main]*CRUMB_SPAN)
     kept=rf[~drop[face]];used=np.unique(kept);index=np.full(len(rv),-1);index[used]=np.arange(len(used));rv,rf=rv[used],index[kept]
     before=open_edges(rf);rf=close_holes(rv,rf);after=open_edges(rf)
-    report=dict(wrap=list(chosen),pits=pits,areaToBox=round(first/box,2),closerArea=round(ratio,2),faces=len(rf),vertices=len(rv),droppedPieces=int(drop.sum()),pieces=int((~drop).sum()),openEdgesBefore=before[0],openEdges=after[0],nonManifoldEdges=after[1])
-    return rv,rf,a.astype(np.float64),b,report
+    return rv,rf,dict(faces=len(rf),vertices=len(rv),droppedPieces=int(drop.sum()),pieces=int((~drop).sum()),openEdgesBefore=before[0],openEdges=after[0],nonManifoldEdges=after[1])
+
+def without_invented(low_v,low_f,high_v,high_f,field,camera,photo,mm,raw,see_through,timings):
+    """Deep narrow openings the photo does not show, covered (`invented_openings`): (low vertices, faces, high vertices,
+    faces, field, report). `camera` sees the shape in the photo; `mm` is the shape's millimetres per unit; `raw` is the
+    generator's own surface with the wrap that was chosen for it and the quarter turns since: (vertices, faces, wrap, turn).
+    The cover is wrapped together with that surface in the same way, so nothing else changes."""
+    import torch,invented_openings as IO,photo_registration as PR
+    from photo_camera import project
+    from scipy.spatial import cKDTree
+    values=np.asarray(field['values']);tree=cKDTree(np.asarray(field['points'],np.float64));colour=lambda p:values[tree.query(p,workers=-1)[1]][:,:3]
+    draw=lambda c,shape:PR.rendered(low_v,low_f,c,shape,colour,(high_v,high_f))
+    camera,lines=_log(timings,'openingsRegistration',lambda:PR.refine(photo,camera,draw))
+    _,points=draw(camera,photo.shape[:2]);scaled=dict(camera,target=list(np.asarray(camera['target'],float)*mm),distance=float(camera['distance'])*mm)
+    cover,opened,report=IO.invented(points*mm,scaled,photo);report['registration']=dict(applied=bool(lines.get('applied')),after=lines.get('after',lines.get('before')))
+    if not cover.any():return low_v,low_f,high_v,high_f,field,dict(report,applied=False)
+    sheet_v,sheet_f=IO.cover_sheet(cover,opened,IO.depth_view(points*mm,scaled),scaled);sheet_v=sheet_v/mm
+    # What lay inside the covered pits is no longer seen: its colour goes, and the cover takes the colour around it.
+    xy,depth=project(field['points'],camera);px=np.clip(np.rint(xy[:,0]).astype(int),0,cover.shape[1]-1);py=np.clip(np.rint(xy[:,1]).astype(int),0,cover.shape[0]-1)
+    inside=cover[py,px]&(depth*mm>np.nan_to_num(opened[py,px],nan=np.inf)+IO.DEPTH_MM/2);kept=~inside;near=cKDTree(np.asarray(field['points'],np.float64)[kept]).query(sheet_v,workers=-1)[1]
+    original=field;field=dict(field,points=np.vstack([np.asarray(field['points'])[kept],sheet_v]).astype(np.float32),values=np.vstack([values[kept],values[kept][near]]))
+    raw_v,raw_f,wrap,turn=raw;wrap=tuple(wrap);own=rotate(sheet_v,(4-turn)%4)[:,[0,2,1]]
+    with torch.inference_mode():
+        v=torch.cat([raw_v.float(),torch.as_tensor(own,dtype=torch.float32)]).cuda();f=torch.cat([raw_f.long(),torch.as_tensor(np.asarray(sheet_f)+len(raw_v),dtype=torch.long)]).cuda()
+        def skin():
+            a,b=wrapped(v,f,wrap,see_through)
+            # As in rebuild: a wider wrap is followed by one ordinary skin around the closed surface.
+            return wrapped(a.float(),b,WRAP,False) if wrap in WRAP_CLOSER else (a,b)
+        try:a,b=_log(timings,'openingsWrap',skin);a,b=a.double().cpu().numpy(),b.cpu().numpy()
+        except torch.OutOfMemoryError:
+            del v,f;comfy_runtime.release();return low_v,low_f,high_v,high_f,original,dict(report,applied=False,reason='out-of-memory')
+        del v,f
+    comfy_runtime.release()
+    rv,rf,light=lighter(a,b,timings);turned=lambda x,y:(lambda p,q:(rotate(p,turn),q))(*to_editor(x,y))
+    rv,rf=turned(rv,rf);a,b=turned(a,b)
+    return rv,rf,a,b,field,dict(report,applied=True,droppedFieldPoints=int(inside.sum()),**light)
 
 def to_editor(v,f):
     """TRELLIS.2 frame (Y up, front toward +Z) -> editor frame (Z up, front toward +Y, positive volume)."""
@@ -366,6 +406,12 @@ def rotate(v,turn):
     """Rotates so that a camera at azimuth 90*turn (from +Y toward +X) ends up in front (+Y)."""
     c,s=[(1,0),(0,1),(-1,0),(0,-1)][turn%4];v=np.asarray(v)
     return np.column_stack([v[:,0]*c-v[:,1]*s,v[:,0]*s+v[:,1]*c,v[:,2]])
+
+def turned_camera(camera,fitted_on,turn):
+    """A camera fitted to upright(fitted_on), in the frame of rotate(fitted_on, turn)."""
+    low,high=fitted_on.min(0),fitted_on.max(0);offset=np.array([(low[0]+high[0])/2,(low[1]+high[1])/2,low[2]])
+    one=lambda x:rotate(np.asarray(x,float)[None],turn)[0].tolist()
+    return dict(camera,target=one(np.asarray(camera['target'],float)+offset),normal=one(camera['normal']),right=one(camera['right']),up=one(camera['up']))
 
 BACK_GRID=256;BACK_RELIEF=.0025;BACK_JUMP=.06;BACK_RIM=5;BACK_NEAR=4
 BACK_SHARE=.1;BACK_REPEATS=.6;BACK_INNER=.05;BACK_IOU=.03
@@ -477,20 +523,25 @@ def generate(rgba,profile,dims,out,status=lambda text:None,whole_size=True):
         # Between shapes that both match the photo, the one whose back repeats the front least.
         both=best is not None and fits and best[0][0];close=both and abs(score-best[0][-1])<BACK_IOU
         better=best is None or (back.get('share',0)<best_back.get('share',0) if close and best_repeated else rank>best[0])
-        if better:best_back=back;best_repeated=repeated;best_good=good;best=(rank,fine_v,fine_f,field,low_v,low_f,pose,attempt)
+        if better:best_back=back;best_repeated=repeated;best_good=good;best=(rank,fine_v,fine_f,field,low_v,low_f,pose,attempt,(raw_v,raw_f,mesh_report['wrap']))
         corrected=bool((timings.get('proportions') or {}).get('corrected'));again=corrected and off>PROPORTION_LIMIT and residual is None
         residual=None
         if again:
             quarter=turns(pose.get('azimuthDegrees',0.),span,dims);residual=proportion_gap(span,np.asarray(dims,float)[[1,0,2] if quarter%2 else [0,1,2]])
         if best_good and not best_repeated and not again:break
         if attempt+1<ATTEMPTS:status('縦横の比が掲載寸法と合わないため、作り直しています' if again else '背面が正面と同じ形になったため、別の候補を生成しています' if best_good else '脚や底が床に届いていない形になったため、別の候補を生成しています' if not standing else '形が写真と合わないため、別の候補を生成しています')
-    _,fine_v,fine_f,field,low_v,low_f,pose,attempt=best
+    _,fine_v,fine_f,field,low_v,low_f,pose,attempt,raw=best
     high_v,high_f=to_editor(fine_v,fine_f)
-    span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);field=dict(field,points=rotate(field['points'][:,[0,2,1]],turn).astype(np.float32));span=np.ptp(low_v,axis=0)
+    span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);fitted_on=low_v;low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);field=dict(field,points=rotate(field['points'][:,[0,2,1]],turn).astype(np.float32));span=np.ptp(low_v,axis=0)
+    openings=dict(applied=False,reason='no-camera')
+    if pose['accepted'] and pose.get('camera') is not None:
+        status('写真に写っていない穴がないか調べています')
+        mm=float(np.exp(np.median(np.log(np.asarray(dims,float)/np.maximum(span,1e-12)))));timings=tries[attempt]['timings']
+        low_v,low_f,high_v,high_f,field,openings=without_invented(low_v,low_f,high_v,high_f,field,turned_camera(pose['camera'],fitted_on,turn),photo,mm,(*raw,turn),float((field['values'][:,5]<.65).mean())>=SEE_THROUGH,timings)
     ratio=np.log(span/np.asarray(dims,float));ratio-=np.median(ratio)
     panel=dict(applied=False)
     if best_back['copied']:low_v,low_f,high_v,high_f,field,panel=plain_back(low_v,low_f,high_v,high_f,field)
-    report=dict(generator=GENERATOR,plainBack=panel,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,backMayRepeatFront=bool(best_back['copied']) and not panel['applied'],attempts=tries,quarterTurns=turn,
+    report=dict(generator=GENERATOR,plainBack=panel,inventedOpenings=openings,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,backMayRepeatFront=bool(best_back['copied']) and not panel['applied'],attempts=tries,quarterTurns=turn,
         matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),stands=tries[attempt]['standMargin']>=STAND_MARGIN,photoIoU=tries[attempt]['iou'],photoReason=pose['reason'],
         proportionLogDifference=np.round(ratio,3).tolist(),proportionsAgree=bool(np.abs(ratio).max()<=PROPORTION_LIMIT))
     return low_v,low_f,high_v,high_f,field,report
