@@ -10,6 +10,8 @@ SEARCH_THREADS=max(2,min(8,(os.cpu_count() or 4)//2))
 IOU_TOLERANCE_PX=.5
 IOU_FLOOR_MIN=.7
 OUTER_IOU=.93;GAP_SHARE=.003
+TURN_STEP=20.         # degrees: poses whose turns differ less are one basin (the seeds are kept 20 degrees apart)
+ELEVATION_APART=5.;ALTERNATIVES=2
 def iou_floor(mask,base):
     from scipy.ndimage import binary_erosion
     mask=np.asarray(mask,bool);area=int(mask.sum())
@@ -93,6 +95,12 @@ def mask_metrics(predicted,target):
     retention=float(np.mean(~predicted[holes])) if holes.sum()>=max(8,target.sum()*.002) else 1.
     return dict(iou=float(np.sum(predicted&target)/union),meanBoundary=float(np.mean(np.minimum(distances,12))),
                 p95Boundary=float(np.quantile(distances,.95)),openingRetention=retention)
+
+def near_alternatives(verified,turn):
+    """Poses after the chosen first one (`verified[0]`) whose outline is as good and whose turn is in the same basin, but
+    whose elevation differs: a front fits about as well from eye height and from above, and only its inner lines tell."""
+    first=verified[0];rows=[r for r in verified[1:] if turn(r)<turn(first)+TURN_STEP and abs(r[1][1]-first[1][1])>ELEVATION_APART]
+    return sorted(rows,key=lambda r:(-r[0]['iou'],r[0]['meanBoundary']))[:ALTERNATIVES]
 
 def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limit=75,prefer_near=False,accept_outer=False,boundary_limits=(1.5,4)):
     """azimuth_limit 180 searches every side; prefer_near then settles near-equal poses by the smaller turn.
@@ -207,6 +215,8 @@ def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limi
     def world(camera):
         return dict(camera,focal=camera['focal']*original_size/192,center=(np.array(camera['center'])*original_size/192).tolist(),
             target=(np.array(camera['target'])*height).tolist(),distance=camera['distance']*height)
+    near=[world(c) for _,_,c in near_alternatives(verified,turn)] if prefer_near else []
+    if near:report['nearPoses']=near
     rivals=[(pose,c) for other,pose,c in verified[1:] if abs((pose[0]-p[0]+180)%360-180)>20 and other['iou']>=metrics['iou']-.015 and other['meanBoundary']<=metrics['meanBoundary']+.4]
     if rivals and not prefer_near:
         return rejected('ambiguous-photo-alignment',alternatives=[world(camera)]+[world(c) for _,c in rivals],

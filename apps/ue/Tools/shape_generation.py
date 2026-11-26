@@ -348,10 +348,11 @@ def without_invented(low_v,low_f,high_v,high_f,field,camera,photo,mm,raw,see_thr
     _,points=draw(camera,photo.shape[:2]);scaled=dict(camera,target=list(np.asarray(camera['target'],float)*mm),distance=float(camera['distance'])*mm)
     cover,opened,report=IO.invented(points*mm,scaled,photo);report['registration']=dict(applied=bool(lines.get('applied')),after=lines.get('after',lines.get('before')))
     if not cover.any():return low_v,low_f,high_v,high_f,field,dict(report,applied=False)
-    sheet_v,sheet_f=IO.cover_sheet(cover,opened,IO.depth_view(points*mm,scaled),scaled);sheet_v=sheet_v/mm
-    # What lay inside the covered pits is no longer seen: its colour goes, and the cover takes the colour around it.
+    seen=IO.depth_view(points*mm,scaled);sheet_v,sheet_f=IO.cover_sheet(cover,opened,seen,scaled);sheet_v=sheet_v/mm
+    # What lay inside the covered pits (between the cover and the pit's floor, not the far side of the product) is no
+    # longer seen: its colour goes, and the cover takes the colour around it.
     xy,depth=project(field['points'],camera);px=np.clip(np.rint(xy[:,0]).astype(int),0,cover.shape[1]-1);py=np.clip(np.rint(xy[:,1]).astype(int),0,cover.shape[0]-1)
-    inside=cover[py,px]&(depth*mm>np.nan_to_num(opened[py,px],nan=np.inf)+IO.DEPTH_MM/2);kept=~inside;near=cKDTree(np.asarray(field['points'],np.float64)[kept]).query(sheet_v,workers=-1)[1]
+    inside=IO.inside_pits(xy,depth*mm,cover,opened,seen);kept=~inside;near=cKDTree(np.asarray(field['points'],np.float64)[kept]).query(sheet_v,workers=-1)[1]
     original=field;field=dict(field,points=np.vstack([np.asarray(field['points'])[kept],sheet_v]).astype(np.float32),values=np.vstack([values[kept],values[kept][near]]))
     raw_v,raw_f,wrap,turn=raw;wrap=tuple(wrap);own=rotate(sheet_v,(4-turn)%4)[:,[0,2,1]]
     with torch.inference_mode():

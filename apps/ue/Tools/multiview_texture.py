@@ -321,7 +321,14 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             camera=to_world(pose['camera'],cam,right)
             if register and field is not None and high is not None:
                 import photo_registration as PR
-                camera,pose['innerLines']=PR.refine(photo,camera,lambda c,shape:PR.rendered(v,triangles,c,shape,colour_near,high),not texture_only)
+                draw=lambda c,shape:PR.rendered(v,triangles,c,shape,colour_near,high)
+                camera,pose['innerLines']=PR.refine(photo,camera,draw,not texture_only)
+                # A front fits its outline about as well from eye height and from above (NORA: 11 and 22 degrees); the
+                # photo's inner lines decide between such poses.
+                for k,other in enumerate(pose.pop('nearPoses',[])):
+                    found,lines=PR.refine(photo,to_world(other,cam,right),draw,not texture_only);lines['nearPose']=k
+                    pose.setdefault('nearPoseLines',[]).append({key:lines.get(key) for key in ('after','before','outlineAfter','outlineBefore','applied')})
+                    if lines.get('applied') and PR.better_registration(lines,pose['innerLines']):camera,pose['innerLines']=found,lines
             pose['camera']=camera
             screen,depth=project(v,camera);px,py=screen.T
         else:camera=None

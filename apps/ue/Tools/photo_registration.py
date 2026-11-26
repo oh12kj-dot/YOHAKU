@@ -131,6 +131,15 @@ def refine(photo,camera,draw,elsewhere=False):
             result,after=other,found_after;report=dict({k:x for k,x in report.items() if k!='reason'},after=round(found_after,2),outlineAfter=round(found_outline,4),startedFrom=[elevation,far],applied=True)
     return (halved(result,2.) if report['applied'] else camera),report
 
+CLOSER_OUTLINE=.003            # lines about as close: the outline that agrees this much better decides
+def better_registration(found,current):
+    """Whether a registration report (`after`, `outlineAfter`) agrees with the photo better than another: clearly closer
+    lines without a worse outline, or about as close lines with a clearly better outline."""
+    value=lambda r,k:r.get(k+'After',r.get(k+'Before')) if k=='outline' else r.get('after',r.get('before'))
+    a,b,oa,ob=value(found,'lines'),value(current,'lines'),value(found,'outline'),value(current,'outline')
+    if None in (a,b,oa,ob):return False
+    return (a<b*BETTER and oa>=ob-OUTLINE_LOSS) or (a<b/BETTER and oa>ob+CLOSER_OUTLINE)
+
 def _placed(camera,photo,render,elevation,far):
     """The camera's view from another elevation (degrees) and distance (object sizes), the object where the photo has it."""
     points=render(camera)[1];q=points[np.isfinite(points[:,:,0])]
