@@ -719,7 +719,11 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
         l=np.maximum(np.mean(a,axis=-1,keepdims=True),.03)
         return np.concatenate((a/l,np.log(l)*.15),axis=-1)
     region_evidence=[];part_report=None
-    if guide is not None:assignments[valid]=guide['labels'][valid]
+    if guide is not None:
+        assignments[valid]=guide['labels'][valid]
+        import surface_colour as SC
+        size=float(np.max(np.ptp(positions[valid],axis=0)));assignments[valid],strays=SC.one_per_surface(assignments[valid],positions[valid],normals[valid],seen[valid],size,[i for i,m in enumerate(materials) if m['kind'] in ('fabric','leather')])
+        part_report={'strayTexelsSettled':strays}
     elif seen.any():
         distances=np.sum((features(observed[seen])[:,None,:]-features(means)[None,:,:])**2,axis=2)
         # Metal/glass is a strong optical claim (mirror-like). When the colour evidence cannot tell such a

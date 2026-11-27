@@ -150,6 +150,34 @@ def along_grain(field):
         values[who,:3]=out/weight[:,None]
     return dict(field,values=values)
 
+SURFACE_POINTS=250000     # texels standing for the surface when its smooth pieces are found
+SURFACE_REACH=.006        # share of the object's size: neighbours on one smooth surface
+SURFACE_GAP=4.            # nearest texels are neighbours up to this many reaches apart
+SURFACE_TURN=.9           # cos of the largest turn between neighbours of one smooth piece (about 25 degrees)
+SURFACE_MINORITY=.25      # share of a smooth piece below which another material on it is a stray (bleed), not a part
+def one_per_surface(labels,points,normals,keep,size,soft=()):
+    """(labels, texels changed). On a smooth piece of upholstery (its majority label in `soft`: fabric, leather), another
+    material covering only a small share of it is a stray of the colour field: KRUKI's fabric shell had streaks of its legs'
+    wood. A cover has no inlays; a hard panel may (USM's back draws its chrome tube in colour on a flat panel), so only soft
+    pieces are settled. Texels in `keep` (photographed: their colour comes from the photo) are left alone; a separate part
+    (a leg, a rail) meets the cover at a crease and keeps its own material."""
+    from scipy.spatial import cKDTree
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    count=int(labels.max())+1 if len(labels) else 0
+    if count<2 or len(labels)<1000:return labels,0
+    step=max(1,len(labels)//SURFACE_POINTS);p,n=points[::step],normals[::step];reach=SURFACE_REACH*size
+    # The nearest texels, however far the atlas spreads them on a stretched face (a fixed reach cut a sparse side into
+    # crumbs); only a turn of the surface between them separates two pieces.
+    tree=cKDTree(p);d,nb=tree.query(p,k=9,distance_upper_bound=SURFACE_GAP*reach,workers=-1);ok=np.isfinite(d)[:,1:];nb=np.where(ok,nb[:,1:],0)
+    ok&=np.einsum('ij,ikj->ik',n,n[nb])>SURFACE_TURN;row,col=np.nonzero(ok)
+    pieces,piece=connected_components(coo_matrix((np.ones(len(row),np.int8),(row,nb[row,col])),shape=(len(p),)*2),directed=False)
+    _,near=tree.query(points,workers=-1);own=piece[near]
+    votes=np.zeros((pieces,count),np.int64);np.add.at(votes,(own,labels),1);total=votes.sum(1)
+    major=np.argmax(votes,axis=1);share=votes/np.maximum(total[:,None],1)
+    stray=(share[own,labels]<SURFACE_MINORITY)&(labels!=major[own])&~keep&np.isin(major[own],np.asarray(list(soft),int))
+    out=labels.copy();out[stray]=major[own][stray];return out,int(stray.sum())
+
 def photo_labels(labels,positions,valid,project,zbuffer,tolerance,foreground,count):
     """Which material each photo pixel shows, through the registered camera: shares (H,W,count), softened at the borders."""
     from scipy.ndimage import distance_transform_edt,gaussian_filter
