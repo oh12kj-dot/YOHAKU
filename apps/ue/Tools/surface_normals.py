@@ -31,10 +31,23 @@ def frames(v,f,uv):
     c=np.cross(n,t);c*=np.where(np.sum(c*b,axis=1)<0,-1,1)[:,None]
     return n,t,c
 
+def median(image,size,rows=256):
+    """scipy.ndimage.median_filter(image, size) (mode 'reflect'), computed on the GPU: the same values, many times faster
+    on a 4096 map (14 of NORA's 26 s of baking were three CPU median filters)."""
+    import torch
+    image=np.asarray(image,np.float32);h,w=image.shape;r=size//2
+    # 'reflect' in scipy repeats the edge texel (d c b a | a b c d), numpy's 'symmetric'.
+    rows_index=np.pad(np.arange(h),r,mode='symmetric');cols_index=np.pad(np.arange(w),r,mode='symmetric')
+    with torch.inference_mode():
+        x=torch.as_tensor(image).cuda()[torch.as_tensor(rows_index).cuda()][:,torch.as_tensor(cols_index).cuda()];out=torch.empty((h,w),dtype=torch.float32,device=x.device)
+        for y in range(0,h,rows):
+            window=x[y:min(h,y+rows)+2*r].unfold(0,size,1).unfold(1,size,1);out[y:y+window.shape[0]]=window.reshape(window.shape[0],w,-1).median(dim=-1).values
+        result=out.cpu().numpy()
+    return result
+
 def bake(v,f,uv,high_v,high_f,resolution,timings=None):
     """Encoded normal map (H,W,3 in 0..1, row 0 = V 0) and a report. All geometry in the same frame and units."""
     import time,torch,comfy_extras.nodes_mesh_postprocess as MP,comfy.model_management as mm
-    from scipy.ndimage import median_filter
     began=time.perf_counter();size=resolution*BAKE_SCALE
     v=np.asarray(v,np.float32);f=np.asarray(f,np.int64);uv=np.asarray(uv,np.float32)
     n,t,b=frames(v,f,uv)
@@ -47,12 +60,12 @@ def bake(v,f,uv,high_v,high_f,resolution,timings=None):
         hn=MP._compute_vertex_normals(hv,hf)
         image=MP._bake_normal_map(hv,hf,hn,v,np.ascontiguousarray(lf).astype(np.uint32),uv,torch.as_tensor(n,dtype=torch.float32),torch.as_tensor(np.column_stack([t,sign]),dtype=torch.float32),size,cage_distance=CAGE,ignore_backfaces=True)
     del hv,hf,hn;mm.soft_empty_cache()
-    image=np.asarray(image,np.float32);image=np.stack([median_filter(image[...,k],MEDIAN) for k in range(3)],-1)
+    image=np.asarray(image,np.float32);image=np.stack([median(image[...,k],MEDIAN) for k in range(3)],-1)
     image=image.reshape(resolution,BAKE_SCALE,resolution,BAKE_SCALE,3).mean((1,3))
     # Gaps in the generator's surface (between slats) bake as dark dashes: a normal this far over is not relief.
     steep=image[...,2]<STEEP
     if steep.any():
-        wide=np.stack([median_filter(image[...,k],WIDE) for k in range(3)],-1);image[steep]=wide[steep]
+        wide=np.stack([median(image[...,k],WIDE) for k in range(3)],-1);image[steep]=wide[steep]
         steep=image[...,2]<STEEP;image[steep]=[.5,.5,1.]
     vector=image*2-1;vector/=np.maximum(np.linalg.norm(vector,axis=-1,keepdims=True),1e-6)
     report=dict(bakeResolution=size,resolution=resolution,median=MEDIAN,seconds=round(time.perf_counter()-began,1),meanTiltDegrees=round(float(np.degrees(np.arccos(np.clip(vector[...,2],-1,1))).mean()),2))

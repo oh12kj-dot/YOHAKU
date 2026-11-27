@@ -12,6 +12,24 @@ def model_path(profile,role):
     if not path.is_file():raise FileNotFoundError(f'生成モデルのファイルがありません: {path.name}')
     return path
 
+def known_digest(path,profile):
+    """SHA-256 of a large file; an unchanged file (path, size, time) is not hashed again (record in the cache root)."""
+    path=Path(path);stat=path.stat();key=f'{path}|{stat.st_size}|{stat.st_mtime_ns}'
+    record=Path(profile['_cacheRoot'])/'verified-models.json' if profile.get('_cacheRoot') else None
+    known=dict(_verified)
+    if record and record.is_file():
+        try:known.update(json.loads(record.read_text(encoding='utf-8')))
+        except (OSError,ValueError):pass
+    sha=known.get(key)
+    if sha is None:
+        with path.open('rb') as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
+    if key not in _verified:
+        _verified[key]=sha
+        if record:
+            known[key]=sha;record.parent.mkdir(parents=True,exist_ok=True)
+            temp=record.with_suffix('.tmp');temp.write_text(json.dumps(known),encoding='utf-8');temp.replace(record)
+    return sha
+
 def verified_path(profile,role):
     """The model file, with its SHA-256 checked. An unchanged file (path, size, time) is not hashed again."""
     path=model_path(profile,role);stat=path.stat();key=f'{path}|{stat.st_size}|{stat.st_mtime_ns}'

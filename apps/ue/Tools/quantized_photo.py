@@ -41,7 +41,9 @@ def digest(path):
 
 def identity(profile):
     model=Path(profile['photoAnalysisModel']);projector=Path(profile['photoAnalysisProjector']);server=Path(profile['photoAnalysisServer'])
-    hashes=(digest(model),digest(projector))
+    # The 7 GB model is hashed once per file version, as the generators' models are (comfy_runtime.verified_path).
+    from comfy_runtime import known_digest
+    hashes=(known_digest(model,profile),known_digest(projector,profile))
     assert hashes in MODEL_REGISTRY,'写真解析モデルと画像エンコーダーの組み合わせが許可されていません。'
     model_name,revision=MODEL_REGISTRY[hashes]
     lock=json.loads((server.parent/'runtime-lock.json').read_text(encoding='utf-8'))
