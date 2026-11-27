@@ -1,6 +1,8 @@
 """Bounded gallery collection and local visual assessment of real product photographs."""
 from pathlib import Path
-import hashlib,json,re,urllib.request,time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import hashlib,json,math,re,urllib.error,urllib.request,time
 from concurrent.futures import ThreadPoolExecutor
 
 ASSOCIATION_PROMPT=('Compare the REFERENCE PHOTO with the CANDIDATE PHOTO. '
@@ -85,6 +87,72 @@ def download(url,path,product,model_root=''):
     path.write_bytes(data)
     return hashlib.sha256(data).hexdigest()
 
+def retry_after_seconds(headers):
+    value = headers.get('Retry-After', '').strip() if headers else ''
+    if re.fullmatch(r'[0-9]{1,9}', value):
+        return max(1, int(value))
+    try:
+        resume = parsedate_to_datetime(value)
+        if resume.tzinfo is not None:
+            return max(1, math.ceil((resume - datetime.now(timezone.utc)).total_seconds()))
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return None
+
+PHOTO_WAIT_LIMIT=600      # seconds a gallery may wait in all on a site's rate limit before the job stops
+PHOTO_BACKOFF=(10,20,40,60)  # waits (s) when the site names none; 60 after that
+PHOTO_PACE=1.             # seconds between photo requests to a product site, one at a time
+
+def patient_download(url, path, product, model_root, status, budget):
+    """download(), waiting out the site's rate limit (HTTP 429) for as long as it asks, or a growing pause when it does
+    not say, within budget['left'] seconds for the whole gallery. Every photo is needed: quality comes first, so the job
+    stops rather than continuing without some of them."""
+    attempt = 0
+    while True:
+        try:
+            return download(url, path, product, model_root)
+        except urllib.error.HTTPError as error:
+            if error.code != 429:
+                raise
+            delay = retry_after_seconds(error.headers)
+            error.close()
+        if delay is None:
+            delay = PHOTO_BACKOFF[min(attempt, len(PHOTO_BACKOFF)-1)]
+        attempt += 1
+        if delay > budget['left']:
+            raise RuntimeError('商品サイトが写真の取得を一時制限しています（HTTP 429）。すべての写真がそろわないまま作ると品質が下がるため中止しました。数分おいてから再試行してください。') from None
+        budget['left'] -= delay
+        status(f'商品サイトが写真の取得を一時制限しています。{delay}秒待ってから続けます（すべての写真を取得します）')
+        time.sleep(delay)
+
+def gather_photo_files(gallery, selected_url, fetch, workers, out, pace=0.):
+    """Every gallery photo, the selected one first. With `pace` (a product site) one request at a time, `pace` seconds
+    apart, so the site is not asked for a burst of images."""
+    main = next(i for i, entry in enumerate(gallery) if entry['url'] == selected_url)
+    primary = fetch(gallery[main], True)
+    assert primary.get('file'), '選択した仕様の主写真を使用できません。旧仕様・別仕様・接写の写真は代用しません。'
+    rows = {main: primary}
+    seen = {primary['sha256']}
+    total = (out / primary['file']).stat().st_size
+    remaining = [i for i in range(len(gallery)) if i != main]
+    def one(i):
+        if pace and not gallery[i].get('reason'):
+            time.sleep(pace)
+        return fetch(gallery[i], False)
+    workers = 1 if pace else workers
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for offset in range(0, len(remaining), workers):
+            batch = remaining[offset:offset + workers]
+            for i, row in zip(batch, pool.map(one, batch)):
+                if row.get('file'):
+                    total += (out / row['file']).stat().st_size
+                    assert total <= 128*1024*1024, 'Gallery exceeds bounded image budget'
+                    if row['sha256'] in seen:
+                        row['reason'] = 'duplicate-photo'
+                    seen.add(row['sha256'])
+                rows[i] = row
+    return [rows[i] for i in sorted(rows)], primary
+
 def caption_rejection(caption,variant,variants):
     if any(word in caption for word in ['旧仕様','取扱いを終了','取扱い終了','サイズ違い','別サイズ','引出し','引き出し','生地','寸法図','脚を取り外','別売り','オットマン','カウチ']):return 'old-or-other-configuration-or-detail'
     for other in variants:
@@ -136,31 +204,20 @@ def collect(job,profile,out,status):
     selected_url=variant['imageUrl']; assert any(p['url']==selected_url for p in gallery)
     reference_caption=next(p['caption'] for p in gallery if p['url']==selected_url)
     status('登録した写真の撮影方向を確認しています' if str(source.get('productId','')).startswith('own-') else '商品ページの複数写真を取得し、同じ色・仕様と撮影方向を確認しています')
-    photos=[];seen=set();total=0
-    workers=profile.get('photoAnalysisParallel',2)
-    def fetch(entry):
+    workers=profile.get('photoAnalysisParallel',2);budget=dict(left=PHOTO_WAIT_LIMIT)
+    def fetch(entry, is_reference):
         assert set(entry)=={'id','url','caption'} and re.fullmatch('[0-9a-f]{32}',entry['id'])
         reason=caption_rejection(entry['caption'],variant,source['variants']) or configuration_rejection(reference_caption,entry['caption'])
         row=dict(entry,eligible=False,reason=reason)
         if not reason:
             file='input-'+entry['id']+'.bin';path=out/file
-            digest=download(entry['url'],path,source['productId'],profile.get('_modelRoot',''))
+            digest=patient_download(entry['url'],path,source['productId'],profile.get('_modelRoot',''),status,budget)
             with Image.open(path) as image:
                 assert 16<=image.width<=8192 and 16<=image.height<=8192 and image.width*image.height<=16000000
             row.update(file=file,sha256=digest)
         return row
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        # Bound outstanding downloads as well as total retained image bytes.
-        for offset in range(0,len(gallery),workers):
-            for row in pool.map(fetch,gallery[offset:offset+workers]):
-                if row.get('file'):
-                    total+=(out/row['file']).stat().st_size
-                    assert total<=128*1024*1024,'Gallery exceeds bounded image budget'
-                    if row['sha256'] in seen:row['reason']='duplicate-photo'
-                    seen.add(row['sha256'])
-                photos.append(row)
-    primary=next((p for p in photos if p['url']==selected_url and p.get('file')),None)
-    assert primary is not None,'選択した仕様の主写真を使用できません。旧仕様・別仕様・接写の写真は代用しません。'
+    own=str(source.get('productId','')).startswith('own-')
+    photos,primary=gather_photo_files(gallery,selected_url,fetch,workers,out,0. if own else PHOTO_PACE)
     (out/'source-image.bin').write_bytes((out/primary['file']).read_bytes())
     # A close-up can look like matching furniture to a VLM. Independently reject
     # foregrounds cut by multiple image borders before visual association.
@@ -181,6 +238,7 @@ def collect(job,profile,out,status):
             (out/'photo-analysis-timings.json').write_text(json.dumps(dict(seconds=time.perf_counter()-began,cacheHit=True)),encoding='utf-8')
             return cached,choose_photos(cached,selected_url)
     timings['downloadAndCacheSeconds']=time.perf_counter()-began
+    timings['rateLimitWaitSeconds']=PHOTO_WAIT_LIMIT-budget['left']
     from photo_preparation import cutout
     import segmentation
     def photo(path):

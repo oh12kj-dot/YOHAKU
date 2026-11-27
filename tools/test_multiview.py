@@ -1,9 +1,55 @@
 from pathlib import Path
 import unittest,sys,json,hashlib
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from urllib.error import HTTPError
 root=Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'apps/ue/Tools'));sys.path.insert(0,str(root/'local-runtime/triposr_packages'))
-from multiview_photos import safe_photo,caption_rejection,choose_photos,collect,silhouette_measures,finish_color_match,box_overlap
+from multiview_photos import (safe_photo,caption_rejection,choose_photos,collect,silhouette_measures,
+                             finish_color_match,box_overlap,patient_download,gather_photo_files)
 
 class MultiviewContract(unittest.TestCase):
+ def test_rate_limited_photo_waits_until_it_arrives(self):
+  limited=lambda value=None:HTTPError('https://example.com/photo',429,'Too Many Requests',{'Retry-After':value} if value else {},None)
+  for responses, waits in [([limited('60'),'digest'],[60]),([limited(),limited(),limited(),limited(),limited(),'digest'],[10,20,40,60,60]),
+                           ([limited('invalid'),'digest'],[10])]:
+   with self.subTest(waits=waits):
+    progress=[];budget=dict(left=600)
+    with patch('multiview_photos.download',side_effect=responses) as fetch, patch('multiview_photos.time.sleep') as wait:
+     self.assertEqual(patient_download('url',Path('out'),'1','',progress.append,budget),'digest')
+    self.assertEqual(fetch.call_count,len(responses))
+    self.assertEqual([c.args[0] for c in wait.call_args_list],waits)
+    self.assertEqual(budget['left'],600-sum(waits))
+    self.assertIn(f'{waits[0]}秒',progress[0])
+
+ def test_rate_limit_past_the_wait_limit_stops_the_job(self):
+  limited=HTTPError('https://example.com/photo',429,'Too Many Requests',{'Retry-After':'60'},None)
+  with patch('multiview_photos.download',side_effect=[limited]), patch('multiview_photos.time.sleep') as wait:
+   with self.assertRaisesRegex(RuntimeError,'HTTP 429'):
+    patient_download('url',Path('out'),'1','',lambda _:None,dict(left=59))
+  wait.assert_not_called()
+  other=HTTPError('https://example.com/photo',404,'Not Found',{},None)
+  with patch('multiview_photos.download',side_effect=[other]), patch('multiview_photos.time.sleep') as wait:
+   with self.assertRaises(HTTPError):
+    patient_download('url',Path('out'),'1','',lambda _:None,dict(left=600))
+  wait.assert_not_called()
+
+ def test_product_site_gallery_is_fetched_whole_one_at_a_time(self):
+  with TemporaryDirectory() as folder:
+   root=Path(folder)
+   calls=[]
+   gallery=[dict(url=url,reason='') for url in ('a','primary','b','c')]+[dict(url='rejected',reason='caption')]
+   def fetch(entry,is_reference):
+    calls.append(entry['url'])
+    if entry['reason']:return dict(entry)
+    (root/(entry['url']+'.bin')).write_bytes(entry['url'].encode())
+    return dict(entry,file=entry['url']+'.bin',sha256=entry['url'])
+   with patch('multiview_photos.time.sleep') as wait:
+    photos,primary=gather_photo_files(gallery,'primary',fetch,4,root,1.)
+   self.assertEqual(calls,['primary','a','b','c','rejected'])
+   self.assertEqual(wait.call_count,3)
+   self.assertTrue(all(p.get('file') for p in photos[:4]))
+   self.assertEqual(primary['url'],'primary')
+
  def test_gallery_limit_accepts_128_and_rejects_129_before_fetch(self):
   photo=dict(id='0'*32,url='https://static2.flymee.jp/product_images/x-1/a.jpg',caption='')
   variant=dict(id='v',imageUrl=photo['url'],images=[photo]*128)
