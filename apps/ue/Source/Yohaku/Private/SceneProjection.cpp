@@ -228,22 +228,8 @@ bool AYSceneProjection::ResolveBuiltin(const FString &Id, const FString &Hash, Y
 }
 namespace
 {
-// Pendant shade/globe height (mm, top to bottom); the bottom hangs PendantDrop below the ceiling.
-double PendantHeightMm(Yohaku::EPendantStyle S)
-{
-    switch (S)
-    {
-    case Yohaku::EPendantStyle::Dome: return 170;
-    case Yohaku::EPendantStyle::Globe: return 400;
-    case Yohaku::EPendantStyle::Drum: return 250;
-    default: return 230;
-    }
-}
-double PendantHeightMm(const Yohaku::FLight &L)
-{
-    // A globe grows in every direction with its diameter; shades keep their height.
-    return PendantHeightMm(L.PendantStyle) * (L.PendantStyle == Yohaku::EPendantStyle::Globe ? Yohaku::LightDiameterScale(L) : 1.);
-}
+// Pendant shade/globe height (mm, top to bottom): Yohaku::PendantShadeHeight. The bottom hangs LightPendantDrop below the ceiling.
+double PendantHeightMm(const Yohaku::FLight &L) { return Yohaku::PendantShadeHeight(L); }
 // A globe or a fabric drum glows all round (point light); a cone or dome shade throws light down.
 bool PendantOmni(const Yohaku::FLight &L)
 {
@@ -251,7 +237,7 @@ bool PendantOmni(const Yohaku::FLight &L)
 }
 double PendantTopMm(const Yohaku::FLight &L, double Ceiling)
 {
-    return Ceiling + FMath::Min(PendantHeightMm(L) - Yohaku::FLight::PendantDrop, -42.);
+    return Ceiling + FMath::Min(PendantHeightMm(L) - Yohaku::LightPendantDrop(L), -42.);
 }
 // Where the light source sits (mm above the floor).
 double LightEmitMm(const Yohaku::FLight &L, double Ceiling)
@@ -1144,6 +1130,15 @@ void AYSceneProjection::PreviewColumn(const Yohaku::FColumn &C)
         (*M)->SetRelativeLocation({C.X / 10, C.Z / 10, C.Height / 20});
         (*M)->SetRelativeRotation(FRotator(0, -FMath::RadiansToDegrees(C.Yaw), 0));
     }
+}
+bool AYSceneProjection::LightState(const FGuid &Id, FVector &Location, float &Kelvin) const
+{
+    const auto *Fixture = LightFixtures.Find(Id);
+    if (!Fixture || !*Fixture) return false;
+    Location = (*Fixture)->GetRelativeLocation();
+    Kelvin = 0;
+    if (const auto *Actor = CustomLightActors.Find(Id); Actor && *Actor) Kelvin = (*Actor)->GetLightComponent()->Temperature;
+    return true;
 }
 void AYSceneProjection::PreviewLight(const Yohaku::FLight &L)
 {

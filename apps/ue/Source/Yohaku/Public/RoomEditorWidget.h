@@ -26,6 +26,10 @@ class SRoomEditor : public SCompoundWidget
     // Top-centre generation cards, measured so the failure card stacks below them.
     TSharedPtr<class SBox> ProgressCard, ReadyCard, BrowserHost;
     TSharedPtr<class SProductBrowser> Browser;
+    // おすすめ配置 (ADR-044 section 11, 2-2): the rule settings screen scrolls to the rule it was opened for.
+    TSharedPtr<class SScrollBox> ArrangeRulesScroll;
+    TMap<FString, TSharedPtr<class SWidget>> ArrangeRuleRows;
+    EActiveTimerReturnType PollArrangement(double, float);
     int32 Category = 0, BuildTab = 0, FurnitureTab = 0; // FurnitureTab: 0 products/own, 1 generated from words
     bool bCatalogOpen = true, bFloorPalette = true, bShowWarnings = false;
     void ChooseCategory(int32);

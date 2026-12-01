@@ -20,21 +20,33 @@ void AYFurnitureActor::BuildTextFurniture(const Yohaku::FAsset &A)
         {
             Yohaku::FCollisionBox RenderBox = A.Parts[I];
             if (!A.TextParts[I].LocalRenderSize.IsNearlyZero()) RenderBox.Size = A.TextParts[I].LocalRenderSize;
-            Yohaku::FGeneratedMesh M; Yohaku::TextPrimitiveMesh(RenderBox, A.TextParts[I].Shape, M, A.TextParts[I].Rotation);
-            TArray<FVector> V, N; TArray<int32> T;
-            for (auto P : M.Vertices) { V.Add(P / 10); N.Add(FVector::ZeroVector); }
+            const auto &Part = A.TextParts[I];
+            Yohaku::FGeneratedMesh M;
+            TArray<FVector> N;
+            Yohaku::TextPrimitiveMesh(RenderBox, Part.Shape, M, Part.Rotation, &N, Part.Material == TEXT("fabric"));
+            for (auto &P : M.Vertices) P /= 10;
             for (int32 J = 0; J < M.Triangles.Num(); J += 3)
-            {
-                const int32 X = M.Triangles[J], Y = M.Triangles[J+1], Z = M.Triangles[J+2];
-                const auto Normal = FVector::CrossProduct(V[Y]-V[X],V[Z]-V[X]);
-                N[X] += Normal; N[Y] += Normal; N[Z] += Normal; T.Append({X,Z,Y});
-            }
-            for (auto &Normal : N) Normal.Normalize();
-            TArray<FProcMeshTangent> Tangents; Yohaku::GeneratedMeshFrames(V,T,M.UVs,N,Tangents);
+                Swap(M.Triangles[J+1], M.Triangles[J+2]);
+            TArray<FProcMeshTangent> Tangents;
+            Yohaku::GeneratedMeshFrames(M.Vertices, M.Triangles, M.UVs, N, Tangents, true);
             auto *C = NewObject<UProceduralMeshComponent>(this); C->SetupAttachment(RootComponent);
-            C->CreateMeshSection_LinearColor(0,V,T,N,M.UVs,{},Tangents,false);
-            const auto Material = Palette.FindChecked(A.TextParts[I].Material);
-            C->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,*(TEXT("/Game/Finishes/M_")+Material+TEXT(".M_")+Material)));
+            C->CreateMeshSection_LinearColor(0, M.Vertices, M.Triangles, N, M.UVs, {}, Tangents, false);
+            UMaterialInterface *Finish = nullptr;
+            if (Part.Material == TEXT("wood"))
+                Finish = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Finishes/M_TextWood.M_TextWood"));
+            else if (Part.Material == TEXT("fabric"))
+                Finish = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Finishes/M_TextFabric.M_TextFabric"));
+            else if (Part.Material == TEXT("gray") && (Part.Role.Contains(TEXT("metal")) ||
+                     Part.Role == TEXT("door ring") || Part.Role == TEXT("dial") || A.Name.Contains(TEXT("金属")) ||
+                     A.Name.Contains(TEXT("スチール")) || A.Name.Contains(TEXT("ステンレス")) ||
+                     A.Name.Contains(TEXT("steel")) || A.Name.Contains(TEXT("metal"))))
+                Finish = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Finishes/M_MatteSilver.M_MatteSilver"));
+            if (!Finish)
+            {
+                const auto Material = Palette.FindChecked(Part.Material);
+                Finish = LoadObject<UMaterialInterface>(nullptr, *(TEXT("/Game/Finishes/M_") + Material + TEXT(".M_") + Material));
+            }
+            C->SetMaterial(0, Finish);
             C->SetCollisionEnabled(ECollisionEnabled::NoCollision); C->RegisterComponent(); Parts.Add(C);
         }
         PickBounds->SetBoxExtent(A.Size / 20); PickBounds->SetRelativeLocation({0,0,A.Size.Z / 20});

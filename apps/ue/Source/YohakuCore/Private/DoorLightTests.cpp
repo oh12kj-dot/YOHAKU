@@ -105,6 +105,44 @@ bool FYohakuDoorAndLightTypes::RunTest(const FString &)
         TestFalse(TEXT("Switch without lights reports"), Empty.Commit(Toggle, E));
     }
 
+    // v13: the length of a pendant. A layout without one stays on the older format; one with it carries the key in every light.
+    {
+        FDocument S = D;
+        FEdit Len;
+        Len.Type = EEditType::Light;
+        Len.Light = *S.Get().Lights.FindByPredicate([](const FLight &L) { return L.bPendant; });
+        TestEqual(TEXT("Pendants start with the standard length"), LightPendantDrop(Len.Light), FLight::PendantDrop);
+        Len.Light.PendantDropMm = 1000;
+        TestTrue(TEXT("Pendant length edited"), S.Commit(Len, E) && LightPendantDrop(S.Get().Lights[1]) == 1000);
+        const FString Saved = Encode(S.Get());
+        FScene Back;
+        TestTrue(TEXT("Saved as version 13 with the length"), Saved.Contains(TEXT("\"version\": 13")) && Saved.Contains(TEXT("pendantDropMm")));
+        TestTrue(TEXT("Version 13 round trip"), Decode(Saved, Back, E) && Back == S.Get() && Back.Lights[1].PendantDropMm == 1000);
+        TestFalse(TEXT("The pendant length is part of the comparison"), Back == D.Get());
+        for (const double Bad : {100., 299., 1801., 2600., -50.})
+        {
+            Len.Light.PendantDropMm = Bad;
+            TestFalse(*FString::Printf(TEXT("Pendant length %.0f is refused"), Bad), S.Commit(Len, E));
+        }
+        FEdit OnCone = Len;
+        OnCone.Light = S.Get().Lights[0]; // a ceiling light that is not a pendant
+        OnCone.Light.PendantDropMm = 800;
+        TestFalse(TEXT("Only a pendant has a length"), S.Commit(OnCone, E));
+        // a version 12 layout has no such key and reads as the standard length (the look it always had)
+        TSharedPtr<FJsonObject> V12;
+        FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Saved), V12);
+        V12->SetNumberField(TEXT("version"), 12);
+        for (const auto &V : V12->GetArrayField(TEXT("lights"))) V->AsObject()->RemoveField(TEXT("pendantDropMm"));
+        FString V12Json;
+        FJsonSerializer::Serialize(V12.ToSharedRef(), TJsonWriterFactory<>::Create(&V12Json));
+        TestTrue(TEXT("Version 12 loads with the standard pendant length"), Decode(V12Json, Back, E) && Back.Lights.Num() == 2 && Back.Lights[1].PendantDropMm == 0 &&
+                                                                              LightPendantDrop(Back.Lights[1]) == FLight::PendantDrop);
+        TestFalse(TEXT("Version 13 without the key is refused"), Decode(V12Json.Replace(TEXT("\"version\": 12"), TEXT("\"version\": 13")), Back, E));
+        TestFalse(TEXT("Version 12 with the key is refused"), Decode(Saved.Replace(TEXT("\"version\": 13"), TEXT("\"version\": 12")), Back, E));
+        // the layouts of older versions (no priceYen / lock either) still load: reuse the v10 form of the unchanged document
+        TestTrue(TEXT("A layout without any pendant length is still version 10"), Encode(D.Get()).Contains(TEXT("\"version\": 10")) && !Encode(D.Get()).Contains(TEXT("pendantDropMm")));
+    }
+
     // A layout saved before these fields existed: hinged doors, lights on, room-wide light off.
     TSharedPtr<FJsonObject> Old;
     FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Encode(D.Get())), Old);

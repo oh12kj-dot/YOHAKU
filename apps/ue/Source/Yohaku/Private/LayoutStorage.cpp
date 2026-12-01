@@ -2,6 +2,7 @@
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
 #include "HAL/FileManager.h"
+#include "HAL/CriticalSection.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -33,7 +34,15 @@ bool ValidId(const FString &Id)
 FString FileOf(const FString &Id) { return FLayoutStorage::Folder() / Id + Suffix; }
 FString IndexPath() { return FLayoutStorage::Folder() / TEXT("saves.json"); }
 
-bool WriteAtomic(const FString &Dest, const FString &Text, FString &Error)
+FString LayoutLockName()
+{
+    FString Folder = FPaths::ConvertRelativePathToFull(FLayoutStorage::Folder());
+    FPaths::NormalizeDirectoryName(Folder);
+    FPaths::CollapseRelativeDirectories(Folder);
+    return FString::Printf(TEXT("Yohaku.Layouts.%08x"), GetTypeHash(Folder.ToLower()));
+}
+
+bool WriteAtomic(const FString &Dest, const FString &Text, FString &Error, bool bReplace = true)
 {
     const FString Temp = Dest + TEXT(".") + FGuid::NewGuid().ToString() + TEXT(".tmp");
     IFileManager::Get().MakeDirectory(*FPaths::GetPath(Dest), true);
@@ -44,9 +53,9 @@ bool WriteAtomic(const FString &Dest, const FString &Text, FString &Error)
     }
     bool Ok = false;
 #if PLATFORM_WINDOWS
-    Ok = ::MoveFileExW(*Temp, *Dest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    Ok = ::MoveFileExW(*Temp, *Dest, (bReplace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH) != 0;
 #else
-    Ok = IFileManager::Get().Move(*Dest, *Temp, true, true) == COPY_OK;
+    Ok = IFileManager::Get().Move(*Dest, *Temp, bReplace, true) == COPY_OK;
 #endif
     if (!Ok)
     {
@@ -212,18 +221,45 @@ FString FLayoutStorage::NextName()
     }
 }
 
-bool FLayoutStorage::Save(const FString &Json, FString &Error)
+bool FLayoutStorage::WithWriteLock(TFunctionRef<bool(FString &)> Operation, FString &Error)
 {
-    FIndex Index = ReadIndex();
-    const bool Known = Find(Index, Index.Active) != nullptr;
-    if (!WriteAtomic(FileOf(Index.Active), Json, Error)) return false;
-    // First save on a new PC: record the first layout's name. Failure here loses only the name, so the save stands.
-    if (!Known)
-    {
-        FString Ignored;
-        WriteIndex(ReadIndex(), Ignored);
-    }
-    return true;
+    const FSystemWideCriticalSection Lock(LayoutLockName(), FTimespan::FromSeconds(1));
+    if (!Lock.IsValid()) { Error = TEXT("別のウィンドウでレイアウトを処理しています"); return false; }
+    return Operation(Error);
+}
+bool FLayoutStorage::Save(const FString &Json, FString &Error, const FString &ExpectedActiveId,
+                          const TOptional<FString> *ExpectedContents, TFunction<bool(FString &)> Validate)
+{
+    return WithWriteLock([&](FString &Failure) {
+        FIndex Index = ReadIndex();
+        const FString Id = ExpectedActiveId.IsEmpty() ? Index.Active : ExpectedActiveId;
+        if (!ValidId(Id) || (!Find(Index, Id) && Id != FirstId))
+        {
+            Failure = TEXT("編集しているレイアウトが見つかりません");
+            return false;
+        }
+        if (ExpectedContents && ExpectedContents->IsSet())
+        {
+            FString Current;
+            if (!LoadId(Id, Current, Failure) || Current != ExpectedContents->GetValue())
+            {
+                Failure = TEXT("保存先の内容が変わりました。元の保存データを保護するため上書きできません");
+                return false;
+            }
+        }
+        if (Validate && !Validate(Failure)) return false;
+        if (FTCHARToUTF8(*Json).Length() > 4 * 1024 * 1024)
+        { Failure = TEXT("レイアウトが保存上限の4 MiBを超えています"); return false; }
+        const bool Known = Find(Index, Id) != nullptr;
+        if (!WriteAtomic(FileOf(Id), Json, Failure, !ExpectedContents || ExpectedContents->IsSet())) return false;
+        if (!Known)
+        {
+            FString Ignored;
+            WriteIndex(ReadIndex(), Ignored);
+        }
+        Failure.Reset();
+        return true;
+    }, Error);
 }
 bool FLayoutStorage::LoadId(const FString &Id, FString &Json, FString &Error)
 {
@@ -236,10 +272,16 @@ bool FLayoutStorage::LoadId(const FString &Id, FString &Json, FString &Error)
     }
     return true;
 }
+bool FLayoutStorage::Exists(const FString &Id)
+{
+    return ValidId(Id) && IFileManager::Get().FileExists(*FileOf(Id));
+}
 bool FLayoutStorage::Load(FString &Json, FString &Error) { return LoadId(ActiveId(), Json, Error); }
 
 bool FLayoutStorage::SetActive(const FString &Id, FString &Error)
 {
+    const FSystemWideCriticalSection Lock(LayoutLockName(), FTimespan::FromSeconds(1));
+    if (!Lock.IsValid()) { Error = TEXT("別のウィンドウでレイアウトを処理しています"); return false; }
     FIndex Index = ReadIndex();
     if (!Find(Index, Id))
     {
@@ -249,19 +291,33 @@ bool FLayoutStorage::SetActive(const FString &Id, FString &Error)
     Index.Active = Id;
     return WriteIndex(Index, Error);
 }
-bool FLayoutStorage::Create(const FString &Name, const FString &Json, FString &OutId, FString &Error)
+bool FLayoutStorage::Create(const FString &Name, const FString &Json, FString &OutId, FString &Error,
+                            bool bOpen, TFunction<bool(FString &)> Validate)
 {
     if (!ValidName(Name, Error)) return false;
+    const FSystemWideCriticalSection Lock(LayoutLockName(), FTimespan::FromSeconds(1));
+    if (!Lock.IsValid()) { Error = TEXT("別のウィンドウでレイアウトを処理しています"); return false; }
     FIndex Index = ReadIndex();
     if (NameTaken(Index, Name, FString()))
     {
         Error = TEXT("同じ名前のレイアウトがあります");
         return false;
     }
+    if (Validate && !Validate(Error)) return false;
+    if (FTCHARToUTF8(*Json).Length() > 4 * 1024 * 1024)
+    { Error = TEXT("レイアウトが保存上限の4 MiBを超えています"); return false; }
     const FString Id = FGuid::NewGuid().ToString(EGuidFormats::Digits).ToLower();
-    if (!WriteAtomic(FileOf(Id), Json, Error)) return false;
+    if (!WriteAtomic(FileOf(Id), Json, Error, false)) return false;
+    FString ReadBack;
+    if (!LoadId(Id, ReadBack, Error) || ReadBack != Json)
+    {
+        IFileManager::Get().Delete(*FileOf(Id));
+        Error = TEXT("新しいレイアウトの保存内容を読み戻せません");
+        return false;
+    }
     Index = ReadIndex();
     if (FLayoutSave *S = Find(Index, Id)) S->Name = Name;
+    if (bOpen) Index.Active = Id;
     if (!WriteIndex(Index, Error))
     {
         IFileManager::Get().Delete(*FileOf(Id));
@@ -273,6 +329,8 @@ bool FLayoutStorage::Create(const FString &Name, const FString &Json, FString &O
 bool FLayoutStorage::Rename(const FString &Id, const FString &Name, FString &Error)
 {
     if (!ValidName(Name, Error)) return false;
+    const FSystemWideCriticalSection Lock(LayoutLockName(), FTimespan::FromSeconds(1));
+    if (!Lock.IsValid()) { Error = TEXT("別のウィンドウでレイアウトを処理しています"); return false; }
     FIndex Index = ReadIndex();
     FLayoutSave *S = Find(Index, Id);
     if (!S)
@@ -290,6 +348,8 @@ bool FLayoutStorage::Rename(const FString &Id, const FString &Name, FString &Err
 }
 bool FLayoutStorage::Remove(const FString &Id, FString &Error)
 {
+    const FSystemWideCriticalSection Lock(LayoutLockName(), FTimespan::FromSeconds(1));
+    if (!Lock.IsValid()) { Error = TEXT("別のウィンドウでレイアウトを処理しています"); return false; }
     FIndex Index = ReadIndex();
     if (!Find(Index, Id))
     {

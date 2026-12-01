@@ -157,14 +157,20 @@ void SProductBrowser::Import()
     }
     bReading = true;
     Status = TEXT("商品ページを読み取っています…");
+    const FString RequestedUrl = CurrentUrl;
     const TWeakPtr<SWidget> Weak = AsShared();
-    Browser->GetSource([Weak, this, Canonical](const FString &Source) {
-        AsyncTask(ENamedThreads::GameThread, [Weak, this, Canonical, Source]() {
+    Browser->GetSource([Weak, this, Canonical, RequestedUrl](const FString &Source) {
+        AsyncTask(ENamedThreads::GameThread, [Weak, this, Canonical, RequestedUrl, Source]() {
             if (!Weak.IsValid())
                 return;
             bReading = false;
+            if (CurrentUrl != RequestedUrl)
+            {
+                Status = TEXT("表示する仕様が変わりました。もう一度この商品を追加してください。");
+                return;
+            }
             FString Message;
-            if (!Research->ImportPage(Canonical, Source, Message))
+            if (!Research->ImportPage(RequestedUrl, Source, Message))
             {
                 Status = Message;
                 YohakuLog::Write(TEXT("browser"), TEXT("商品を追加できません（unico）: ") + Canonical + TEXT("\n") + Message);

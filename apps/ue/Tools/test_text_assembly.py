@@ -18,11 +18,18 @@ class AssemblyTests(unittest.TestCase):
         self.assertEqual(dimensions("width 80cm"),{0:800})
         for name in ("chair", "sofa", "round table"):
             parts=assemble(name,"",[])
-            top=next(p for p in parts if p["role"] in ("seat","top"))
+            support = "upholstered base" if name == "sofa" else "underside frame" if name == "round table" else "seat"
+            top=next(p for p in parts if p["role"] == support)
             for leg in (p for p in parts if p["role"]=="leg"):
                 self.assertGreater(leg["center"][2]+leg["size"][2]/2, top["center"][2]-top["size"][2]/2)
                 self.assertLess(abs(leg["center"][0]-.5),.41)
                 self.assertLess(abs(leg["center"][1]-.5),.41)
+        sofa = assemble("3人掛けの布張りソファ", "", None)
+        self.assertEqual(sum(p["role"] == "back" for p in sofa), 3)
+        seat = next(p for p in sofa if p["role"] == "seat")
+        base = next(p for p in sofa if p["role"] == "upholstered base")
+        self.assertGreater(base["center"][2] + base["size"][2] / 2, seat["center"][2] - seat["size"][2] / 2)
+        self.assertTrue(any(p["role"] == "apron" for p in assemble("木のテーブル", "", None)))
     def test_explicit_material_and_structure(self):
         chair=assemble("金属の椅子", "", [])
         self.assertTrue(all(p["material"]=="gray" for p in chair))

@@ -596,6 +596,58 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         }
         break;
     }
+    case EEditType::ArrangeFurniture: {
+        // One edit for a whole recommended arrangement (ADR-044 section 11, 2-1). Position, facing and room change; the
+        // height an item stands at does not (a stacked item moves together with its base, so its support is kept).
+        if (E.FurniturePoses.IsEmpty() || E.FurniturePoses.Num() > After.Items.Num())
+            return Fail(TEXT("配置する家具を1点以上指定してください"));
+        TSet<FGuid> Seen;
+        for (const FItem &Pose : E.FurniturePoses)
+        {
+            FItem *Item = After.Items.FindByPredicate([&](const FItem &I) { return I.Id == Pose.Id; });
+            const FRoom *Room = After.Room(Pose.RoomId);
+            if (!Item || Seen.Contains(Pose.Id) || !Room)
+                return Fail(TEXT("配置する家具または部屋が見つかりません"));
+            if (!FMath::IsFinite(Pose.X) || !FMath::IsFinite(Pose.Z) || !FMath::IsFinite(Pose.Yaw))
+                return Fail(TEXT("配置の値が不正です"));
+            if (Item->bPositionLocked && (Item->X != Pose.X || Item->Z != Pose.Z || Item->Yaw != Pose.Yaw || Item->RoomId != Pose.RoomId))
+                return Fail(TEXT("移動するには家具の配置ロックを解除してください"));
+            FItem Moved = *Item;
+            Moved.X = Pose.X;
+            Moved.Z = Pose.Z;
+            Moved.Yaw = Pose.Yaw;
+            Moved.RoomId = Pose.RoomId;
+            if (!ContainsFootprint(*Room, Footprint(Moved, *After.Asset(Item->AssetId))))
+                return Fail(TEXT("選択したすべての家具が部屋に収まる位置を選んでください"));
+            Seen.Add(Pose.Id);
+            *Item = Moved;
+        }
+        // Section 12: lights. An existing light may only change position, colour temperature and pendant length; at most one
+        // new (non-switch) light may be added. Ranges and the room are checked by Validate() below.
+        int32 Added = 0;
+        TSet<FGuid> SeenLights;
+        for (const FLight &Pose : E.LightPoses)
+        {
+            if (SeenLights.Contains(Pose.Id)) return Fail(TEXT("同じ照明が複数指定されています"));
+            SeenLights.Add(Pose.Id);
+            FLight *Existing = After.Lights.FindByPredicate([&](const FLight &L) { return L.Id == Pose.Id; });
+            if (!Existing)
+            {
+                if (Pose.bSwitch || ++Added > 1) return Fail(TEXT("追加できる照明は1つまでです"));
+                After.Lights.Add(Pose);
+                continue;
+            }
+            FLight Expected = *Existing;
+            Expected.X = Pose.X;
+            Expected.Z = Pose.Z;
+            Expected.Temperature = Pose.Temperature;
+            Expected.PendantDropMm = Pose.PendantDropMm;
+            if (Existing->bSwitch || !(Expected == Pose) || (!Existing->bPendant && Pose.PendantDropMm != Existing->PendantDropMm))
+                return Fail(TEXT("照明は位置・色温度・吊り下げの長さだけ変えられます"));
+            *Existing = Pose;
+        }
+        break;
+    }
     case EEditType::TogglePositionLock:
         if (At != INDEX_NONE)
             After.Items[At].bPositionLocked = !After.Items[At].bPositionLocked;
@@ -748,11 +800,15 @@ bool FDocument::ReplaceLoaded(const FString &Json, FString &Error)
     FScene Next;
     if (!ReadLayout(Json, Next, Error))
         return false;
-    Scene = MoveTemp(Next);
+    ApplyLoaded(MoveTemp(Next));
+    return true;
+}
+void FDocument::ApplyLoaded(FScene &&ValidatedScene)
+{
+    Scene = MoveTemp(ValidatedScene);
     Past.Reset();
     Future.Reset();
     MarkSaved();
-    return true;
 }
 bool FDocument::ReadLayout(const FString &Json, FScene &Out, FString &Error) const
 {

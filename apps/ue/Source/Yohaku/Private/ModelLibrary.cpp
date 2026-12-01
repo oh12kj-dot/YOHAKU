@@ -5,18 +5,9 @@
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
 #include "Misc/SecureHash.h"
-#include "Internationalization/Regex.h"
 #include "Windows/WindowsHWrapper.h"
 namespace Yohaku
 {
-namespace
-{
-bool ValidId(const FString &Id)
-{
-    FRegexMatcher M(FRegexPattern(TEXT("^study-(hy3d|triposr|analytic|mv)-[0-9a-f]{32}$")), Id);
-    return M.FindNext() && M.GetMatchBeginning() == 0 && M.GetMatchEnding() == Id.Len();
-}
-}
 TArray<FModelProduct> GroupModelLibrary(const TArray<FAsset> &Assets)
 {
     TArray<FModelProduct> Groups;
@@ -56,7 +47,7 @@ bool FLocalModels::ReadHidden(TSet<FString> &Ids, FString &Error)
     if (Ok) for (const auto &Row : *Rows)
     {
         FString Id;
-        if (!Row || !Row->TryGetString(Id) || !ValidId(Id) || Ids.Contains(Id)) { Ok = false; break; }
+        if (!Row || !Row->TryGetString(Id) || !IsGeneratedModelFileId(Id) || Ids.Contains(Id)) { Ok = false; break; }
         Ids.Add(Id);
     }
     if (!Ok) { Error = TEXT("家具一覧の管理情報を読めません。既存のモデルと配置は保持しています。"); return false; }
@@ -73,7 +64,7 @@ bool FLocalModels::SetLibraryHidden(const TArray<FString> &Ids, bool Hidden, FSt
     bool Ok = ReadHidden(Saved, Error);
     if (Ok) for (const auto &Id : Ids)
     {
-        if (!ValidId(Id)) { Error = TEXT("家具IDが不正です"); Ok = false; break; }
+        if (!IsGeneratedModelFileId(Id)) { Error = TEXT("家具IDが不正です"); Ok = false; break; }
         if (Hidden) Saved.Add(Id); else Saved.Remove(Id);
     }
     if (Saved.Num() > 10000) { Error = TEXT("家具一覧の管理上限を超えました"); Ok = false; }

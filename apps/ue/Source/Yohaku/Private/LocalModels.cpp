@@ -1,4 +1,6 @@
-﻿#include "LocalModels.h"
+#include "LocalModels.h"
+#include "DesktopIntegration.h"
+#include "GenerationJobStorage.h"
 #include "DimensionFitValidation.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
@@ -29,6 +31,10 @@ bool Hash(const FString &S)
 bool AssetId(const FString &S)
 {
     return Match(S, TEXT("^study-(hy3d|triposr|analytic|mv)-[0-9a-f]{32}$"));
+}
+FString BundledDeletionRecord(const FString &Id)
+{
+    return FLocalModels::Root() / (Id + TEXT(".recycled"));
 }
 bool PortoRecipe(const FProductSource &P, const FProductVariant &V)
 {
@@ -646,6 +652,222 @@ bool MultiviewInputs(const FString &Directory, const TSharedPtr<FJsonObject> &O,
     }
     return true;
 }
+FString PhotoUseSummary(const FProductVariant &Variant, const FJsonObject &Recipe, const FJsonObject &Quality,
+                        const FString &Directory, const FString &ImageHash, FAsset &Asset)
+{
+    const TArray<TSharedPtr<FJsonValue>> *Rows = nullptr;
+    if (!Recipe.TryGetArrayField(TEXT("photos"), Rows) || Rows->IsEmpty() || Rows->Num() > 128)
+        return {};
+    struct FPhotoUse
+    {
+        FString Reason, Shape, Thumbnail, ThumbnailHash, Comparison, ComparisonHash;
+        bool bComparisonAligned = false;
+        bool bFetched = false, bProjected = false, bCamera = false, bMaterial = false;
+        bool bAligned = false, bApproximate = false;
+    };
+    TMap<FString, FPhotoUse> Photos;
+    for (const auto &Value : *Rows)
+    {
+        const TSharedPtr<FJsonObject> *Row;
+        FString Id, File;
+        if (!Value || !Value->TryGetObject(Row) || !(*Row)->TryGetStringField(TEXT("id"), Id) ||
+            !Variant.Images.ContainsByPredicate([&](const FProductImage &Image) { return Image.Id == Id; }))
+            continue;
+        auto &Photo = Photos.FindOrAdd(Id);
+        (*Row)->TryGetStringField(TEXT("reason"), Photo.Reason);
+        Photo.bFetched = (*Row)->TryGetStringField(TEXT("file"), File) && !File.IsEmpty();
+        const TSharedPtr<FJsonObject> *Assessment;
+        bool bMatches;
+        if ((*Row)->TryGetObjectField(TEXT("assessment"), Assessment))
+        {
+            if ((*Assessment)->TryGetBoolField(TEXT("same_finish"), bMatches) && !bMatches)
+                Photo.Reason = TEXT("different-overall-colour");
+            else if ((*Assessment)->TryGetBoolField(TEXT("whole_object"), bMatches) && !bMatches)
+                Photo.Reason = TEXT("visual-association-or-whole-object-unresolved");
+        }
+    }
+    if (!Recipe.HasField(TEXT("surfaceRebuild")) && Recipe.TryGetArrayField(TEXT("geometryInputIds"), Rows))
+        for (const auto &Value : *Rows)
+        {
+            FString Id;
+            if (Value && Value->TryGetString(Id))
+                if (auto *Photo = Photos.Find(Id))
+                    Photo->Shape = TEXT("形状");
+        }
+    if (Quality.TryGetArrayField(TEXT("photoThumbnails"), Rows) && Rows->Num() <= 128)
+        for (const auto &Value : *Rows)
+        {
+            const TSharedPtr<FJsonObject> *Row;
+            FString Id, Digest;
+            if (!Value || !Value->TryGetObject(Row) || !(*Row)->TryGetStringField(TEXT("id"), Id) ||
+                !(*Row)->TryGetStringField(TEXT("sha256"), Digest) || !Match(Id, TEXT("^[0-9a-f]{32}$")) || !Hash(Digest))
+                continue;
+            auto *Photo = Photos.Find(Id);
+            if (!Photo || !Photo->bFetched) continue;
+            const FString Path = Directory / (TEXT("review-") + Id + TEXT(".jpg"));
+            if (DigestMatches(Path, 64 * 1024, Digest))
+            {
+                Photo->Thumbnail = Path;
+                Photo->ThumbnailHash = Digest;
+            }
+        }
+    if (Quality.TryGetArrayField(TEXT("photoComparisons"), Rows) && Rows->Num() <= 128)
+        for (const auto &Value : *Rows)
+        {
+            const TSharedPtr<FJsonObject> *Row;
+            FString Id, Digest;
+            bool bAligned = false;
+            if (!Value || !Value->TryGetObject(Row) || !(*Row)->TryGetStringField(TEXT("id"), Id) ||
+                !(*Row)->TryGetStringField(TEXT("sha256"), Digest) || !Match(Id, TEXT("^[0-9a-f]{32}$")) || !Hash(Digest) ||
+                !(*Row)->TryGetBoolField(TEXT("aligned"), bAligned)) continue;
+            auto *Photo = Photos.Find(Id);
+            if (!Photo || !Photo->bFetched) continue;
+            const FString Path = Directory / (TEXT("compare-") + Id + TEXT(".jpg"));
+            if (!DigestMatches(Path, 256 * 1024, Digest)) continue;
+            Photo->Comparison = Path;
+            Photo->ComparisonHash = Digest;
+            Photo->bComparisonAligned = bAligned;
+        }
+    if (Quality.TryGetArrayField(TEXT("modelViews"), Rows) && Rows->Num() <= 3)
+    {
+        TSet<FString> SeenViews;
+        for (const auto &Value : *Rows)
+        {
+            const TSharedPtr<FJsonObject> *Row;
+            FString View, Digest;
+            if (!Value || !Value->TryGetObject(Row) || !(*Row)->TryGetStringField(TEXT("view"), View) ||
+                !(*Row)->TryGetStringField(TEXT("sha256"), Digest) || !Hash(Digest) || SeenViews.Contains(View)) continue;
+            const TCHAR *Label = View == TEXT("front") ? TEXT("正面") : View == TEXT("right") ? TEXT("右側面") :
+                                 View == TEXT("back") ? TEXT("背面") : nullptr;
+            if (!Label) continue;
+            const FString Path = Directory / (TEXT("view-") + View + TEXT(".jpg"));
+            if (!DigestMatches(Path, 256 * 1024, Digest)) continue;
+            SeenViews.Add(View);
+            Asset.PhotoUseRows.Add({Label, FString(), FString(), FString(), Path, Digest, false});
+        }
+    }
+    const TSharedPtr<FJsonObject> *Appearance;
+    double Total = 0, Aligned = 0;
+    bool bProjectionRecorded = false;
+    if (Quality.TryGetObjectField(TEXT("appearance"), Appearance))
+    {
+        for (const TCHAR *Key : {TEXT("contributions"), TEXT("extraContributions"), TEXT("cameras")})
+            if ((*Appearance)->TryGetArrayField(Key, Rows))
+                for (const auto &Value : *Rows)
+                {
+                    const TSharedPtr<FJsonObject> *Row;
+                    FString Id;
+                    if (!Value || !Value->TryGetObject(Row) || !(*Row)->TryGetStringField(TEXT("id"), Id))
+                        continue;
+                    auto *Photo = Photos.Find(Id);
+                    if (!Photo) continue;
+                    double Texels;
+                    bool bAccepted;
+                    if ((*Row)->TryGetNumberField(TEXT("texels"), Texels) && Texels > 0)
+                        Photo->bProjected = true;
+                    if ((*Row)->TryGetBoolField(TEXT("accepted"), bAccepted))
+                    {
+                        Photo->bCamera |= bAccepted;
+                        if (!bAccepted && Photo->Reason.IsEmpty())
+                            (*Row)->TryGetStringField(TEXT("reason"), Photo->Reason);
+                    }
+                }
+        const TSharedPtr<FJsonObject> *Synthesis, *Plan;
+        FString SourceId;
+        if ((*Appearance)->TryGetObjectField(TEXT("synthesis"), Synthesis) &&
+            (*Synthesis)->TryGetObjectField(TEXT("plan"), Plan) &&
+            (*Plan)->TryGetStringField(TEXT("sourceId"), SourceId))
+        {
+            const TArray<TSharedPtr<FJsonValue>> *Samples;
+            if ((*Plan)->TryGetArrayField(TEXT("samples"), Samples))
+                for (const auto &Value : *Samples)
+                {
+                    const TSharedPtr<FJsonObject> *Sample;
+                    const TArray<TSharedPtr<FJsonValue>> *Pixels;
+                    if (Value && Value->TryGetObject(Sample) && (*Sample)->TryGetArrayField(TEXT("samplePixels"), Pixels) && !Pixels->IsEmpty())
+                        if (auto *Photo = Photos.Find(SourceId))
+                            Photo->bMaterial = true;
+                }
+        }
+        const TSharedPtr<FJsonObject> *Projection;
+        if ((*Appearance)->TryGetObjectField(TEXT("photoProjection"), Projection) &&
+            (*Projection)->TryGetNumberField(TEXT("validTexels"), Total) &&
+            (*Projection)->TryGetNumberField(TEXT("alignedTexels"), Aligned) &&
+            (*Projection)->TryGetArrayField(TEXT("photos"), Rows) && Rows->Num() <= 128)
+        {
+            bProjectionRecorded = Total > 0 && Total <= 2048 * 2048 && Aligned >= 0 && Aligned <= Total;
+            if (bProjectionRecorded)
+                for (const auto &Value : *Rows)
+                {
+                    const TSharedPtr<FJsonObject> *Row;
+                    FString Id;
+                    double Direct, Approximate;
+                    if (Value && Value->TryGetObject(Row) &&
+                        (*Row)->TryGetStringField(TEXT("id"), Id) &&
+                        (*Row)->TryGetNumberField(TEXT("alignedTexels"), Direct) &&
+                        (*Row)->TryGetNumberField(TEXT("approximateTexels"), Approximate))
+                        if (auto *Photo = Photos.Find(Id))
+                        {
+                            Photo->bAligned = Direct > 0 && Direct <= Aligned;
+                            Photo->bApproximate = Approximate > 0 && Approximate <= Total;
+                        }
+                }
+        }
+    }
+    TArray<FString> Used;
+    TMap<FString, TArray<FString>> Unused;
+    int32 Fetched = 0;
+    for (int32 Index = 0; Index < Variant.Images.Num(); ++Index)
+    {
+        const auto *Photo = Photos.Find(Variant.Images[Index].Id);
+        if (!Photo) continue;
+        Fetched += Photo->bFetched ? 1 : 0;
+        const FString Number = FString::Printf(TEXT("写真%d"), Index + 1);
+        FString RowLabel;
+        if (!Photo->Shape.IsEmpty() || Photo->bProjected || Photo->bCamera || Photo->bMaterial || Photo->bAligned || Photo->bApproximate)
+        {
+            TArray<FString> Roles;
+            if (!Photo->Shape.IsEmpty()) Roles.Add(Photo->Shape);
+            if (Photo->bMaterial) Roles.Add(TEXT("素材採取"));
+            if (Photo->bAligned) Roles.Add(TEXT("位置合わせ済みの表面投影"));
+            if (Photo->bApproximate) Roles.Add(TEXT("近似投影"));
+            if (Photo->bCamera && !Photo->bAligned)
+                Roles.Add(bProjectionRecorded ? TEXT("角度照合のみ") : TEXT("角度照合・表面への反映範囲は未記録"));
+            if (!bProjectionRecorded && Photo->bProjected && !Photo->bCamera) Roles.Add(TEXT("表面に使用・位置合わせ未確認"));
+            RowLabel = Number + TEXT("：") + FString::Join(Roles, TEXT("・"));
+            Used.Add(RowLabel);
+        }
+        else
+        {
+            const FString &Reason = Photo->Reason;
+            FString Label = TEXT("表面への反映を確認できず");
+            if (Reason == TEXT("duplicate-photo")) Label = TEXT("同一画像");
+            else if (Reason == TEXT("enough-photos-assessed")) Label = TEXT("判定枚数の上限");
+            else if (Reason == TEXT("different-variant-caption") || Reason == TEXT("different-overall-colour")) Label = TEXT("色・仕様が一致しない");
+            else if (Reason == TEXT("old-or-other-configuration-or-detail") || Reason == TEXT("different-configuration-caption")) Label = TEXT("別仕様・接写などの掲載情報");
+            else if (Reason == TEXT("visual-association-or-whole-object-unresolved")) Label = TEXT("同じ家具の全体写真と確認できず");
+            else if (Reason.Contains(TEXT("alignment")) || Reason.Contains(TEXT("silhouette"))) Label = TEXT("形と写真の角度が一致しない");
+            Unused.FindOrAdd(Label).Add(FString::FromInt(Index + 1));
+            RowLabel = Number + TEXT("：") + Label;
+        }
+        FString Path = Photo->Thumbnail, Digest = Photo->ThumbnailHash;
+        if (Path.IsEmpty() && Photo->bFetched && Variant.Images[Index].Url == Variant.ImageUrl && Hash(ImageHash))
+        { Path = Directory / TEXT("source-image.bin"); Digest = ImageHash; }
+        if (!Path.IsEmpty() || !Photo->Comparison.IsEmpty())
+            Asset.PhotoUseRows.Add({RowLabel, Path, Digest, Variant.Images[Index].Id, Photo->Comparison,
+                                   Photo->ComparisonHash, Photo->bComparisonAligned});
+    }
+    FString Result = FString::Printf(TEXT("写真の利用結果（%d / %d枚を取得）"), Fetched, Photos.Num());
+    if (!Used.IsEmpty()) Result += TEXT("\n") + FString::Join(Used, TEXT("\n"));
+    Unused.KeySort(TLess<FString>());
+    for (const auto &Group : Unused)
+        Result += TEXT("\n写真 ") + FString::Join(Group.Value, TEXT("、")) + TEXT("：") + Group.Key;
+    if (bProjectionRecorded)
+        Result += FString::Printf(TEXT("\n位置合わせ後の投影は、表面テクスチャの有効領域の%.0f%%です。"), 100.0 * Aligned / Total);
+    if (Used.Num() > 0)
+        Result += TEXT("\n写真で見えない輪郭・奥側の形、粗さや微細な凹凸は生成結果からの推定を含みます。");
+    return Result;
+}
 bool ManifestUncached(const FString &Directory, const FString &ExpectedId, const FString &ExpectedHash, FAsset &A,
               FString &Error)
 {
@@ -827,9 +1049,9 @@ bool ManifestUncached(const FString &Directory, const FString &ExpectedId, const
             *Entry.Value = Path;
             A.TextureHashes.Add(Entry.Key, MapHash);
         }
-        TSharedPtr<FJsonObject> Record;
+        TSharedPtr<FJsonObject> Record, VerifiedRecipe;
         FString RecordHash;
-        if (!ObjectFile(Directory / TEXT("recipe.json"), 1024 * 1024, Record, &RecordHash) ||
+        if (!ObjectFile(Directory / TEXT("recipe.json"), 1024 * 1024, VerifiedRecipe, &RecordHash) ||
             RecordHash != RecipeHash ||
             !ObjectFile(Directory / TEXT("quality.json"), 1024 * 1024, Record, &RecordHash) ||
             RecordHash != QualityHash)
@@ -853,6 +1075,8 @@ bool ManifestUncached(const FString &Directory, const FString &ExpectedId, const
                 !MaterialSynthesis(O, Recipe, Record, Directory, *V) || (Parametric&&!UpholsteryRecipe(Directory,O,Recipe,A.Size))) return Fail();
             if(Version==12&&!DetailMaterial(Directory,Recipe->GetObjectField(TEXT("texture"))->GetObjectField(TEXT("synthesis"))->GetObjectField(TEXT("plan"))->GetObjectField(TEXT("analysis"))->GetObjectField(TEXT("surfaceEvidence")),A))return Fail();
         }
+        A.PhotoUseSummary = PhotoUseSummary(*V, *VerifiedRecipe, *Record, Directory, ImageHash, A);
+        A.bSurfaceRebuildSupported = Version == 13;
         FString RecordStatus;
         if (!Record->TryGetStringField(TEXT("status"), RecordStatus) || RecordStatus != TEXT("unadopted-study"))
             return Fail();
@@ -920,6 +1144,7 @@ bool ManifestUncached(const FString &Directory, const FString &ExpectedId, const
     }
     A.ManifestHash = Digest;
     A.SourceUrl = Product.SourceUrl;
+    A.DimensionEvidenceSummary = DescribeDimensionEvidence(Product, V);
     A.ProductId = Product.ProductId; A.ProductName = Product.Name;
     A.VariantId = V->Id; A.VariantName = V->Name; A.GeneratedAt = Time;
     A.GeneratorName = Trellis ? TEXT("TRELLIS.2 の形と写真の表面") : Version == 12 ? TEXT("局所形状・縫製・詳細素材 v12") : Version == 11 ? TEXT("写真確認済みの部品再構成 v11") : Synth ? TEXT("写真由来の素材生成") : QualityShape ? TEXT("Hunyuan3D-2.1") : Version == 7 ? TEXT("1方向生成・表面色推定") : Version == 6 ? TEXT("全高は形状比から推定した写真生成") : Version == 1 ? TEXT("Hunyuan3D") : Version == 2 ? TEXT("TripoSR") : Version == 3 ? TEXT("写真参照による形状再構成") : Version == 5 ? TEXT("1方向生成・背面/側面は推定") : TEXT("複数写真による3D生成");
@@ -1093,8 +1318,32 @@ bool FLocalModels::InstallBundled(int32 &Added, FString &Error)
         Seen.Add(Id);FAsset Existing;
         const bool Present=IFileManager::Get().DirectoryExists(*(Root()/Id));
         if(Present){if(!Resolve(Id,Digest,Existing,Error))return false;continue;}
+        if (IFileManager::Get().FileExists(*BundledDeletionRecord(Id))) continue;
         FAsset Source; if(!Manifest(Folder/Id,Id,Digest,Source,Error)||!Publish(Folder/Id,Existing,Error))return false;
         ++Added;
+    }
+    return true;
+}
+bool FLocalModels::StageDeletion(const FString &Id, FString &Staged, FString &Error)
+{
+    Error.Reset();
+    if (!AssetId(Id))
+        return false;
+    auto &Files = IFileManager::Get();
+    const FString Record = BundledDeletionRecord(Id);
+    // A bundled product can otherwise be installed again on the next launch.
+    const bool bRecordDeletion = Files.DirectoryExists(*(FPaths::ProjectDir() / TEXT("Tools/ReviewedModels") / Id)) &&
+                                 !Files.FileExists(*Record);
+    if (bRecordDeletion && !FFileHelper::SaveStringToFile(Id, *Record, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    {
+        Error = TEXT("同梱モデルの削除を記録できませんでした");
+        return false;
+    }
+    if (!YohakuDesktop::StageForRecycle(Root() / Id, Staged))
+    {
+        if (bRecordDeletion)
+            Files.Delete(*Record);
+        return false;
     }
     return true;
 }
@@ -1379,6 +1628,11 @@ bool FLocalModels::Publish(const FString &Job, FAsset &Out, FString &Error)
             IFileManager::Get().DeleteDirectory(*Temp, false, true);
     };
     TArray<FString> CopyNames{TEXT("manifest.json"), TEXT("mesh.json"), TEXT("source-image.bin")};
+    for (const auto &Photo : A.PhotoUseRows)
+    {
+        if (!Photo.Thumbnail.IsEmpty()) CopyNames.AddUnique(FPaths::GetCleanFilename(Photo.Thumbnail));
+        if (!Photo.Comparison.IsEmpty()) CopyNames.AddUnique(FPaths::GetCleanFilename(Photo.Comparison));
+    }
     if (!A.BaseColorFile.IsEmpty())
         CopyNames.Append({TEXT("base-color.png"), TEXT("normal.png"), TEXT("roughness.png"), TEXT("metallic.png"),
                           TEXT("recipe.json"), TEXT("quality.json")});
@@ -1453,10 +1707,34 @@ bool FLocalGeneration::Available() const
     return Runtime(P, C, M) &&
            IFileManager::Get().FileExists(*(FPaths::ProjectDir() / TEXT("Tools/local-3d-worker.py")));
 }
-bool FLocalGeneration::Start(const FProductSource &P, const FGuid &Candidate, const FString &Variant, FString &Error)
+bool FLocalModels::ReadGenerationSource(const FAsset &Asset, FProductSource &Source, FGuid &Candidate, FString &Error, bool bSurfaceOnly)
+{
+    Error = TEXT("このモデルの再生成に必要な元写真を確認できません。");
+    FAsset Verified;
+    TSharedPtr<FJsonObject> Record;
+    const TSharedPtr<FJsonObject> *SourceRecord = nullptr;
+    FString CandidateId;
+    if (Asset.ManifestHash.IsEmpty() ||
+        !Resolve(Asset.Id, Asset.ManifestHash, Verified, Error) ||
+        Asset.VariantId != Verified.VariantId ||
+        (bSurfaceOnly && !Verified.bSurfaceRebuildSupported) ||
+        !ObjectFile(Root() / Asset.Id / TEXT("manifest.json"), 1024 * 1024, Record) ||
+        !Record->TryGetObjectField(TEXT("source"), SourceRecord) || !DecodeProduct(*SourceRecord, Source) ||
+        !Record->TryGetStringField(TEXT("candidateId"), CandidateId) || !FGuid::Parse(CandidateId, Candidate) ||
+        !Candidate.IsValid())
+    {
+        if (Error.IsEmpty()) Error = TEXT("このモデルの再生成に必要な元写真を確認できません。");
+        return false;
+    }
+    return true;
+}
+bool FLocalGeneration::Start(const FProductSource &P, const FGuid &Candidate, const FString &Variant, FString &Error,
+                            const FString &SurfaceModel, const FString &SurfaceHash, bool bFreshShape)
 {
     if (Busy())
         return false;
+    if (const FString Block = ProductGenerationBlock(P); !Block.IsEmpty())
+    { Error = Block; return false; }
     FString Python, Comfy, Checkpoint;
     if (!Runtime(Python, Comfy, Checkpoint) || !Available())
     {
@@ -1475,6 +1753,14 @@ bool FLocalGeneration::Start(const FProductSource &P, const FGuid &Candidate, co
         Error = TEXT("写真の情報がありません。商品を読み込み直してください。");
         return false;
     }
+    FAsset Base;
+    if (!SurfaceModel.IsEmpty() &&
+        (SurfaceHash.IsEmpty() || !FLocalModels::Resolve(SurfaceModel, SurfaceHash, Base, Error) ||
+         Base.ProductId != P.ProductId || Base.VariantId != Variant))
+    {
+        Error = TEXT("元の家具モデルを確認できません。表面の作り直しを中止しました。");
+        return false;
+    }
     JobDirectory = FLocalModels::Root() / (TEXT("jobs/") + FGuid::NewGuid().ToString(EGuidFormats::Digits));
     IFileManager::Get().MakeDirectory(*JobDirectory, true);
     auto O = MakeShared<FJsonObject>();
@@ -1483,13 +1769,19 @@ bool FLocalGeneration::Start(const FProductSource &P, const FGuid &Candidate, co
     O->SetStringField(TEXT("variantId"), Variant);
     O->SetStringField(TEXT("assetId"),
                       TEXT("study-mv-") + FGuid::NewGuid().ToString(EGuidFormats::Digits).ToLower());
-    O->SetNumberField(TEXT("seed"), 42);
+    O->SetNumberField(TEXT("seed"), bFreshShape ? 43u + FGuid::NewGuid().A % (MAX_int32 - 42u) : 42u);
+    if (!SurfaceModel.IsEmpty())
+    {
+        O->SetStringField(TEXT("surfaceModel"), SurfaceModel);
+        O->SetStringField(TEXT("surfaceHash"), SurfaceHash);
+    }
     FString Json;
     FJsonSerializer::Serialize(O, TJsonWriterFactory<>::Create(&Json));
     if (!FFileHelper::SaveStringToFile(Json, *(JobDirectory / TEXT("job.json")),
                                        FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
     {
         Error = TEXT("生成入力を保存できません");
+        GenerationJobStorage::Finish(JobDirectory, TEXT("failed"));
         return false;
     }
     const FString Worker = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Tools/local-3d-worker.py"));
@@ -1500,7 +1792,9 @@ bool FLocalGeneration::Start(const FProductSource &P, const FGuid &Candidate, co
     if(!ProcessGroup||!::SetInformationJobObject(ProcessGroup,JobObjectExtendedLimitInformation,&Limits,sizeof(Limits)))
     {
         if(ProcessGroup)::CloseHandle(ProcessGroup);ProcessGroup=nullptr;
-        Error=TEXT("生成プロセスの終了管理を準備できません");return false;
+        Error=TEXT("生成プロセスの終了管理を準備できません");
+        GenerationJobStorage::Finish(JobDirectory, TEXT("failed"));
+        return false;
     }
     const FString Args =
         FString::Printf(TEXT("\"%s\" \"%s\" \"%s\" \"--process-group=%s\""), *Worker, *(JobDirectory / TEXT("job.json")), *Profile(),*GroupName);
@@ -1509,6 +1803,7 @@ bool FLocalGeneration::Start(const FProductSource &P, const FGuid &Candidate, co
     {
         CloseProcessGroup();
         Error = TEXT("ローカル生成を起動できません");
+        GenerationJobStorage::Finish(JobDirectory, TEXT("failed"));
         return false;
     }
     Result.Reset();
@@ -1549,6 +1844,8 @@ void FLocalGeneration::Poll()
     if (Code == 0 && FLocalModels::Publish(JobDirectory, A, E))
     {
         Result = MoveTemp(A);
+        GenerationJobStorage::Finish(JobDirectory, TEXT("published"));
+        GenerationJobStorage::RemovePublishedCopies(JobDirectory, FLocalModels::Root() / Result->Id);
         Status = Result->Id.StartsWith(TEXT("study-mv-")) ? Result->QualitySummary : Result->Id.StartsWith(TEXT("study-analytic-"))
                      ? TEXT("商品写真と掲載寸法を基に形状を再構成しました。部材寸法の一部・木目・反射は推定です。")
                      : TEXT("形と素材を作成しました。寸法と品質の確認結果は家具の詳細から確認できます。");
@@ -1564,6 +1861,7 @@ void FLocalGeneration::Poll()
     else
     {
         Result.Reset();
+        GenerationJobStorage::Finish(JobDirectory, TEXT("failed"));
         Status = !E.IsEmpty() ? E : !WorkerFailure.IsEmpty() ? WorkerFailure
                                                             : TEXT("ローカル生成に失敗しました。部屋は保持しました。診断ログを確認してください。");
     }
@@ -1601,6 +1899,7 @@ void FLocalGeneration::Cancel()
         FPlatformProcess::CloseProc(Handle);
         Handle.Reset();
         Status = TEXT("生成を中止しました。部屋は変更していません。");
+        GenerationJobStorage::Finish(JobDirectory, TEXT("cancelled"));
     }
     Result.Reset();
 }

@@ -3,6 +3,10 @@
   "EngineAssociation": "5.8",
   "Category": "Interior Design",
   "Description": "YOHAKU native room and furniture editor",
-  "Modules": [{"Name":"YohakuCore","Type":"Runtime","LoadingPhase":"Default"},{"Name":"Yohaku","Type":"Runtime","LoadingPhase":"Default"}],
+  "Modules": [
+    {"Name":"YohakuLoading","Type":"Runtime","LoadingPhase":"PreLoadingScreen"},
+    {"Name":"YohakuCore","Type":"Runtime","LoadingPhase":"Default"},
+    {"Name":"Yohaku","Type":"Runtime","LoadingPhase":"Default"}
+  ],
   "Plugins": [{"Name":"ProceduralMeshComponent","Enabled":true},{"Name":"PythonScriptPlugin","Enabled":true,"TargetAllowList":["Editor"]},{"Name":"EditorScriptingUtilities","Enabled":true,"TargetAllowList":["Editor"]}]
 }

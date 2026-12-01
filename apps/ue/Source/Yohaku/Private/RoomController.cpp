@@ -36,6 +36,10 @@
 #if PLATFORM_WINDOWS
 #include "Windows/WindowsHWrapper.h"
 #endif
+namespace
+{
+bool AskYesNo(const FString &Message);
+}
 
 ARoomController::ARoomController()
 {
@@ -111,12 +115,18 @@ void ARoomController::BeginPlay()
     }
     const double TimingStart = FPlatformTime::Seconds();
     TArray<TPair<FString, double>> Timing;
-    if (!FParse::Param(FCommandLine::Get(), TEXT("YohakuSmoke")) &&
-        IFileManager::Get().FileExists(*Yohaku::FLayoutStorage::Path()))
+    const FString ActiveLayoutId = Yohaku::FLayoutStorage::ActiveId();
+    if (!Yohaku::FLayoutStorage::Exists(ActiveLayoutId))
+        OpenLayoutId = ActiveLayoutId;
+    else if (!FParse::Param(FCommandLine::Get(), TEXT("YohakuSmoke")))
     {
         FString Json, Error;
-        if (Yohaku::FLayoutStorage::Load(Json, Error) && Document.ReplaceLoaded(Json, Error))
+        if (Yohaku::FLayoutStorage::LoadId(ActiveLayoutId, Json, Error) && Document.ReplaceLoaded(Json, Error))
+        {
+            OpenLayoutId = ActiveLayoutId;
+            OpenLayoutContents = MoveTemp(Json);
             Notice = TEXT("このPCに保存したレイアウトを復元しました");
+        }
         else
             Notice = Error;
     }
@@ -127,7 +137,7 @@ void ARoomController::BeginPlay()
     Timing.Add({TEXT("installBundled"), FPlatformTime::Seconds()});
     ReloadModelLibrary();
     Timing.Add({TEXT("modelLibrary"), FPlatformTime::Seconds()});
-    if(BundledAdded>0)Notice=TEXT("改善版ソファを家具一覧に追加しました。配置済みの家具は選択メニューから版を交換できます。");
+    if(BundledAdded>0 && !OpenLayoutId.IsEmpty())Notice=TEXT("改善版ソファを家具一覧に追加しました。配置済みの家具は選択メニューから版を交換できます。");
     Refresh();
     Timing.Add({TEXT("refresh"), FPlatformTime::Seconds()});
     View(0);
@@ -233,6 +243,9 @@ void ARoomController::BeginPlay()
             FPlatformMisc::RequestExit(false);
         }), 2, false);
     }
+    FString ArrangeShotDir;
+    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeShot="), ArrangeShotDir) && !Document.Get().Rooms.IsEmpty())
+        RunArrangementShot(ArrangeShotDir);
     FString FixtureShotDir;
     if (FParse::Value(FCommandLine::Get(), TEXT("YohakuFixtureShot="), FixtureShotDir))
     {
@@ -466,8 +479,10 @@ bool ARoomController::ConfirmClose()
     }
     if (FApp::IsUnattended())
         return false;
-    const FText Message = FText::FromString(TEXT("未保存の変更があります。保存して終了しますか？\nはい：保存して終了\n"
-                                                 "いいえ：変更を破棄\nキャンセル：編集に戻る"));
+    const FText Message = FText::FromString(bAutosave
+        ? Notice + TEXT("\n\nはい：別名で保存して終了\nいいえ：変更を破棄\nキャンセル：編集に戻る")
+        : FString(TEXT("未保存の変更があります。保存して終了しますか？\nはい：保存して終了\n"
+                       "いいえ：変更を破棄\nキャンセル：編集に戻る")));
     const FText Title = FText::FromString(TEXT("余白 — レイアウトの保存"));
     EAppReturnType::Type Choice;
 #if PLATFORM_WINDOWS
@@ -481,8 +496,10 @@ bool ARoomController::ConfirmClose()
 #endif
     if (Choice == EAppReturnType::Yes)
     {
+        if (bAutosave) return SaveLayoutAs();
         Save();
-        return !Document.Dirty();
+        return !Document.Dirty() ||
+            (AskYesNo(Notice + TEXT("\n\n別名で保存して終了しますか？")) && SaveLayoutAs());
     }
     return Choice == EAppReturnType::No;
 }
@@ -501,7 +518,7 @@ bool ARoomController::InputKey(const FInputKeyEventArgs &Params)
     }
     if (!Projection || !ViewCamera)
         return Handled;
-    if (Key == EKeys::F1 && Params.Event == IE_Pressed) { ToggleSettings(); return true; }
+    if (Key == EKeys::F1 && Params.Event == IE_Pressed) { if (!WalkSeatMotion.IsSet()) ToggleSettings(); return true; }
     if (bShowSettings)
     {
         WalkKeys.Reset();
@@ -518,6 +535,9 @@ bool ARoomController::InputKey(const FInputKeyEventArgs &Params)
         // The focus panel is modal while generating: nothing reaches the room behind it.
         return true;
     }
+    // おすすめ配置: Esc closes the innermost part (rule settings, breakdown, then the plans) and puts the 3D view back.
+    if (!bWalking && ArrangeStage != EArrangeStage::Closed && Key == EKeys::Escape && Params.Event == IE_Pressed && EscapeArrangement())
+        return true;
     if (bShowOwnFurniture)
     {
         // The registration form is modal: Esc closes it, nothing reaches the room behind it.
@@ -535,11 +555,16 @@ bool ARoomController::InputKey(const FInputKeyEventArgs &Params)
     {
         if (Params.Event == IE_Released) WalkKeys.Remove(Key);
         if (Key == EKeys::Escape && Params.Event == IE_Pressed) { ExitWalk(); return true; }
-        if ((Key == EKeys::E || Key == EKeys::LeftMouseButton) && Params.Event == IE_Pressed) { ToggleDoorAtCursor(); return true; }
+        if (Key == EKeys::E && Params.Event == IE_Pressed) { InteractWhileWalking(); return true; }
+        if (Key == EKeys::LeftMouseButton && Params.Event == IE_Pressed)
+        {
+            if (!WalkSeat.IsSet() && !WalkSeatMotion.IsSet()) ToggleDoorAtCursor();
+            return true;
+        }
         if (Key == EKeys::W || Key == EKeys::A || Key == EKeys::S || Key == EKeys::D ||
             Key == EKeys::Up || Key == EKeys::Down || Key == EKeys::Left || Key == EKeys::Right)
         {
-            if (Params.Event == IE_Pressed) WalkKeys.Add(Key);
+            if (Params.Event == IE_Pressed && !WalkSeat.IsSet() && !WalkSeatMotion.IsSet()) WalkKeys.Add(Key);
             return true;
         }
         if (Key == EKeys::RightMouseButton)
@@ -761,6 +786,8 @@ void ARoomController::Refresh()
     if (!Projection->RenderError.IsEmpty())
         Notice = Projection->RenderError;
     const FString CurrentJson = Yohaku::Encode(Document.Get());
+    const bool bLayoutChanged = CurrentJson != AnalysisJson;
+    OnArrangementRefresh(bLayoutChanged);
     if (CurrentJson != AnalysisJson)
     {
         if (!SurfaceMeasureScene.IsEmpty() && CurrentJson != SurfaceMeasureScene)
@@ -1242,6 +1269,7 @@ void ARoomController::PlayerTick(float Dt)
     }
     TickPerformanceSmokeTest();
     TickAutosave();
+    TickArrangement();
     if (Research)
     {
         Research->PollGenerationQueue();
@@ -1375,8 +1403,22 @@ void ARoomController::UpdateCamera()
 {
     if (bWalking)
     {
-        ViewCamera->SetActorLocation({WalkPosition.X / 10, WalkPosition.Y / 10, PersonHeightCm * .93});
-        ViewCamera->SetActorRotation(FRotator(WalkPitch, WalkYaw, 0));
+        FVector Location = WalkSeat.IsSet() ? WalkSeat->EyeLocation(PersonHeightCm) :
+            FVector(WalkPosition.X / 10, WalkPosition.Y / 10, PersonHeightCm * .93);
+        double Pitch = WalkPitch, Yaw = WalkYaw;
+        if (const auto *Motion = WalkSeatMotion.GetPtrOrNull())
+        {
+            const double T = Motion->Elapsed / Motion->Duration();
+            const double Blend = FMath::SmoothStep(0., 1., T);
+            Location = Motion->Position(Location, T);
+            Yaw += Motion->FromYawOffset * (1. - Blend);
+            const double Nod = Motion->bStandingUp && Motion->bLean
+                ? 9. * FMath::Sin(UE_DOUBLE_PI * FMath::Clamp(T * 1.4, 0., 1.))
+                : Motion->bStandingUp ? 0. : 5. * FMath::Sin(UE_DOUBLE_PI * T);
+            Pitch += Motion->FromPitchOffset * (1. - Blend) - Nod;
+        }
+        ViewCamera->SetActorLocation(Location);
+        ViewCamera->SetActorRotation(FRotator(FMath::Clamp(Pitch, -85., 85.), Yaw, 0));
         return;
     }
     const double Y = FMath::DegreesToRadians(OrbitYaw), P = FMath::DegreesToRadians(OrbitPitch);
@@ -1660,12 +1702,31 @@ void ARoomController::TickAutosave()
     if (Document.Dirty())
         AutosaveRetryAt = Now + 30; // the failure is already shown in Notice; do not repeat it every second
 }
-void ARoomController::Save(bool bQuiet)
+void ARoomController::Save(bool bQuiet, const FString &ExpectedActiveId)
 {
+    if (OpenLayoutId.IsEmpty() || (!ExpectedActiveId.IsEmpty() && ExpectedActiveId != OpenLayoutId))
+    {
+        Notice = TEXT("元のレイアウトに上書きできません。ファイル → 別名で保存から編集内容を保存できます");
+        return;
+    }
     // Cancel only resets tool state; an automatic save must not interrupt the operation in progress.
     if (!bQuiet)
         Cancel();
     FString Error;
+    FString Json = Yohaku::Encode(Document.Get());
+    if (Yohaku::FLayoutStorage::Save(Json, Error, OpenLayoutId, &OpenLayoutContents,
+        [this](FString &Failure) { return ValidateLayoutModels(Failure); }))
+    {
+        OpenLayoutContents = MoveTemp(Json);
+        Document.MarkSaved();
+        if (!bQuiet)
+            Notice = TEXT("このPCに保存しました");
+    }
+    else
+        Notice = Error + TEXT("。ファイル → 別名で保存から編集内容を保存できます");
+}
+bool ARoomController::ValidateLayoutModels(FString &Error) const
+{
     for (const auto &A : Document.Get().Assets)
         if ((A.bGeneratedStudy || A.Id.StartsWith(TEXT("text-v2-"))) &&
             (!Yohaku::IsGeneratedModelFileId(A.Id) || Document.Get().UsesAsset(A.Id)))
@@ -1673,20 +1734,29 @@ void ARoomController::Save(bool bQuiet)
             Yohaku::FAsset Verified;
             const bool Valid = A.Id.StartsWith(TEXT("text-v2-")) ? Yohaku::FTextModels::Resolve(A.Id,A.ManifestHash,Verified,Error)
                 : Yohaku::FLocalModels::Resolve(A.Id,A.ManifestHash,Verified,Error);
-            if (!Valid)
-            {
-                Notice = Error;
-                return;
-            }
+            if (!Valid) return false;
         }
-    if (Yohaku::FLayoutStorage::Save(Yohaku::Encode(Document.Get()), Error))
+    return true;
+}
+bool ARoomController::SaveLayoutAs()
+{
+    FString Error, Id;
+    const FString Name = Yohaku::FLayoutStorage::NextName();
+    FString Json = Yohaku::Encode(Document.Get());
+    if (!Yohaku::FLayoutStorage::Create(Name, Json, Id, Error, true, [this, &Json](FString &Failure) {
+        Yohaku::FScene Verified;
+        return Document.ReadLayout(Json, Verified, Failure);
+    }))
     {
-        Document.MarkSaved();
-        if (!bQuiet)
-            Notice = TEXT("このPCに保存しました");
+        Notice = TEXT("別名で保存できません: ") + Error;
+        return false;
     }
-    else
-        Notice = Error;
+    OpenLayoutId = MoveTemp(Id);
+    OpenLayoutContents = MoveTemp(Json);
+    Document.MarkSaved();
+    AutosaveSeen.Reset();
+    Notice = FString::Printf(TEXT("「%s」として保存しました"), *Name);
+    return true;
 }
 void ARoomController::Load()
 {
@@ -1699,8 +1769,11 @@ void ARoomController::Load()
     LoadArmedUntil = 0;
     Cancel();
     FString Json, Error;
-    if (Yohaku::FLayoutStorage::Load(Json, Error) && Document.ReplaceLoaded(Json, Error))
+    const FString Id = OpenLayoutId;
+    if (Yohaku::FLayoutStorage::LoadId(Id, Json, Error) && Document.ReplaceLoaded(Json, Error))
     {
+        OpenLayoutId = Id;
+        OpenLayoutContents = MoveTemp(Json);
         Selected.Invalidate();
         Refresh();
         View(0);
@@ -1743,14 +1816,10 @@ void ARoomController::NewLayout(bool bKeepRooms)
         Start.Assets = Yohaku::FScene().Assets; // the built-in catalog every layout carries; the rest belonged to furniture
     }
     const FString Name = Yohaku::FLayoutStorage::NextName(), Json = Yohaku::Encode(Start);
-    if (!Yohaku::FLayoutStorage::Create(Name, Json, Id, Error)) { Notice = Error; return; }
-    if (!Document.ReplaceLoaded(Json, Error) || !Yohaku::FLayoutStorage::SetActive(Id, Error))
-    {
-        FString Ignored;
-        Yohaku::FLayoutStorage::Remove(Id, Ignored);
-        Notice = Error;
-        return;
-    }
+    if (!Yohaku::FLayoutStorage::Create(Name, Json, Id, Error, true)) { Notice = Error; return; }
+    Document.ApplyLoaded(MoveTemp(Start));
+    OpenLayoutId = Id;
+    OpenLayoutContents = Json;
     Selected.Invalidate();
     AutosaveSeen.Reset();
     Refresh();
@@ -1759,22 +1828,27 @@ void ARoomController::NewLayout(bool bKeepRooms)
 }
 void ARoomController::OpenLayout(const FString &Id)
 {
-    if (Id == Yohaku::FLayoutStorage::ActiveId()) return;
+    if (Id == OpenLayoutId) return;
     Cancel();
     if (!KeepOpenLayout(*this)) return;
     FString Json, Error;
-    // The scene is replaced only after the file decodes, so a broken file leaves the open layout as it was.
-    if (!Yohaku::FLayoutStorage::LoadId(Id, Json, Error) || !Document.ReplaceLoaded(Json, Error) ||
+    Yohaku::FScene Next;
+    if (!Yohaku::FLayoutStorage::LoadId(Id, Json, Error) || !Document.ReadLayout(Json, Next, Error) ||
         !Yohaku::FLayoutStorage::SetActive(Id, Error))
     {
         Notice = TEXT("レイアウトを開けません: ") + Error;
         return;
     }
+    Document.ApplyLoaded(MoveTemp(Next));
+    OpenLayoutId = Id;
+    OpenLayoutContents = MoveTemp(Json);
     Selected.Invalidate();
     AutosaveSeen.Reset();
     Refresh();
     View(0);
-    Notice = FString::Printf(TEXT("「%s」を開きました"), *Yohaku::FLayoutStorage::ActiveName());
+    const auto Layouts = Yohaku::FLayoutStorage::List();
+    const auto *Opened = Layouts.FindByPredicate([&](const auto &Layout) { return Layout.Id == Id; });
+    Notice = Opened ? FString::Printf(TEXT("「%s」を開きました"), *Opened->Name) : TEXT("レイアウトを開きました");
 }
 bool ARoomController::RenameLayout(const FString &Id, const FString &Name)
 {
@@ -1785,6 +1859,7 @@ bool ARoomController::RenameLayout(const FString &Id, const FString &Name)
 }
 void ARoomController::DeleteLayout(const FString &Id, bool bConfirmed)
 {
+    if (Id == OpenLayoutId) { Notice = TEXT("このウィンドウで編集中のレイアウトは削除できません"); return; }
     FString Name;
     for (const auto &S : Yohaku::FLayoutStorage::List())
         if (S.Id == Id) Name = S.Name;
@@ -2011,34 +2086,43 @@ void ARoomController::SetLibraryHidden(const TArray<FString> &Ids, bool Hidden)
     FString Error;
     if (!Yohaku::FLocalModels::SetLibraryHidden(Ids, Hidden, Error)) { Notice = Error; return; }
     ReloadModelLibrary();
-    Notice = Hidden ? TEXT("家具を一覧から削除しました。配置済みの家具は保持し、管理メニューから復元できます。")
+    Notice = Hidden ? TEXT("家具を一覧から非表示にしました。管理メニューから一覧に戻せます。")
                     : TEXT("家具を一覧へ復元しました。");
 }
-TArray<FString> ARoomController::LayoutsUsingModel(const FString &Id, FString &Error) const
+TArray<Yohaku::FLayoutSave> ARoomController::LayoutsUsingModel(const FString &Id, bool &bSaveOpenLayout, FString &Error) const
 {
-    TArray<FString> Users;
+    TArray<Yohaku::FLayoutSave> Users;
+    bSaveOpenLayout = false;
     Error.Reset();
-    if (Document.Get().UsesAsset(Id))
-    {
-        Users.Add(TEXT("このレイアウト"));
-        return Users;
-    }
-    const FString Active = Yohaku::FLayoutStorage::ActiveId();
+    const bool bPlacedHere = Document.Get().UsesAsset(Id);
+    bool bFoundHere = false;
     for (const auto &L : Yohaku::FLayoutStorage::List())
     {
+        if (L.Id == OpenLayoutId && bPlacedHere)
+        {
+            Users.Add(L);
+            bFoundHere = true;
+            continue;
+        }
         FString Json, ReadError;
         Yohaku::FScene Saved;
         if (!Yohaku::FLayoutStorage::LoadId(L.Id, Json, ReadError) || !Document.ReadLayout(Json, Saved, ReadError))
         {
             Error = TEXT("レイアウト「") + L.Name + TEXT("」の配置を確認できないため、モデルを削除できません");
-            return Users;
+            continue;
         }
-        if (Saved.UsesAsset(Id))
-            Users.Add(L.Id == Active ? TEXT("このレイアウトの保存内容") : L.Name);
+        if (!Saved.UsesAsset(Id))
+            continue;
+        if (L.Id == OpenLayoutId && Document.Dirty() && Document.MatchesSavedScene(Saved))
+            bSaveOpenLayout = true;
+        else
+            Users.Add(L);
     }
+    if (bPlacedHere && !bFoundHere)
+        Users.Insert({OpenLayoutId, TEXT("このレイアウト"), {}}, 0);
     return Users;
 }
-void ARoomController::DeleteModelFiles(const Yohaku::FAsset &Model)
+void ARoomController::DeleteModelFiles(const Yohaku::FAsset &Model, bool bConfirmed)
 {
     const bool Text = Model.Id.StartsWith(TEXT("text-v2-"));
     // Only ids the libraries themselves produce, so the path can never leave their folders.
@@ -2053,17 +2137,20 @@ void ARoomController::DeleteModelFiles(const Yohaku::FAsset &Model)
         Notice = TEXT("モデルのファイルが見つかりません");
         return;
     }
-    const auto CanDelete = [&]() {
+    const auto CanDelete = [&](bool &bSaveOpenLayout) {
         FString Error;
-        const auto Users = LayoutsUsingModel(Model.Id, Error);
+        const auto Users = LayoutsUsingModel(Model.Id, bSaveOpenLayout, Error);
         if (!Error.IsEmpty())
             Notice = Error;
         else if (!Users.IsEmpty())
-            Notice = TEXT("配置しているレイアウトがあるため削除できません（") + FString::Join(Users, TEXT("、")) +
+            Notice = TEXT("配置しているレイアウトがあるため削除できません（") + FString::JoinBy(Users, TEXT("、"), [&](const auto &L) {
+                         return L.Id == OpenLayoutId ? TEXT("このレイアウト「") + L.Name + TEXT("」") : L.Name;
+                     }) +
                      TEXT("）。そのレイアウトから家具を削除して保存してから、もう一度お試しください");
         return Error.IsEmpty() && Users.IsEmpty();
     };
-    if (!CanDelete())
+    bool bSaveOpenLayout;
+    if (!CanDelete(bSaveOpenLayout))
         return;
     int64 Bytes = 0;
     if (Text)
@@ -2074,29 +2161,68 @@ void ARoomController::DeleteModelFiles(const Yohaku::FAsset &Model)
             return true;
         });
     const FString Size = Bytes >= 1024 * 1024 ? FString::Printf(TEXT("%.1f MB"), Bytes / 1048576.) : FString::Printf(TEXT("%.0f KB"), FMath::Max(1., Bytes / 1024.));
-    if (!AskYesNo(FString::Printf(TEXT("「%s」の3Dモデルをファイルごと削除しますか？\n\n%s\n%s\n\nファイルはごみ箱へ移します。削除後は、このモデルの配置を編集履歴から復元できなくなります。"),
-                                  *Model.Name, *Model.GeneratedAt, *Size)))
+    const TCHAR *SaveNote = bSaveOpenLayout ? TEXT("このレイアウトの現在の変更を保存してから削除します。\n") : TEXT("");
+    const FString Version = Model.GeneratedAt.IsEmpty() ? Model.GeneratorName : Model.GeneratedAt + TEXT(" / ") + Model.GeneratorName;
+    const FString Variant = Model.VariantName.IsEmpty() ? FString() : TEXT("色・仕様  ") + Model.VariantName + TEXT("\n");
+    if (!bConfirmed && !AskYesNo(FString::Printf(TEXT("「%s」の3Dモデルをファイルごと削除しますか？\n\n%s\n%s\n\n%sファイルはごみ箱へ移します。削除後は、このモデルの配置を編集履歴から復元できなくなります。"),
+                                  *Model.Name, *(Variant + Version), *Size, SaveNote)))
         return;
-    if (!CanDelete())
+    bool bStillNeedsSave;
+    if (!CanDelete(bStillNeedsSave))
         return;
-    if (!YohakuDesktop::MoveToRecycleBin(Path))
+    if (bStillNeedsSave)
     {
-        Notice = TEXT("モデルのファイルを削除できませんでした。開いているファイルがないか確認してください");
+        if (!bSaveOpenLayout)
+        {
+            Notice = TEXT("レイアウトの保存内容が変わりました。もう一度削除を選んでください");
+            return;
+        }
+        Save(true, OpenLayoutId);
+        if (Document.Dirty() || !CanDelete(bStillNeedsSave))
+            return;
+        if (bStillNeedsSave)
+        {
+            Notice = TEXT("レイアウトの保存内容を更新できないため、モデルを削除できません");
+            return;
+        }
+    }
+    FString RecycleError, Staged;
+    if (!Yohaku::FLayoutStorage::WithWriteLock([&](FString &Failure) {
+        bool bNeedsSave;
+        if (!CanDelete(bNeedsSave))
+        {
+            Failure = Notice;
+            return false;
+        }
+        if (bNeedsSave)
+        {
+            Failure = TEXT("レイアウトの保存内容が変わりました。もう一度削除を選んでください");
+            return false;
+        }
+        return Text ? YohakuDesktop::StageForRecycle(Path, Staged)
+                    : Yohaku::FLocalModels::StageDeletion(Model.Id, Staged, Failure);
+    }, RecycleError))
+    {
+        Notice = RecycleError.IsEmpty() ? TEXT("モデルのファイルを削除できませんでした。開いているファイルがないか確認してください")
+                                        : RecycleError;
         return;
     }
-    if (!Text)
+    const bool bRecycled = YohakuDesktop::MoveToRecycleBin(Staged);
+    YohakuLog::Write(TEXT("library"), bRecycled ? TEXT("モデルをごみ箱へ: ") + Model.Id : TEXT("モデルを退避: ") + Staged);
     {
         FString Ignored;
-        Yohaku::FLocalModels::SetLibraryHidden({Model.Id}, false, Ignored); // no stale entry in the hidden list
+        Yohaku::FLocalModels::SetLibraryHidden({Model.Id}, false, Ignored);
     }
-    YohakuLog::Write(TEXT("library"), FString::Printf(TEXT("モデルをごみ箱へ: %s (%s)"), *Model.Id, *Model.Name));
     Document.ForgetDeletedAsset(Model.Id);
     if (Tool == ERoomTool::Place && Preview.AssetId == Model.Id)
         Cancel();
     if (ReadyModel.IsSet() && ReadyModel->Id == Model.Id)
         ReadyModel.Reset();
+    if (Research)
+        Research->ForgetDeletedModel(Model.Id);
     ReloadModelLibrary();
-    Notice = TEXT("3Dモデルをファイルごと削除しました（ごみ箱へ移動）");
+    Notice = bRecycled ? FString(TEXT("3Dモデルをファイルごと削除しました（ごみ箱へ移動）"))
+                       : TEXT("ごみ箱へ移動できなかったモデルはここに退避しました: ") + Staged;
 }
 void ARoomController::OpenProductBrowser(const FString &Url)
 {
@@ -2151,7 +2277,10 @@ void ARoomController::StopGeneration()
     if (!Research || !Research->HasGenerationWork() || !AskYesNo(TEXT("生成を中止しますか？\n途中までの結果は使えません。予約済みの生成もすべて中止します。")))
         return;
     TArray<FGuid> Ids;
-    for (const auto &Job : Research->GenerationQueue().Entries()) Ids.Add(Job.Id);
+    const auto *ActiveJob = Research->GenerationQueue().Active();
+    for (const auto &Job : Research->GenerationQueue().Entries())
+        if (!ActiveJob || Job.Id != ActiveJob->Id) Ids.Add(Job.Id);
+    if (ActiveJob) Ids.Add(ActiveJob->Id);
     for (const auto &Id : Ids) Research->CancelGeneration(Id);
 }
 // The 3D view keeps about 2.5 GB of the 8 GB card even while it is not drawing, and the generator then runs several
@@ -2326,6 +2455,23 @@ void ARoomController::InspectStudy(const Yohaku::FAsset &A)
     Research->Status = TEXT("保存済みの生成試作。寸法と素材は未照合です。");
     bShowResearch = true;
 }
+const Yohaku::FAsset *ARoomController::SelectedRegenerationAsset() const
+{
+    const auto *Item = SelectedItem();
+    const auto *Asset = Item ? Document.Get().Asset(Item->AssetId) : nullptr;
+    return Research && Asset && Asset->ManifestHash.Len() == 64 &&
+           (Asset->bGeneratedStudy || Asset->Id.StartsWith(TEXT("text-v2-"))) ? Asset : nullptr;
+}
+void ARoomController::RegenerateSelectedModel(bool bSurfaceOnly)
+{
+    const auto *Asset = SelectedRegenerationAsset();
+    if (!Asset) return;
+    FString Error;
+    if (Research->RegenerateModel(*Asset, bSurfaceOnly, Error))
+        Notice = Research->CandidateStatus;
+    else
+        Notice = Error;
+}
 void ARoomController::ReplaceAsset(const FString &Id)
 {
     if (!SelectedItem())
@@ -2348,7 +2494,10 @@ void ARoomController::ReplaceAsset(const FString &Id)
         else
         {
             FString Error;
-            if (!Projection->ResolveBuiltin(Id, TEXT(""), E.Asset, Error))
+            const bool bResolved = Id.StartsWith(TEXT("text-v2-"))
+                ? Yohaku::FTextModels::Resolve(Id, FString(), E.Asset, Error)
+                : Projection->ResolveBuiltin(Id, TEXT(""), E.Asset, Error);
+            if (!bResolved)
             {
                 Notice = Error;
                 return;

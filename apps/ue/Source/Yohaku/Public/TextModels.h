@@ -8,9 +8,9 @@ class FTextModels
 {
   public:
     static FString Root();
-    static bool Resolve(const FString &, const FString &, FAsset &, FString &);
+    static bool Resolve(const FString &, const FString &, FAsset &, FString &, FString *OriginalPrompt = nullptr);
     static bool Publish(const FString &File, FAsset &, FString &);
-    static bool DecodeRecipe(const FString &, FAsset &, FString &);
+    static bool DecodeRecipe(const FString &, FAsset &, FString &, FString *OriginalPrompt = nullptr);
     static TArray<FAsset> List();
 };
 class FTextGeneration
@@ -24,6 +24,8 @@ class FTextGeneration
     FString Status;
     TOptional<FAsset> Result;
   private:
+    void CloseProcessGroup();
+    void *ProcessGroup = nullptr;
     FProcHandle Handle;
     FString Directory;
     double Started = 0;

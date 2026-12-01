@@ -499,14 +499,33 @@ def is_soft(out):
     plan=Path(out)/'material-plan.json'
     return plan.exists() and any(s['kind'] in ('fabric','leather') for s in json.loads(plan.read_text(encoding='utf-8'))['samples'])
 
-def generate(rgba,profile,dims,out,status=lambda text:None,whole_size=True):
+def stop_candidate(good, repeated, gap, whole_size, retry_residual, views):
+    return good and not repeated and not retry_residual and (not whole_size or gap<=PROPORTION_LIMIT) and not any(
+        row['state']=='disagreement' for row in views)
+
+def alternate_view_checks(vertices,faces,views):
+    from mesh_photo_camera import fit_mesh
+    result=[]
+    for ident,hint,photo in views:
+        pose=fit_mesh(photo,upright(vertices),faces,azimuth_limit=180,max_renders=3400,max_seconds=8,search_basins=5)
+        az=abs((pose.get('azimuthDegrees',0.)+180)%360-180)
+        distinct=(55<=az<=125 if hint=='side' else az>=135 if hint=='back' else az>=55)
+        if pose['accepted'] and distinct:state='matched'
+        elif hint and not pose.get('searchExhausted') and pose['reason'] in ('actual-mesh-silhouette-disagreement','full-mesh-silhouette-disagreement'):state='disagreement'
+        else:state='unconfirmed'
+        result.append(dict(id=ident,view=hint or 'unknown',state=state,reason=pose['reason'],
+                           iou=round(float(pose.get('fullMeshSilhouetteIoU',pose.get('metrics',{}).get('iou',0))),4)))
+    return result
+
+def generate(rgba,profile,dims,out,status=lambda text:None,whole_size=True,alternate_views=(),seed=42):
     """(vertices, faces, high vertices, high faces, colour field, report) in the editor frame, front toward +Y, one common
     scale. `whole_size`: the listed size measures the whole product (not only its base)."""
     from mesh_photo_camera import fit_mesh
     from photo_preparation import normalized_foreground
     photo,_=normalized_foreground(rgba,1024);tries=[];best=None;soft=is_soft(out);residual=None
+    seed_offset=(seed-42)%2**31
     for attempt in range(ATTEMPTS):
-        timings={};raw_v,raw_f,field=trellis(rgba,profile,status,timings,SEED_OF[attempt],dims if whole_size and (CORRECTED[attempt] or residual is not None) else None,photo,residual if SEED_OF[attempt]==0 else None)
+        timings={};raw_v,raw_f,field=trellis(rgba,profile,status,timings,seed_offset+SEED_OF[attempt],dims if whole_size and (CORRECTED[attempt] or residual is not None) else None,photo,residual if SEED_OF[attempt]==0 else None)
         status('形の表面を整えています');rv,rf,fine_v,fine_f,mesh_report=rebuild(raw_v,raw_f,timings,float((field['values'][:,5]<.65).mean())>=SEE_THROUGH,soft);low_v,low_f=to_editor(rv,rf)
         pose=_log(timings,'camera',lambda:fit_mesh(photo,upright(low_v),low_f,azimuth_limit=180,prefer_near=True,accept_outer=True))
         iou=float(pose.get('fullMeshSilhouetteIoU') or pose.get('metrics',{}).get('iou') or 0)
@@ -514,7 +533,14 @@ def generate(rgba,profile,dims,out,status=lambda text:None,whole_size=True):
         standing,margin=stands(upright(low_v),low_f);tries[-1]['standMargin']=margin
         span=np.ptp(low_v,axis=0);turned=np.ptp(rotate(low_v,turns(pose.get('azimuthDegrees',0.),span,dims)),axis=0);off=float(np.abs(proportion_gap(turned,dims)).max()) if whole_size else 0.
         tries[-1]['proportionGap']=round(off,3);score=iou-PROPORTION_COST*max(0.,off-PROPORTION_LIMIT)-(PROPORTION_MISS if off>PROPORTION_LIMIT else 0.)
-        fits=bool(pose['accepted']) and not pose.get('openingsDiffer') and standing;rank=(fits,bool(pose['accepted']) and not pose.get('openingsDiffer'),standing,bool(pose['accepted']),score)
+        fits=bool(pose['accepted']) and not pose.get('openingsDiffer') and standing
+        views=[]
+        if fits and alternate_views:
+            status('別角度の写真で奥行と形を照合しています')
+            views=_log(timings,'alternateViews',lambda:alternate_view_checks(rotate(low_v,turns(pose.get('azimuthDegrees',0.),span,dims)),low_f,alternate_views))
+        tries[-1]['alternateViews']=views
+        rank=(fits,bool(pose['accepted']) and not pose.get('openingsDiffer'),standing,bool(pose['accepted']),
+              not whole_size or off<=PROPORTION_LIMIT,-sum(r['state']=='disagreement' for r in views),sum(r['state']=='matched' for r in views),score)
         back=dict(copied=False) if soft else _log(timings,'back',lambda:back_relief(rotate(low_v,turns(pose.get('azimuthDegrees',0.),np.ptp(low_v,axis=0),dims)),low_f));tries[-1]['back']=back
         if back['copied']:
             # A rear that is one panel is simply made plain afterwards; only others (tables, open shelves) are worth another try.
@@ -522,27 +548,40 @@ def generate(rgba,profile,dims,out,status=lambda text:None,whole_size=True):
         repeated=back['copied'] and not back.get('plain')
         good=fits and iou>=min(GOOD_IOU,pose.get('iouFloor',1)+.04)
         # Between shapes that both match the photo, the one whose back repeats the front least.
-        both=best is not None and fits and best[0][0];close=both and abs(score-best[0][-1])<BACK_IOU
+        both=best is not None and fits and best[0][:-1]==rank[:-1];close=both and abs(score-best[0][-1])<BACK_IOU
         better=best is None or (back.get('share',0)<best_back.get('share',0) if close and best_repeated else rank>best[0])
         if better:best_back=back;best_repeated=repeated;best_good=good;best=(rank,fine_v,fine_f,field,low_v,low_f,pose,attempt,(raw_v,raw_f,mesh_report['wrap']))
         corrected=bool((timings.get('proportions') or {}).get('corrected'));again=corrected and off>PROPORTION_LIMIT and residual is None
         residual=None
         if again:
             quarter=turns(pose.get('azimuthDegrees',0.),span,dims);residual=proportion_gap(span,np.asarray(dims,float)[[1,0,2] if quarter%2 else [0,1,2]])
-        if best_good and not best_repeated and not again:break
-        if attempt+1<ATTEMPTS:status('縦横の比が掲載寸法と合わないため、作り直しています' if again else '背面が正面と同じ形になったため、別の候補を生成しています' if best_good else '脚や底が床に届いていない形になったため、別の候補を生成しています' if not standing else '形が写真と合わないため、別の候補を生成しています')
+        best_attempt=tries[best[7]]
+        if stop_candidate(best_good,best_repeated,best_attempt['proportionGap'],whole_size,again,best_attempt['alternateViews']):break
+        if attempt+1<ATTEMPTS:status('縦横の比が掲載寸法と合わないため、作り直しています' if whole_size and off>PROPORTION_LIMIT else '背面が正面と同じ形になったため、別の候補を生成しています' if best_repeated else '脚や底が床に届いていない形になったため、別の候補を生成しています' if not standing else '形が写真と合わないため、別の候補を生成しています')
     _,fine_v,fine_f,field,low_v,low_f,pose,attempt,raw=best
     high_v,high_f=to_editor(fine_v,fine_f)
     span=np.ptp(low_v,axis=0);turn=turns(pose.get('azimuthDegrees',0.),span,dims);fitted_on=low_v;low_v,high_v=rotate(low_v,turn),rotate(high_v,turn);field=dict(field,points=rotate(field['points'][:,[0,2,1]],turn).astype(np.float32));span=np.ptp(low_v,axis=0)
     openings=dict(applied=False,reason='no-camera')
+    slots=dict(applied=False,slots=0)
     if pose['accepted'] and pose.get('camera') is not None:
         status('写真に写っていない穴がないか調べています')
         mm=float(np.exp(np.median(np.log(np.asarray(dims,float)/np.maximum(span,1e-12)))));timings=tries[attempt]['timings']
         low_v,low_f,high_v,high_f,field,openings=without_invented(low_v,low_f,high_v,high_f,field,turned_camera(pose['camera'],fitted_on,turn),photo,mm,(*raw,turn),float((field['values'][:,5]<.65).mean())>=SEE_THROUGH,timings)
+        if not soft and pose.get('openingsDiffer'):
+            from observed_parts import remove_slabs
+            camera=turned_camera(pose['camera'],fitted_on,turn)
+            low,high,slots=_log(timings,'observedSlots',lambda:remove_slabs((low_v,low_f),(high_v,high_f),camera,photo,MAX_FACES))
+            low_v,low_f=low;high_v,high_f=high
+            if slots['applied']:
+                from mesh_photo_camera import silhouette
+                from photo_camera import project
+                from scipy.ndimage import binary_fill_holes
+                xy,_=project(low_v,camera);mask=photo[:,:,3]>.5;gaps=binary_fill_holes(mask)&~mask
+                pose['openingsDiffer']=bool(silhouette(xy,low_f.astype(np.int64),len(photo))[gaps].mean()>.4)
     ratio=np.log(span/np.asarray(dims,float));ratio-=np.median(ratio)
     panel=dict(applied=False)
     if best_back['copied']:low_v,low_f,high_v,high_f,field,panel=plain_back(low_v,low_f,high_v,high_f,field)
-    report=dict(generator=GENERATOR,plainBack=panel,inventedOpenings=openings,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,backMayRepeatFront=bool(best_back['copied']) and not panel['applied'],attempts=tries,quarterTurns=turn,
-        matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),stands=tries[attempt]['standMargin']>=STAND_MARGIN,photoIoU=tries[attempt]['iou'],photoReason=pose['reason'],
+    report=dict(generator=GENERATOR,plainBack=panel,inventedOpenings=openings,observedSlots=slots,resolution=RESOLUTION,remesh=REMESH,targetFaces=MAX_FACES,chosenAttempt=attempt,backMayRepeatFront=bool(best_back['copied']) and not panel['applied'],attempts=tries,quarterTurns=turn,
+        alternateViews=tries[attempt]['alternateViews'],matchesPhoto=bool(pose['accepted']),openingsDiffer=bool(pose.get('openingsDiffer')),stands=tries[attempt]['standMargin']>=STAND_MARGIN,photoIoU=tries[attempt]['iou'],photoReason=pose['reason'],
         proportionLogDifference=np.round(ratio,3).tolist(),proportionsAgree=bool(np.abs(ratio).max()<=PROPORTION_LIMIT))
     return low_v,low_f,high_v,high_f,field,report

@@ -1,8 +1,9 @@
 """Contract checks independent of generated meshes, plus reproducible fixture generation."""
 from pathlib import Path
-import os,sys,json,unittest,hashlib
+import sys,json,tempfile,unittest,hashlib
 root=Path(__file__).resolve().parents[1]
-profile=json.loads((Path(os.environ['LOCALAPPDATA'])/'Yohaku/LocalGeneration/runtime.json').read_text(encoding='utf-8-sig'))
+fixtures=root/'tests/fixtures/analytic-photos'
+profile={'triposrPackages':str(root/'local-runtime/triposr_packages')}
 sys.path.insert(0,profile['triposrPackages']);sys.path.insert(0,str(root/'apps/ue/Tools'))
 import numpy as np,trimesh
 from porto_reconstruction import geometry,supports,reconstruct
@@ -25,16 +26,16 @@ class PortoContract(unittest.TestCase):
    self.assertEqual(support[:,2].min(),0);self.assertEqual(support[:,2].max(),690)
   self.assertTrue(np.isfinite(uv).all());self.assertTrue((np.array(uv)>=0).all());self.assertTrue((np.array(uv)<=1).all())
  def test_identity_and_boundary(self):
-  job=json.loads((root/'artifacts/generation-status-fix/full-worker/job.json').read_text(encoding='utf-8-sig'))
+  job=json.loads((fixtures/'porto.json').read_text(encoding='utf-8-sig'))
   source=job['source'];variant=source['variants'][0]
   self.assertTrue(supports(source,variant))
   self.assertFalse(supports(dict(source,productId='118523'),variant))
   self.assertFalse(supports(dict(source,dimensions=dict(source['dimensions'],widthMm=1550)),variant))
   self.assertFalse(supports(source,dict(variant,id='unknown')))
  def test_variant_fixtures(self):
-  job=json.loads((root/'artifacts/generation-status-fix/full-worker/job.json').read_text(encoding='utf-8-sig'))
-  for variant,photo in [('23834',root/'artifacts/generation-status-fix/source-natural.jpg'),('23835',root/'artifacts/table-quality/references/202411071746281098.jpg')]:
-   out=root/'artifacts/table-quality/fixtures'/variant;out.mkdir(parents=True,exist_ok=True)
+  job=json.loads((fixtures/'porto.json').read_text(encoding='utf-8-sig'))
+  for variant,photo in [('23834',fixtures/'porto-natural.jpg'),('23835',fixtures/'porto-brown.jpg')]:
+   folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup);out=Path(folder.name)
    (out/'source-image.bin').write_bytes(photo.read_bytes())
    current=dict(job,variantId=variant,assetId='study-analytic-'+hashlib.sha256((root/'apps/ue/Tools/porto_reconstruction.py').read_bytes()+variant.encode()).hexdigest()[:32])
    reconstruct(current,profile,out,lambda text:None)

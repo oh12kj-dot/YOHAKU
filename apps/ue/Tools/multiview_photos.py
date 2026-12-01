@@ -168,6 +168,30 @@ ASSESSED_PHOTOS=6        # photos asked about (about 10 s each); plain-backgroun
 BACKGROUND_WORTH=.3     # colour difference one unit of background unevenness is worth
 BOX_AGREEMENT=.55        # cut-out against the AI's box of the product: below this other objects are in the cut-out
 
+def gallery_side(row):
+    """An explicit view caption is a scheduling hint, never evidence of identity."""
+    caption=row.get('caption','').lower()
+    if re.search(r'背面|後ろから|後方から|裏側|\b(?:back|rear) view\b',caption):return 'back'
+    if re.search(r'真横|側面|横から|\bside view\b',caption):return 'side'
+    return ''
+
+def diverse_photos(photos):
+    if not photos:return []
+    first,*rest=photos
+    priority=[]
+    for view in ('back','side'):
+        match=next((p for p in rest if gallery_side(p)==view),None)
+        if match is not None: priority.append(match)
+    # Untitled galleries can still have another view: use a changed silhouette aspect as a hint.
+    others=[p for p in rest if p not in priority]
+    if not priority and others:
+        import math
+        aspect=first.get('foregroundReview',{}).get('aspect',1.)
+        difference=lambda p:abs(math.log(p.get('foregroundReview',{}).get('aspect',1.)/aspect))
+        different=max(others,key=difference)
+        if difference(different)>.2:priority.append(different)
+    return [first]+priority+[p for p in others if p not in priority]
+
 def assessment_order(photos,primary):
     """Photos worth asking about, most promising first: the main one, plain backgrounds, then the cut-out whose colour is
     nearest the main photo's (a staged room with other furniture joins other colours). A clearly different finish is
@@ -178,14 +202,14 @@ def assessment_order(photos,primary):
     def rank(p):
         facts=p['foregroundReview'];colour=float(np.linalg.norm(np.array(facts['medianLab'])-np.array(primary['foregroundReview']['medianLab'])))
         return (p is not primary,facts['backgroundDeviation']>STUDIO_BACKGROUND_DEVIATION,colour+facts['backgroundDeviation']*BACKGROUND_WORTH)
-    return sorted([p for p in photos if not p['reason']],key=rank)
+    return diverse_photos(sorted([p for p in photos if not p['reason']],key=rank))
 
 def choose_photos(photos,selected_url):
     """The one photo the shape is made from. The page's main photo wins unless it is staged (other furniture, people)
     and a plain-background photo of the same finish shows the whole product."""
     usable=[p for p in photos if p['eligible']]
     plain=lambda p:(p.get('foregroundReview') or {}).get('backgroundDeviation',1e9)<=STUDIO_BACKGROUND_DEVIATION
-    rank=lambda p:(plain(p),p['url']==selected_url,(p.get('foregroundReview') or {}).get('foregroundShare',0))
+    rank=lambda p:(p['url']==selected_url and plain(p),not gallery_side(p),plain(p),p['url']==selected_url,(p.get('foregroundReview') or {}).get('foregroundShare',0))
     assert usable,'同じ商品・色・仕様の全体写真を確定できませんでした。別商品や接写は代用しません。'
     return dict(front=max(usable,key=rank))
 

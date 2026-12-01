@@ -36,7 +36,7 @@ class ContainmentTests(unittest.TestCase):
  def test_missing_native_group_fails_before_spawning(self):
   module=str(Path(__file__).resolve().parents[1]/'apps/ue/Tools')
   code="import sys;sys.path.insert(0,sys.argv[1]);from owned_process_group import join;join(['--process-group=missing-'+sys.argv[2]]);print('unsafe')"
-  result=subprocess.run([sys.executable,'-X','utf8','-c',code,module,uuid.uuid4().hex],capture_output=True,text=True,creationflags=subprocess.CREATE_NO_WINDOW)
+  result=subprocess.run([sys.executable,'-X','utf8','-c',code,module,uuid.uuid4().hex],capture_output=True,text=True,encoding='utf-8',creationflags=subprocess.CREATE_NO_WINDOW)
   self.assertNotEqual(result.returncode,0);self.assertNotIn('unsafe',result.stdout)
 
 if __name__=='__main__':unittest.main()

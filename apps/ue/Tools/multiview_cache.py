@@ -9,12 +9,18 @@ MODELS_DIGEST=digest(Path(__file__).parent/'generation-models.json')   # every m
 
 def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode('utf-8')
 def key(value):return hashlib.sha256(canonical(value)).hexdigest()
-def source_context(source):return {k:v for k,v in source.items() if k!='retrievedAt'}
+def source_context(source):
+    # The material text and the record schema (5 only added the text) say nothing of the shape or surface: leaving them out
+    # keeps every existing reuse valid when a product is saved again as schema 5.
+    result = {k: v for k, v in source.items() if k not in ('retrievedAt', 'materialText', 'schemaVersion')}
+    if isinstance(result.get('dimensionEvidence'), dict):
+        result['dimensionEvidence'] = {k: v for k, v in result['dimensionEvidence'].items() if k != 'retrievedAt'}
+    return result
 
 def context(job,profile,photos):
     here=Path(__file__).parent
     versions={}
-    for name in ['torch','transformers','Pillow','numpy','trimesh','xatlas','fast-simplification']:
+    for name in ['torch','transformers','Pillow','numpy','trimesh','xatlas','fast-simplification','manifold3d']:
         try:versions[name]=importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:versions[name]='missing'
     from quantized_photo import identity
@@ -23,8 +29,8 @@ def context(job,profile,photos):
         analyzer=analyzer,models=MODELS_DIGEST,
         code={n:digest(here/n) for n in ('multiview_photos.py','segmentation.py','photo_preparation.py')},cacheCode=digest(__file__),versions=versions))
     generation=key(dict(analysis=analysis,candidate=job['candidateId'],seed=job['seed'],models=MODELS_DIGEST,
-        reviewedCode={n:digest(here/n) for n in ['reviewed_reconstruction.py','surface_detail.py','upholstery_reconstruction.py','evidenced_surface.py','local_material_generation.py','local_material_client.py','owned_process_group.py','multiview_texture.py','material_synthesis.py']},
-        comfyRevision=subprocess.check_output(['git','-C',profile['comfyRoot'],'rev-parse','HEAD'],text=True).strip(),
+        reviewedCode={n:digest(here/n) for n in ['reviewed_reconstruction.py','surface_detail.py','upholstery_reconstruction.py','evidenced_surface.py','local_material_generation.py','local_material_client.py','owned_process_group.py','multiview_texture.py','material_synthesis.py','observed_parts.py']},
+        comfyRevision=profile.get('_comfyRevision') or subprocess.check_output(['git','-C',profile['comfyRoot'],'rev-parse','HEAD'],text=True).strip(),
         code={name:digest(here/name) for name in ['material_synthesis.py','comfy_runtime.py','segmentation.py','shape_generation.py','surface_colour.py','surface_normals.py','photo_registration.py','glass_surface.py','invented_openings.py','photo_preparation.py','mesh_photo_camera.py','dimension_fit.py','photo_camera.py','mesh_alignment.py','multiview_reconstruction.py','multiview_texture.py','surface_parts.py','texture_baker.py','reconstruction_recipe.py','local-3d-worker.py']},versions=versions))
     return dict(analysis=analysis,generation=generation)
 
@@ -91,8 +97,16 @@ def reuse(root,cache_key,model_root,job,out,chosen):
             from multiview_photos import SINGLE_MODE,SINGLE_WARNING
             quality=json.loads((folder/'quality.json').read_text(encoding='utf-8'))
             if photos[0]['view']!='front' or any(r.get('reconstructionMode')!=SINGLE_MODE or r.get('warning')!=SINGLE_WARNING for r in [manifest,recipe,quality]):return False
+        else:
+            quality=json.loads((folder/'quality.json').read_text(encoding='utf-8'))
+        for row in quality.get('photoThumbnails', []):
+            files['review-'+row['id']+'.jpg']=row['sha256']
+        for row in quality.get('photoComparisons', []):
+            files['compare-'+row['id']+'.jpg']=row['sha256']
+        for row in quality.get('modelViews', []):
+            files['view-'+row['view']+'.jpg']=row['sha256']
         files['conditioning.json']=recipe['conditioningHash']
-        allowed=r'(?:manifest|mesh|recipe|quality|conditioning)\.json|source-image\.bin|(?:base-color|normal|roughness|metallic)\.png|input-[0-9a-f]{32}\.bin|prepared-[0-9a-f]{32}\.png'
+        allowed=r'(?:manifest|mesh|recipe|quality|conditioning)\.json|source-image\.bin|(?:base-color|normal|roughness|metallic)\.png|input-[0-9a-f]{32}\.bin|prepared-[0-9a-f]{32}\.png|(?:review|compare)-[0-9a-f]{32}\.jpg|view-(?:front|right|back)\.jpg'
         if any(not re.fullmatch(allowed,name) or (name!='manifest.json' and (not isinstance(sha,str) or not re.fullmatch('[0-9a-f]{64}',sha) or digest(folder/name)!=sha)) for name,sha in files.items()):return False
     except (OSError,ValueError,KeyError,TypeError):return False
     # The native publisher independently revalidates the complete immutable asset.

@@ -31,5 +31,8 @@ class SProductResearch : public SCompoundWidget
     FSlateBrush ReferenceBrush;
     FString ReferenceId, ReferenceError;
     TSharedPtr<class SVerticalBox> QueueRows;
+    TSharedPtr<class SVerticalBox> PhotoUseRows;
+    TArray<TStrongObjectPtr<UObject>> PhotoUseTextures;
+    TArray<TSharedPtr<FSlateBrush>> PhotoUseBrushes;
     uint64 QueueRevision = MAX_uint64;
 };

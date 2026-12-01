@@ -5,6 +5,45 @@
 #include "Serialization/JsonSerializer.h"
 #include "Dom/JsonObject.h"
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGenerationJournalContract, "Yohaku.Native.GenerationJournal",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FGenerationJournalContract::RunTest(const FString &)
+{
+    const FString Path = FPaths::ProjectSavedDir() / TEXT("generation-journal-tests") /
+        (FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".json"));
+    FString Error;
+    FGuid First, Second;
+    {
+        FGenerationQueue Primary;
+        Primary.OpenJournal(Path);
+        if (!TestTrue(TEXT("First reservation persisted"), Primary.AddText(TEXT("chair"), Error)) ||
+            !TestTrue(TEXT("Second reservation persisted"), Primary.AddText(TEXT("table"), Error))) return false;
+        First = Primary.Entries()[0].Id;
+        Second = Primary.Entries()[1].Id;
+        TestTrue(TEXT("First launches after persistence"), Primary.Next() != nullptr);
+        FGenerationQueue Concurrent;
+        Concurrent.OpenJournal(Path);
+        TestFalse(TEXT("Second window cannot overwrite the journal"), Concurrent.AddText(TEXT("cabinet"), Error));
+    }
+    {
+        FGenerationQueue Restored;
+        Restored.OpenJournal(Path);
+        if (!TestEqual(TEXT("Both entries restored"), Restored.Entries().Num(), 2)) return false;
+        TestTrue(TEXT("Interrupted active work does not run by itself"), Restored.Entries()[0].State == EGenerationJobState::Interrupted);
+        const auto *Next = Restored.Next();
+        TestTrue(TEXT("Waiting work is retained"), Next && Next->Id == Second);
+        Restored.Finish(Second, {}, TEXT("test"));
+        TestTrue(TEXT("Interrupted work is explicitly requeued"), Restored.RetryInterrupted(First, Error));
+        Next = Restored.Next();
+        TestTrue(TEXT("Retry keeps the original input"), Next && Next->Id == First && Next->Prompt == TEXT("chair"));
+        TestTrue(TEXT("Cancellation removes the active reservation"), Restored.Cancel(First));
+    }
+    FGenerationQueue Empty;
+    Empty.OpenJournal(Path);
+    TestTrue(TEXT("Completed and cancelled entries never come back"), Empty.Entries().IsEmpty());
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGenerationQueueContract, "Yohaku.Native.GenerationQueue",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FGenerationQueueContract::RunTest(const FString &)

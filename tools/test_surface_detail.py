@@ -1,5 +1,5 @@
 from pathlib import Path
-import sys,unittest,copy
+import sys,unittest,copy,hashlib,tempfile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/'tools'),str(ROOT/'apps/ue/Tools'),str(ROOT/'local-runtime/python_packages'),str(ROOT/'local-runtime/triposr_packages')]
 import numpy as np
@@ -40,9 +40,18 @@ class DetailTests(unittest.TestCase):
   np.testing.assert_allclose(r,r2);self.assertLess(np.mean(abs(n-n2)),1e-5)
   self.assertGreater(np.std(n[:,:,:2]),.015);self.assertGreater(np.std(r),.015)
  def test_multiple_verified_patches_reject_changed_roi_and_preserve_direction(self):
-  import json
-  source=ROOT/'artifacts/app-quality-integration/stage2-multipatch'
-  plan=json.loads((source/'recipe.json').read_text(encoding='utf-8'))['texture']['synthesis']['plan']
+  from PIL import Image
+  folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup);source=Path(folder.name)
+  material=dict(sources=[],materialPatches=[])
+  plan=dict(analysis=dict(surfaceEvidence=material))
+  yy,xx=np.mgrid[:72,:72];box=[4,5,68,69]
+  for i in range(2):
+   pixels=np.uint8(np.broadcast_to((125+18*np.sin(xx*.8+i)+8*np.cos(yy*1.4))[:,:,None],(72,72,3)))
+   ident=f'photo-{i}';path=source/(ident+'.png');Image.fromarray(pixels).save(path)
+   digest=hashlib.sha256(path.read_bytes()).hexdigest()
+   material['sources'].append(dict(id=ident,file=path.name,sha256=digest))
+   material['materialPatches'].append(dict(sourceId=ident,sourceSha256=digest,status='agent-verified-material-interior',
+      roiPixels=box.copy(),sampleSha256=hashlib.sha256(pixels[5:69,4:68].tobytes()).hexdigest()))
   patches=verified_patches(source,plan);self.assertEqual(len(patches),2)
   y,x=np.mgrid[:512,:512];tile=np.broadcast_to((.5+.04*np.sin(x*.9)+.02*np.cos(y*.7))[:,:,None],(512,512,3)).copy()
   variants=color_variants(tile,patches);self.assertEqual(len(variants),1)

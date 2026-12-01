@@ -49,13 +49,24 @@ def verified_path(profile,role):
             temp=record.with_suffix('.tmp');temp.write_text(json.dumps(known),encoding='utf-8');temp.replace(record)
     return path
 
+def verify_revision(profile):
+    import subprocess
+    try:
+        revision = subprocess.check_output(['git', '-C', profile['comfyRoot'], 'rev-parse', 'HEAD'],
+                                           text=True, stderr=subprocess.DEVNULL, timeout=10).strip()
+    except FileNotFoundError as error:
+        raise RuntimeError('Gitが見つからないため、ComfyUIの版を確認できません。') from error
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError('ComfyUIの版を確認できません。生成環境を設定し直してください。') from error
+    if revision != COMFY_REV:
+        raise RuntimeError('ComfyUIの版が生成環境の設定と一致しません。生成環境を設定し直してください。')
+    return revision
+
 def start(profile):
     """Import ComfyUI once with its memory settings. Must run before anything else imports `comfy`."""
     global _started
     if _started:return
-    import subprocess
-    revision=subprocess.check_output(['git','-C',profile['comfyRoot'],'rev-parse','HEAD'],text=True).strip()
-    assert revision==COMFY_REV,'ComfyUI code revision changed; run setup after integration review'
+    verify_revision(profile)
     sys.path.insert(0,profile['comfyRoot'])
     argv=sys.argv;sys.argv=['yohaku-generation','--reserve-vram',str(profile.get('reserveVramGB',1.0)),'--disable-all-custom-nodes']
     try:

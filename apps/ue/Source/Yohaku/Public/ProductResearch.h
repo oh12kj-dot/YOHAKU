@@ -41,6 +41,10 @@ class FProductResearch : public TSharedFromThis<FProductResearch, ESPMode::Threa
     };
     // Queues the same input again (same product/variant, or same text). False with Error when it cannot.
     bool Retry(const FGenerationJob &Job, FString &Error);
+    void RetryInterrupted(const FGuid &Id);
+    void RegenerateSurface(const FString &PhotoId);
+    void RegenerateShape();
+    bool RegenerateModel(const Yohaku::FAsset &Asset, bool bSurfaceOnly, FString &Error, const FString &PhotoId = {});
     // Jobs that ended since the last call (for OS notifications while YOHAKU is in the background).
     TArray<FFinishedGeneration> TakeFinished();
     // The user's own furniture: copies the photos into the model library and queues photo generation.
@@ -51,6 +55,7 @@ class FProductResearch : public TSharedFromThis<FProductResearch, ESPMode::Threa
     FString DisplayedGenerationStatus() const;
     void SelectGenerated(const FGuid &Id);
     void InspectGenerated(const Yohaku::FAsset &Asset);
+    void ForgetDeletedModel(const FString &Id);
     FString Summary() const;
     void SaveCandidate();
     void OpenCandidate(const FGuid &Id);

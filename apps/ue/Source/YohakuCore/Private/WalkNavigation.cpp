@@ -56,12 +56,12 @@ bool CanWalk(const FScene &S, FVector2D P, double Height, const TSet<FGuid> *Clo
                 NearBox(P, {I.X, I.Z}, I.Yaw, B.Center, B.Size)) return false;
     return true;
 }
-bool FindWalkStart(const FScene &S, FGuid Id, double Height, FVector2D &Out)
+bool FindWalkStart(const FScene &S, FGuid Id, double Height, FVector2D &Out, const TSet<FGuid> *ClosedDoors)
 {
     const auto *R = S.Room(Id);
     if (!R) return false;
     const auto Center = (R->Min() + R->Max()) / 2;
-    if (CanWalk(S, Center, Height)) { Out = Center; return true; }
+    if (CanWalk(S, Center, Height, ClosedDoors)) { Out = Center; return true; }
     double Best = DBL_MAX;
     // Bounded sampling, including concave rooms; prefer a nearby free spot.
     const auto Min = R->Min(), Max = R->Max();
@@ -70,7 +70,7 @@ bool FindWalkStart(const FScene &S, FGuid Id, double Height, FVector2D &Out)
         for (double Y = Min.Y + WalkRadius; Y < Max.Y; Y += Step)
         {
             const FVector2D P(X, Y);
-            if (PointInRoom(*R, P) && (P - Center).SizeSquared() < Best && CanWalk(S, P, Height))
+            if (PointInRoom(*R, P) && (P - Center).SizeSquared() < Best && CanWalk(S, P, Height, ClosedDoors))
             { Out = P; Best = (P - Center).SizeSquared(); }
         }
     return Best < DBL_MAX;

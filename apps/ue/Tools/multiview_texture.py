@@ -18,6 +18,13 @@ def foreground_material(photo):
     if not np.isfinite(color).all():raise ValueError('Invalid foreground color')
     return color
 
+def view_dependent_light(primary_ratio, alternate_ratio, primary_colour, alternate_colour):
+    """A bright excursion must disappear in another registered view of the same material."""
+    a=detail_luminance(primary_ratio);b=detail_luminance(alternate_ratio)
+    chroma=lambda colour:colour/np.maximum(colour.sum(1,keepdims=True),.05)
+    same=np.linalg.norm(chroma(primary_colour)-chroma(alternate_colour),axis=1)<.09
+    return same&(a>1.18)&(b>=.93)&(b<=1.10)&(a-b>.16)
+
 TEXTURE_ONLY_RIM_PX=6
 EXTRA_MAX_DELTA_E=15.   # other-angle photo vs shape-input photos, overall foreground colour (same finish: 1-11)
 EXTRA_EDGE_SIGMA=2.     # px; other-angle photos: edges between faces, above grain scale
@@ -226,16 +233,20 @@ def _depth_buffer_reference(px,py,depth,triangles,shape,perspective):
         region[inside]=np.maximum(region[inside],(wa*a[2]+wb*b[2]+wc*c[2])[inside])
     return zbuffer
 
-def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None,register=False,field=None,high=None):
+def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None,register=False,field=None,high=None,fixed_uv=None):
     """register: ADR-043 camera registration. Every photo is fitted to the finished mesh from any side; the shape photo
     prefers the front, and a photo that fits two sides alike is decided by the pattern it shares with the shape photo.
     high: the generator's fine surface (vertices, faces) in the frame of projection_vertices, whose lines refine it."""
     assert len(photos)==1 if single_view else len(photos)>=2
     import xatlas,trimesh
     from reconstruction_recipe import atomic_json
-    atlas=xatlas.Atlas();atlas.add_mesh(vertices.astype(np.float32),faces.astype(np.uint32))
-    pack=xatlas.PackOptions();pack.resolution=resolution;pack.padding=6;atlas.generate(pack_options=pack)
-    mapping,triangles,uv=atlas[0];reference_vertices=vertices[mapping]
+    if fixed_uv is None:
+        atlas=xatlas.Atlas();atlas.add_mesh(vertices.astype(np.float32),faces.astype(np.uint32))
+        pack=xatlas.PackOptions();pack.resolution=resolution;pack.padding=6;atlas.generate(pack_options=pack)
+        mapping,triangles,uv=atlas[0]
+    else:
+        mapping,triangles,uv=np.arange(len(vertices)),faces,np.column_stack((fixed_uv[:,0],1-fixed_uv[:,1]))
+    reference_vertices=vertices[mapping]
     v=reference_vertices if projection_vertices is None else np.asarray(projection_vertices)[mapping]
     positions,coverage=raster_positions(v.astype(np.float32),np.asarray(triangles,np.int64),uv,resolution)
     mesh=trimesh.Trimesh(v,triangles,process=False)
@@ -260,9 +271,12 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         from scipy.spatial import cKDTree
         points_tree=cKDTree(np.asarray(field['points'],np.float32));colour_near=lambda p:np.asarray(field['values'])[points_tree.query(p,workers=-1)[1]][:,:3]
     camera_reports=[];detail=np.ones((*coverage.shape,3),np.float32);observed_low=np.zeros((*coverage.shape,3),np.float32);registered=np.zeros(coverage.shape,bool)
+    direct_projection=np.zeros(coverage.shape,bool)
+    approximate_projection=np.zeros(coverage.shape,bool)
     near_occlusion=np.zeros(coverage.shape,bool);seen_facing=np.zeros(coverage.shape,np.float32)
     source_xy=np.full((*coverage.shape,2),np.nan,np.float32);source_view=np.full(coverage.shape,-1,np.int32);views=[]
     pattern_seen=np.zeros(coverage.shape,np.float32);pattern_known=np.zeros(coverage.shape,bool)
+    delit=np.zeros(coverage.shape,bool)
     def pattern_agreement(photo,camera):
         from photo_camera import project
         ys,xs=np.where(pattern_known)
@@ -345,6 +359,7 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             projected=(xy-low)/span
             px=projected[:,0]*(x1-x0)+x0;py=(1-projected[:,1])*(y1-y0)+y0
             depth=reference_vertices@cam
+            camera_reports[-1]['comparisonFallback']=dict(view=row['view'],bounds=[int(x0),int(y0),int(x1),int(y1)])
         # Reciprocal depth interpolates linearly in screen space for pinhole cameras.
         zbuffer=depth_buffer(px,py,depth,triangles,alpha.shape,camera is not None)
         if camera:
@@ -355,6 +370,7 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             if actual_iou<=(.7 if pose.get('openingsDiffer') else iou_floor(photograph_mask,.84)):
                 pose['rejectedCamera']=pose.pop('camera');pose.update(accepted=False,reason='actual-mesh-silhouette-disagreement');camera=None
                 projected=(xy-low)/span;px=projected[:,0]*(x1-x0)+x0;py=(1-projected[:,1])*(y1-y0)+y0;depth=reference_vertices@cam
+                pose['comparisonFallback']=dict(view=row['view'],bounds=[int(x0),int(y0),int(x1),int(y1)])
                 zbuffer=depth_buffer(px,py,depth,triangles,alpha.shape,False)
             camera_reports[-1]=dict(id=row['id'],view=row['view'],**marks,**pose)
         from reconstruction_recipe import atomic_json
@@ -381,6 +397,13 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             from scipy.ndimage import gaussian_gradient_magnitude,binary_dilation
             fg=alpha>.8;edge=gaussian_gradient_magnitude(detail_luminance(photo[:,:,:3]),EXTRA_EDGE_SIGMA)
             if fg.any():alpha=alpha*~binary_dilation(edge>np.median(edge[fg])*EXTRA_EDGE_FACTOR,iterations=EXTRA_EDGE_PX)
+        if register and not texture_only and camera is not None:
+            from observed_parts import ghost_hardware
+            ghost=ghost_hardware(photo,zbuffer)
+            if ghost.any():
+                camera_reports[-1]['excludedDuplicateHardwarePixels']=int(ghost.sum())
+                alpha=alpha.copy();alpha[ghost]=0
+                photo=photo.copy();photo[:,:,3]=alpha
         coords=np.array([w,u]);sample_alpha=map_coordinates(alpha,coords,order=0,mode='constant',cval=0)
         # ADR-040: fade each photo out toward its outline. A hard stop where one photo's view ends (shape and
         # registration differ by a few pixels) left a visible step in the grain on a tabletop.
@@ -417,10 +440,21 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
                         if not texture_only and not any(c is not None for c in guide['observed']):guide['observed']=SC.observed(photo,shown[1],photo[:,:,3]>.8,len(guide['materials']));guide['shown']=(photo,shown[1])
                         groups=np.concatenate([groups*shown[0][:,:,k:k+1] for k in range(shown[0].shape[2])],axis=2)
             ratio=photo_detail(photo,EXTRA_DETAIL_SCALE if extra else None,groups)
+            low=photo_local_colour(photo)
+            if register and extra and camera is not None and not row.get('mirrored'):
+                normal_primary=np.asarray(views[0][1]['normal']) if views else None
+                if normal_primary is not None and normal_primary@np.asarray(camera['normal'])<.94:
+                    overlap=primary&direct_projection&(score>.12)&(sample_alpha>.8)&(seen_facing>.5)&~occluded_here&~near_occlusion
+                    overlap&=detail_luminance(detail)>1.18
+                    iy,ix=np.nonzero(overlap)
+                    coords_sparse=coords[:,iy,ix]
+                    sample=lambda image:np.column_stack([map_coordinates(image[:,:,k],coords_sparse,order=1) for k in range(3)])
+                    alternate=sample(ratio);hits=view_dependent_light(detail[iy,ix],alternate,observed_low[iy,ix],sample(low))
+                    iy,ix=iy[hits],ix[hits];detail[iy,ix]=1.;delit[iy,ix]=True
+                    colors[iy,ix]=observed_low[iy,ix]
             # Another photo's white balance must not tint this surface: take only its lightness detail.
             if extra:ratio=np.repeat(detail_luminance(ratio)[:,:,None],3,axis=2)
             for k in range(3):detail[:,:,k][choose]=map_coordinates(ratio[:,:,k],coords,order=1,mode='constant',cval=1)[choose]
-            low=photo_local_colour(photo)
             for k in range(3):observed_low[:,:,k][choose]=map_coordinates(low[:,:,k],coords,order=1,mode='constant',cval=0)[choose]
             if camera is not None and not extra:
                 # Shallow views (a tabletop seen from 10-15 degrees) are below the projection threshold, yet resolve
@@ -433,6 +467,8 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         if register and not texture_only and camera is not None:
             seen_here=choose&(facing>.3);pattern_seen[seen_here]=map_coordinates(photo_pattern(photo),coords,order=1,mode='constant',cval=0)[seen_here];pattern_known[seen_here]=True
         best[choose]=score[choose];owner[choose]=i;registered[choose]=camera is not None;primary[choose]=not row.get('extraView')
+        direct_projection[choose]=camera is not None and not row.get('mirrored')
+        approximate_projection[choose]=camera is None and not row.get('mirrored')
         if camera is not None:
             # Where each texel was photographed: lets material synthesis take large exemplars from the photo.
             source_xy[choose]=np.stack([u,w],-1)[choose];source_view[choose]=len(views);views.append((photo,camera))
@@ -460,18 +496,37 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
         extra_views=kept
     from multiview_reconstruction import EXTRA_TEXTURE_PHOTOS
     used_extra=0
+    extra_owner_ids = {}
     for row in extra_views:
         if used_extra>=EXTRA_TEXTURE_PHOTOS:break
         # Whole-product photos from other angles (3/4 views are often labelled front): try the labelled side first.
         labelled=row['assessment']['view'];order=['front'] if register else [labelled]+[v for v in ('front','back','left','right') if v!=labelled]
         for view in order:
-            if project_photo(len(photos),dict(row,view=view,textureOnly=True),texture_photos[row['id']],True):used_extra+=1;break
+            index = len(photos) + 1 + used_extra
+            if project_photo(index,dict(row,view=view,textureOnly=True),texture_photos[row['id']],True):
+                extra_owner_ids[index] = row['id']
+                used_extra += 1
+                break
     for row in [r for r in side_photos or [] if not r.get('extraView')]:
         image=texture_photos[row['id']];mirror=np.ascontiguousarray(image[:,::-1])
+        index = len(photos) + 1 + len(extra_owner_ids)
         for first,second in (('left','right'),('right','left')):
-            if project_photo(len(photos),dict(row,view=first,textureOnly=True),image,True):
-                project_photo(len(photos),dict(row,view=second,textureOnly=True,mirrored=True),mirror,True);break
+            if project_photo(index,dict(row,view=first,textureOnly=True),image,True):
+                extra_owner_ids[index] = row['id']
+                project_photo(index,dict(row,view=second,textureOnly=True,mirrored=True),mirror,True)
+                break
     photographed=best>0
+    projection_evidence = None
+    if register:
+        ids = {i: row['id'] for i, row in enumerate(photos)}
+        ids.update(extra_owner_ids)
+        projection_evidence = dict(
+            validTexels=int(np.count_nonzero(valid)),
+            alignedTexels=int(np.count_nonzero(direct_projection & valid)),
+            photos=[dict(id=ident,
+                         alignedTexels=int(np.count_nonzero((owner == i) & direct_projection & valid)),
+                         approximateTexels=int(np.count_nonzero((owner == i) & approximate_projection & valid)))
+                    for i, ident in ids.items()])
     mirrored=dict(leftRight=0,frontBack=0,frontBackMaterialOnly=0,shallowMaterialOnly=0)
     if register and material_plan is not None:
         size=float(np.ptp(v,axis=0).max())
@@ -504,10 +559,17 @@ def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=N
             labels,fraction,parts_report=face_parts(v,np.asarray(triangles,np.int64))
             parts=dict(map=part_map(np.asarray(triangles,np.int64),uv,resolution,labels),fraction=fraction,report=parts_report)
         synthesis=generate_atlas(positions,normals,valid,colors,seen,material_plan,out,photos,detail=detail,detail_weight=np.clip(best/.2,0,1)*registered,observed_low=observed_low,exemplar_views=dict(xy=source_xy,view=source_view,views=views),surface_parts=parts,colour_override=primary,near_occlusion=near_occlusion,seen_facing=seen_facing,guide=guide,
-            shallow=dict(weight=np.clip((graze_facing-GRAZE_MIN_FACING)/GRAZE_RAMP,0,1)*(graze_facing>0),lightness=graze_lum,colour=graze_colour))
+            shallow=dict(weight=np.clip((graze_facing-GRAZE_MIN_FACING)/GRAZE_RAMP,0,1)*(graze_facing>0),lightness=graze_lum,colour=graze_colour),
+            direct_projection=direct_projection if register else None)
         contributions=[dict(id=p['id'],texels=int(np.sum(owner==i))) for i,p in enumerate(photos)]
         appearance=dict(contributions=contributions,coveredTexels=int(seen.sum()),inferredTexels=int(np.sum(valid&~seen)),
-            projection='material-identification-and-photo-colour-detail',photoDetail=DETAIL_MODE,cameras=camera_reports,mirroredTexels=mirrored,photographedTexels=int(photographed.sum()),synthesis=synthesis)
+            projection='material-identification-and-photo-colour-detail',photoDetail=DETAIL_MODE,cameras=camera_reports,mirroredTexels=mirrored,photographedTexels=int(photographed.sum()),viewDependentLightTexels=int(delit.sum()),synthesis=synthesis)
+        if register:
+            appearance['photoProjection'] = projection_evidence
+            appearance['extraContributions'] = [
+                dict(id=photo_id, texels=int(np.count_nonzero(owner == index)))
+                for index, photo_id in extra_owner_ids.items()
+            ]
         return v,np.asarray(triangles,np.int64),np.column_stack((uv[:,0],1-uv[:,1])),appearance
     atomic_json(out/'surface-coverage-diagnostics.json',dict(covered=int(seen.sum()),total=int(valid.sum()),fraction=float(seen.sum()/max(1,valid.sum())),perPhoto=[int(np.sum(owner==i)) for i in range(len(photos))]))
     fraction=float(seen.sum()/max(1,valid.sum()))

@@ -2,8 +2,10 @@
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
 #include "SceneDocument.h"
+#include "Arrangement.h"
 #include "TextModels.h"
 #include "GenerationQueue.h"
+#include "LayoutStorage.h"
 #include "RoomController.generated.h"
 // A failed generation shown in a card that stays until the user closes it or retries.
 struct FGenerationFailureNotice
@@ -13,10 +15,32 @@ struct FGenerationFailureNotice
     int32 Others = 0; // further failures since this card appeared
 };
 class AYSceneProjection;
+class AYFurnitureActor;
 class ACameraActor;
 class SRoomEditor;
 class FProductResearch;
 struct FYohakuPerformanceRun;
+struct FArrangeJob;
+// ADR-044 section 11 (2-2): how one piece of furniture is drawn on a plan card.
+struct FArrangeLook
+{
+    FLinearColor Colour = FLinearColor(.62f, .66f, .72f, 1.f);
+    bool bFrontPositiveY = true;
+    bool bHasProfile = false;
+};
+enum class EArrangeStage : uint8
+{
+    Closed,
+    Setup,   // room and mode are chosen here
+    Working, // profiles are made if missing, then the planner runs off the game thread
+    Plans,   // three cards (or fewer)
+    Failed   // nothing to show; ArrangeMessage says why
+};
+struct FSeatProfile
+{
+    FVector OffsetCm = FVector::ZeroVector;
+    double FacingCorrection = 0;
+};
 enum class ERoomTool : uint8
 {
     Select,
@@ -166,11 +190,14 @@ class YOHAKU_API ARoomController : public APlayerController
     void SetLibraryHidden(const TArray<FString> &Ids, bool Hidden);
     // Removes a generated 3D model (product, own or text) with its files: they go to the Recycle Bin after a
     // confirmation. Refused while this layout or any saved layout uses the model.
-    void DeleteModelFiles(const Yohaku::FAsset &Model);
+    void DeleteModelFiles(const Yohaku::FAsset &Model, bool bConfirmed = false);
     // Layout names (and "このレイアウト") that use the model; empty when none does.
-    TArray<FString> LayoutsUsingModel(const FString &Id, FString &Error) const;
+    TArray<Yohaku::FLayoutSave> LayoutsUsingModel(const FString &Id, bool &bSaveOpenLayout, FString &Error) const;
+    const FString &EditedLayoutId() const { return OpenLayoutId; }
     void PlaceStudyAsset(const Yohaku::FAsset &);
     void InspectStudy(const Yohaku::FAsset &);
+    const Yohaku::FAsset *SelectedRegenerationAsset() const;
+    void RegenerateSelectedModel(bool bSurfaceOnly);
     const Yohaku::FRoom &CurrentRoom() const;
     void ChooseRoom(FGuid);
     void StartPolygon(bool Replace);
@@ -208,7 +235,9 @@ class YOHAKU_API ARoomController : public APlayerController
     void Undo();
     void Redo();
     void Cancel();
-    void Save(bool bQuiet = false);
+    void Save(bool bQuiet = false, const FString &ExpectedActiveId = FString());
+    bool SaveLayoutAs();
+    bool ValidateLayoutModels(FString &Error) const;
     void Load();
     // Several layouts (LayoutStorage). Each action first saves the open layout and stops if that save fails.
     // bKeepRooms: the new layout starts with this one's rooms, walls, doors, windows, columns and lights, but no furniture.
@@ -227,11 +256,45 @@ class YOHAKU_API ARoomController : public APlayerController
     double PersonHeightCm = 170;
     FVector2D WalkPosition;
     double WalkYaw = 90, WalkPitch = 0;
+    struct FWalkSeat
+    {
+        FGuid ItemId;
+        FVector Location;
+        FVector EyeLocation(double PersonHeightCm) const { return Location + FVector(0, 0, PersonHeightCm * .43); }
+    };
+    TOptional<FWalkSeat> WalkSeat;
+    struct FWalkSeatMotion
+    {
+        FVector From;
+        double FromYawOffset, FromPitchOffset;
+        double Elapsed = 0;
+        bool bStandingUp = false;
+        bool bLean = false;
+        double Duration() const { return bStandingUp ? .68 : .55; }
+        FVector Position(const FVector &To, double T) const
+        {
+            if (!bStandingUp || !bLean) return FMath::Lerp(From, To, FMath::SmoothStep(0., 1., T));
+            const double Forward = .26 * FMath::SmoothStep(0., .32, T) + .74 * FMath::SmoothStep(.16, 1., T);
+            const double Rise = FMath::SmoothStep(.22, 1., T);
+            return FVector(FMath::Lerp(From.X, To.X, Forward), FMath::Lerp(From.Y, To.Y, Forward),
+                           FMath::Lerp(From.Z, To.Z, Rise) - 2.0 * FMath::Square(FMath::Sin(UE_DOUBLE_PI * T)) * (1. - Rise));
+        }
+    };
+    TOptional<FWalkSeatMotion> WalkSeatMotion;
+    bool bWalkSeatInView = false;
+    FString WalkSeatHint() const;
+    FSeatProfile SelectedSeatProfile() const;
+    void SetSelectedSeatEnabled(bool Enabled);
+    void SetSelectedSeatProfile(const FSeatProfile &Profile);
+    void ResetSelectedSeatProfile();
     FString FurniturePrompt;
     void SetPersonHeight(double Cm);
     void EnterWalk();
     void ExitWalk();
     void TickWalk(float Dt);
+    void InteractWhileWalking();
+    AYFurnitureActor *FindWalkSeat(FSeatProfile &Profile) const;
+    bool HasSeatedEyeClearance(const FWalkSeat &Seat, double HeightCm) const;
     void ApplyWalkLook(double X, double Y);
     void CreateTextFurniture();
     void PrepareLegacyTextFurniture();
@@ -258,6 +321,45 @@ class YOHAKU_API ARoomController : public APlayerController
     bool FurniturePointer(FVector2D &Out, double &Height, FString &Name) const;
     void SetFurnitureHeight(double Cm);
     double HeldBaseHeight = 0;
+    // ---- ADR-044 section 11, part 2-2: おすすめ配置 (button, plan cards, score breakdown, rule settings)
+    EArrangeStage ArrangeStage = EArrangeStage::Closed;
+    FGuid ArrangeRoomId;
+    FString ArrangeMessage;
+    TSharedPtr<Yohaku::FArrangeResult> ArrangeResult;
+    TOptional<Yohaku::FScene> ArrangeScene;  // the scene the plans were made from
+    TMap<FGuid, FArrangeLook> ArrangeLooks;
+    Yohaku::FArrangementSettings ArrangeSettings;
+    FString ArrangeSettingsError;
+    uint32 ArrangeSeed = 1;                  // fixed so the same layout gives the same plans; the smoke relies on it
+    int32 ArrangePreview = -1;               // the plan shown in 3D (-1: the present layout)
+    int32 ArrangeBreakdown = -2;             // -2: cards are shown; -1: breakdown of the present layout; 0..: of that plan
+    bool bShowArrangeRules = false;
+    bool bArrangeRulesChanged = false;       // rules were changed after the plans were made
+    bool bArrangeLights = true;              // ADR-044 section 12: "照明も提案する" (on at the start; the choice is kept while the app runs)
+    bool bArrangeLightsShown = false;        // the 3D view shows the lights of a plan (so the document's lights must be put back)
+    FString ArrangeRuleFocus;
+    int32 ArrangeScrollPending = 0;
+    void OpenArrangement();
+    void CloseArrangement(bool bRestoreView = true);
+    // Esc: closes the innermost part (rules, breakdown, plans) first.
+    bool EscapeArrangement();
+    void ChooseArrangeRoom(const FGuid &Room);
+    void RunArrangement();
+    // Smoke tests: waits for the run started by RunArrangement (profiles, planner on another thread, result on this one).
+    bool WaitForArrangement(double TimeoutSeconds);
+    void TickArrangement();
+    void PreviewArrangement(int32 PlanIndex); // -1: the present layout
+    bool ApplyArrangement(int32 PlanIndex);
+    void ShowArrangeBreakdown(int32 PlanIndex);
+    void OpenArrangeRules(const FString &Key);
+    void CloseArrangeRules();
+    void SetArrangeRule(const FString &Key, bool bOn);
+    void SetArrangeHand(Yohaku::EHandedness Hand);
+    void SetArrangeLights(bool bOn);
+    void ResetArrangeRules();
+    TArray<FGuid> ArrangeRoomChoices() const;
+    FGuid DefaultArrangeRoom() const;
+    bool ArrangePanelVisible() const { return ArrangeStage != EArrangeStage::Closed && !bWalking && !bHideInterface; }
     const Yohaku::FItem *DisplayPose() const
     {
         return Tool == ERoomTool::Place || bDragging ? &Preview : SelectedItem();
@@ -295,6 +397,15 @@ class YOHAKU_API ARoomController : public APlayerController
     bool TypeBuildLength(const FKey &Key);
 
   private:
+    TSharedPtr<FArrangeJob> ArrangeJob;
+    FString ArrangeBaseJson;
+    bool bApplyingArrangement = false;
+    void LoadArrangeSettings();
+    FString ArrangeSettingsPath() const;
+    void RestoreArrangeView();
+    void ShowArrangeLights(const Yohaku::FArrangePlan *Plan); // nullptr: the document's own lights
+    void OnArrangementRefresh(bool bDocumentChanged);
+    void RunArrangementShot(const FString &Directory);
     TOptional<Yohaku::FOpening> OpeningDraft;
     bool UpdateOpeningPreview(FVector2D);
     bool bBuildingWall = false, bPaintingCells = false;
@@ -367,6 +478,8 @@ class YOHAKU_API ARoomController : public APlayerController
     // Autosave: the normal layout is saved once committed changes have been stable for a few seconds.
     void TickAutosave();
     bool bAutosave = false;
+    FString OpenLayoutId;
+    TOptional<FString> OpenLayoutContents;
     FString AutosaveSeen;
     double AutosaveChangedAt = 0, AutosaveCheckAt = 0, AutosaveRetryAt = 0;
     bool bMovingWall = false, bMovingColumn = false, bMovingLight = false;

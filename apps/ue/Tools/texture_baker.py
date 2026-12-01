@@ -5,6 +5,39 @@ from scipy.ndimage import distance_transform_edt, gaussian_filter
 from PIL import Image
 
 @njit(cache=False)
+def textured_preview(points, faces, uv, atlas, lighting, width, height, perspective):
+    """Draw the finished mesh from the fitted photo pose using its baked colour."""
+    output = np.full((height, width, 3), 234, np.uint8)
+    zbuffer = np.full((height, width), -np.inf)
+    for a, b, c in faces:
+        ax, ay, az = points[a]
+        bx, by, bz = points[b]
+        cx, cy, cz = points[c]
+        denom = (by-cy)*(ax-cx)+(cx-bx)*(ay-cy)
+        if abs(denom) < 1e-10:
+            continue
+        for y in range(max(0, int(np.floor(min(ay, by, cy)))), min(height-1, int(np.ceil(max(ay, by, cy))))+1):
+            for x in range(max(0, int(np.floor(min(ax, bx, cx)))), min(width-1, int(np.ceil(max(ax, bx, cx))))+1):
+                wa = ((by-cy)*(x-cx)+(cx-bx)*(y-cy))/denom
+                wb = ((cy-ay)*(x-cx)+(ax-cx)*(y-cy))/denom
+                wc = 1-wa-wb
+                if min(wa, wb, wc) < -1e-5:
+                    continue
+                depth = wa*az+wb*bz+wc*cz
+                if depth <= zbuffer[y, x]:
+                    continue
+                zbuffer[y, x] = depth
+                if perspective:
+                    wa, wb, wc = wa*az/depth, wb*bz/depth, wc*cz/depth
+                u, v = wa*uv[a]+wb*uv[b]+wc*uv[c]
+                ix = max(0, min(atlas.shape[1]-1, int(u*atlas.shape[1])))
+                iy = max(0, min(atlas.shape[0]-1, int(v*atlas.shape[0])))
+                shade = wa*lighting[a]+wb*lighting[b]+wc*lighting[c]
+                for channel in range(3):
+                    output[y,x,channel] = min(255, atlas[iy,ix,channel]*shade)
+    return output
+
+@njit(cache=False)
 def raster_positions(vertices, faces, uv, resolution):
     position=np.zeros((resolution,resolution,3),np.float32)
     covered=np.zeros((resolution,resolution),np.uint8)

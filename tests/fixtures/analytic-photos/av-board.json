@@ -1,0 +1,21 @@
+{
+  "source": {
+    "productId": "105853",
+    "dimensions": {
+      "widthMm": 1200,
+      "depthMm": 400,
+      "heightMm": 450
+    },
+    "name": "greeniche original furniture AV Board 1200",
+    "variants": [
+      {
+        "id": "16357",
+        "name": "ウォルナット",
+        "imageUrl": "https://static2.flymee.jp/product_images/525b-105853/202009231745471422.jpg"
+      }
+    ]
+  },
+  "variantId": "16357",
+  "candidateId": "8999B3B2-4D08-10CC-8620-0A96D50DB2A8",
+  "seed": 42
+}

@@ -32,6 +32,28 @@ bool FProductCandidateContract::RunTest(const FString &)
     FString After;
     FFileHelper::LoadFileToString(After, *Store.Path());
     TestEqual(TEXT("Dedup does not rewrite file"), After, Original);
+    {
+        // A candidate saved before schema 5 has no material text; loading the same page again completes it (ADR-044 section 10).
+        const FString OldRoot = FPaths::ProjectSavedDir() / TEXT("Automation/Candidates") / FGuid::NewGuid().ToString();
+        FProductCandidateStorage Older(OldRoot);
+        FProductSource Bare = P;
+        Bare.MaterialText.Reset();
+        FGuid OldId, SameId;
+        bool OldExisting = false;
+        TestTrue(TEXT("Older candidate reloads empty"), Older.Reload(Error));
+        TestTrue(TEXT("Candidate without material text saves"), Older.Save(Bare, OldId, OldExisting, Error) && !OldExisting);
+        TestTrue(TEXT("Same page with material text is the same candidate"),
+                 Older.Save(P, SameId, OldExisting, Error) && OldExisting && SameId == OldId);
+        FProductCandidateStorage Reread(OldRoot);
+        TestTrue(TEXT("Completed candidate reloads"), Reread.Reload(Error) && Reread.Entries().Num() == 1);
+        if (Reread.Entries().Num() == 1)
+            TestEqual(TEXT("Material text stored by the reload"), Reread.Entries()[0].Source.MaterialText, P.MaterialText);
+        FString Completed, Again;
+        FFileHelper::LoadFileToString(Completed, *Older.Path());
+        TestTrue(TEXT("Third load changes nothing"), Older.Save(P, SameId, OldExisting, Error) && OldExisting);
+        FFileHelper::LoadFileToString(Again, *Older.Path());
+        TestEqual(TEXT("Completed candidate is stable"), Again, Completed);
+    }
     FProductCandidateStorage Other(Root);
     TestTrue(TEXT("New owner loads offline"), Other.Reload(Error));
     TestEqual(TEXT("Full evidence roundtrip"), EncodeProduct(Other.Entries()[0].Source), EncodeProduct(P));

@@ -1,13 +1,12 @@
 from pathlib import Path
-import hashlib,json,os,sys,unittest
+import hashlib,json,sys,tempfile,unittest
 root=Path(__file__).resolve().parents[1]
-store=Path(os.environ['LOCALAPPDATA'])/'Yohaku'
-profile=json.loads((store/'LocalGeneration/runtime.json').read_text(encoding='utf-8-sig'))
+fixtures=root/'tests/fixtures/analytic-photos'
+profile={'triposrPackages':str(root/'local-runtime/triposr_packages')}
 sys.path[:0]=[profile['triposrPackages'],str(root/'apps/ue/Tools')]
 import numpy as np,trimesh
 from avboard_reconstruction import geometry,supports,reconstruct,PROFILE
-old=store/'Models/study-triposr-5579963145319b26dd13ad9a48ecc8d8'
-manifest=json.loads((old/'manifest.json').read_text(encoding='utf-8'))
+manifest=json.loads((fixtures/'av-board.json').read_text(encoding='utf-8'))
 variant=next(v for v in manifest['source']['variants'] if v['id']=='16357')
 
 class AVContract(unittest.TestCase):
@@ -39,8 +38,8 @@ class AVContract(unittest.TestCase):
   self.assertFalse(supports(s,dict(variant,id='16356')))
   self.assertFalse(supports(s,dict(variant,imageUrl='https://example.com/a.jpg')))
  def test_generate_fixture_and_image_guard(self):
-  out=root/'artifacts/av-quality/fixture';out.mkdir(parents=True,exist_ok=True)
-  (out/'source-image.bin').write_bytes((old/'source-image.bin').read_bytes())
+  folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup);out=Path(folder.name)
+  (out/'source-image.bin').write_bytes((fixtures/'av-board.jpg').read_bytes())
   job=dict(source=manifest['source'],variantId='16357',candidateId=manifest['candidateId'],seed=42,
     assetId='study-analytic-'+hashlib.sha256((root/'apps/ue/Tools/avboard_reconstruction.py').read_bytes()).hexdigest()[:32])
   reconstruct(job,profile,out,lambda _:None)
@@ -48,5 +47,5 @@ class AVContract(unittest.TestCase):
   (out/'job.json').write_text(json.dumps(job,ensure_ascii=False),encoding='utf-8')
   (out/'source-image.bin').write_bytes(b'changed')
   with self.assertRaisesRegex(AssertionError,'photograph changed'):reconstruct(job,profile,out,lambda _:None)
-  (out/'source-image.bin').write_bytes((old/'source-image.bin').read_bytes())
+  (out/'source-image.bin').write_bytes((fixtures/'av-board.jpg').read_bytes())
 if __name__=='__main__':unittest.main()

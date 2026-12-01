@@ -1,0 +1,26 @@
+{
+  "source": {
+    "productId": "118522",
+    "dimensions": {
+      "widthMm": 1000,
+      "depthMm": 750,
+      "heightMm": 720
+    },
+    "name": "JOURNAL STANDARD FURNITURE PORTO DINING TABLE SMALL",
+    "variants": [
+      {
+        "id": "23834",
+        "name": "ナチュラル",
+        "imageUrl": "https://static2.flymee.jp/product_images/304b-118522/202411071746288731.jpg"
+      },
+      {
+        "id": "23835",
+        "name": "ブラウン",
+        "imageUrl": "https://static2.flymee.jp/product_images/304b-118522/202411071746281098.jpg"
+      }
+    ]
+  },
+  "variantId": "23834",
+  "candidateId": "FF9659BC-4050-FA82-E8DC-D28945A81DF1",
+  "seed": 42
+}

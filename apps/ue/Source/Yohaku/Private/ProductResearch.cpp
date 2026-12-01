@@ -1,10 +1,14 @@
 #include "ProductResearch.h"
 #include "AppLog.h"
+#include "GenerationJobStorage.h"
 #include "Async/Async.h"
 #include "HAL/PlatformTime.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/App.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -28,18 +32,13 @@ struct FInternetHandle
     }
     FInternetHandle(const FInternetHandle &) = delete;
 };
-bool Fetch(const FString &Url, const TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> &Cancelled,
-           Yohaku::FProductSource &Product, FString &Error)
+bool FetchHtml(const FString &Canonical, const TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> &Cancelled,
+               TArray<uint8> &Bytes, FString &Error)
 {
-    FString Canonical;
-    if (!Yohaku::ValidateProductUrl(Url, Canonical, Error))
-        return false;
-    if (Yohaku::IsUnicoProductUrl(Canonical))
-    {
-        // unico answers non-browser requests with 429; the page is read from the in-app browser instead.
-        Error = TEXT("unicoの商品は「ブラウザで探す」で商品ページを開き、「この商品を追加」で追加してください。");
-        return false;
-    }
+    const int32 PathStart = Canonical.Find(TEXT("/"), ESearchCase::CaseSensitive, ESearchDir::FromStart, 8);
+    if (!Canonical.StartsWith(TEXT("https://")) || PathStart == INDEX_NONE) return false;
+    const FString Host = Canonical.Mid(8, PathStart - 8);
+    if (Host != TEXT("flymee.jp") && Host != TEXT("www.source-jp.com")) return false;
     const double Deadline = FPlatformTime::Seconds() + 12;
     auto Active = [&]() {
         if (Cancelled->Load())
@@ -63,10 +62,10 @@ bool Fetch(const FString &Url, const TSharedRef<TAtomic<bool>, ESPMode::ThreadSa
                                         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
     if (!Session.Value || !WinHttpSetTimeouts(Session.Value, 2000, 2000, 2000, 2000))
         return Failure();
-    FInternetHandle Connection(WinHttpConnect(Session.Value, L"flymee.jp", INTERNET_DEFAULT_HTTPS_PORT, 0));
+    FInternetHandle Connection(WinHttpConnect(Session.Value, *Host, INTERNET_DEFAULT_HTTPS_PORT, 0));
     if (!Connection.Value || !Active())
         return Failure();
-    const FString Path = Canonical.Mid(17);
+    const FString Path = Canonical.Mid(PathStart);
     const WCHAR *Accept[] = {L"text/html", nullptr};
     FInternetHandle Request(
         WinHttpOpenRequest(Connection.Value, L"GET", *Path, nullptr, WINHTTP_NO_REFERER, Accept, WINHTTP_FLAG_SECURE));
@@ -107,7 +106,6 @@ bool Fetch(const FString &Url, const TSharedRef<TAtomic<bool>, ESPMode::ThreadSa
         Error = TEXT("商品ページの形式がHTMLではありません。");
         return false;
     }
-    TArray<uint8> Bytes;
     uint8 Buffer[16384];
     for (;;)
     {
@@ -130,7 +128,35 @@ bool Fetch(const FString &Url, const TSharedRef<TAtomic<bool>, ESPMode::ThreadSa
         }
         Bytes.Append(Buffer, Read);
     }
-    return Yohaku::ParseProduct(Bytes, Canonical, Product, Error) && Active();
+    return Active();
+}
+bool Fetch(const FString &Url, const TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> &Cancelled,
+           Yohaku::FProductSource &Product, FString &Error)
+{
+    FString Canonical;
+    if (!Yohaku::ValidateProductUrl(Url, Canonical, Error)) return false;
+    if (Yohaku::IsUnicoProductUrl(Canonical))
+    {
+        Error = TEXT("unicoの商品は「ブラウザで探す」で商品ページを開き、「この商品を追加」で追加してください。");
+        return false;
+    }
+    TArray<uint8> Bytes;
+    if (!FetchHtml(Canonical, Cancelled, Bytes, Error) || !Yohaku::ParseProduct(Bytes, Canonical, Product, Error))
+        return false;
+    const FString OfficialUrl = Yohaku::OfficialDimensionUrl(Product);
+    if (!OfficialUrl.IsEmpty() && !Cancelled->Load())
+    {
+        FString OfficialError;
+        Bytes.Reset();
+        if (FetchHtml(OfficialUrl, Cancelled, Bytes, OfficialError))
+        {
+            if (!Yohaku::ParseOfficialDimensionEvidence(Bytes, Product))
+                YohakuLog::Write(TEXT("product"), TEXT("メーカー仕様表の商品・外寸の記載を特定できませんでした"));
+        }
+        else if (!Cancelled->Load())
+            YohakuLog::Write(TEXT("product"), TEXT("メーカー仕様表の取得: ") + OfficialError);
+    }
+    return !Cancelled->Load();
 }
 #else
 bool Fetch(const FString &, const TSharedRef<TAtomic<bool>, ESPMode::ThreadSafe> &, Yohaku::FProductSource &,
@@ -145,11 +171,20 @@ FProductResearch::FProductResearch()
 {
     ReloadCandidates();
     ReloadTimingSamples();
+    const auto PhotoRoot = Yohaku::FLocalModels::Root();
+    const auto TextRoot = Yohaku::FTextModels::Root();
+    FString TestRoot;
+    if (!FApp::IsUnattended() || FParse::Value(FCommandLine::Get(), TEXT("YohakuModelRoot="), TestRoot))
+        Queue.OpenJournal(PhotoRoot / TEXT("generation-queue.json"));
+    Async(EAsyncExecution::ThreadPool, [PhotoRoot, TextRoot]() {
+        Yohaku::GenerationJobStorage::Expire(PhotoRoot);
+        Yohaku::GenerationJobStorage::Expire(TextRoot);
+    });
 }
 void FProductResearch::ReloadCandidates()
 {
     FString Error;
-    CandidateStatus = Candidates.Reload(Error) ? FString::Printf(TEXT("保存済み掲載情報 %d件（寸法未照合）"),
+    CandidateStatus = Candidates.Reload(Error) ? FString::Printf(TEXT("保存済み掲載情報 %d件"),
                                                                  Candidates.Entries().Num())
                                                : Error;
 }
@@ -176,7 +211,7 @@ void FProductResearch::OpenCandidate(const FGuid &Id)
         {
             SetInput(Item.Source.SourceUrl);
             Result = Item.Source;
-            Status = TEXT("保存済みの掲載情報（未照合）・保存日時 UTC：") + Item.SavedAt;
+            Status = TEXT("保存済みの掲載情報・保存日時 UTC：") + Item.SavedAt;
             return;
         }
 }
@@ -259,12 +294,12 @@ bool FProductResearch::ImportPage(const FString &Url, const FString &Html, FStri
     TArray<uint8> Bytes;
     Bytes.Append(reinterpret_cast<const uint8 *>(Utf8.Get()), Utf8.Length());
     Yohaku::FProductSource Product;
-    if (!Yohaku::ParseProduct(Bytes, Canonical, Product, Error))
+    if (!Yohaku::ParseProduct(Bytes, Url, Product, Error))
         return false;
     Cancel();
     Input = Canonical;
     Result = MoveTemp(Product);
-    Status = TEXT("ブラウザで開いたページから掲載情報を読み取りました（未照合）");
+    Status = TEXT("ブラウザで開いたページから掲載情報を読み取りました");
     if (OnFinished)
         OnFinished();
     return true;
@@ -280,7 +315,7 @@ void FProductResearch::Complete(uint64 Id, const FString &Url, TOptional<Yohaku:
         return;
     }
     Result = MoveTemp(Product);
-    Status = Result.IsSet() ? TEXT("掲載情報を取得しました（未照合）") : Error;
+    Status = Result.IsSet() ? TEXT("掲載情報を取得しました") : Error;
     if (OnFinished)
         OnFinished();
 }
@@ -291,27 +326,27 @@ FString FProductResearch::Summary() const
         const auto Displayed = DisplayedModel();
         if(!Displayed.IsSet()) return TEXT("");
         const auto& A=Displayed.GetValue();
-        return A.Name+TEXT("\n\n出典：")+A.SourceUrl+
-            TEXT("\n\n寸法：掲載値へ外寸を合わせています。公式資料・実物との照合前です。\n")+
-            (A.BaseColorFile.IsEmpty()?TEXT("素材：未生成\n"):TEXT("素材：写真から色を生成。粗さ・微細な凹凸・金属領域・写真に写らない面は推定です。\n"))+
-            TEXT("\n公式資料：")+A.QualitySummary+
-            TEXT("\n確認済み：形状ファイルと出典の整合、描画上の外寸。\n")+
-            TEXT("確認待ち：主要部品、複数方向の写真との比較、素材の見え方、実物の寸法。\n\n正式採用前の試作です。");
+        return A.Name + TEXT("\n\n出典 ") + A.SourceUrl +
+            TEXT("\n\n") + A.DimensionEvidenceSummary + TEXT("\n\n") +
+            (A.PhotoUseSummary.IsEmpty() ? TEXT("写真の利用内訳は記録されていません") : A.PhotoUseSummary);
     }
     const auto &P = Result.GetValue();
-    FString Text = FString::Printf(TEXT("%s\n\n掲載外寸  幅 %.1f × 奥行 %.1f × 高さ %.1f "
-                                        "mm\n寸法は単一の掲載元から取得・実物や公式資料との照合前\n\n色・仕様候補\n"),
-                                   *P.Name, P.WidthMm, P.DepthMm, P.HeightMm);
+    const Yohaku::FProductVariant *SelectedVariant = P.Variants.FindByPredicate([this](const auto &V) { return V.Id == GenerationVariantId; });
+    FString Text = P.Name + TEXT("\n\n");
+    if (!P.bDimensionsUnresolved)
+        Text += FString::Printf(TEXT("掲載外寸  幅 %.1f × 奥行 %.1f × 高さ %.1f mm\n\n"), P.WidthMm, P.DepthMm, P.HeightMm);
+    Text += TEXT("色・仕様候補\n");
     for (const auto &V : P.Variants)
         Text += FString::Printf(TEXT("・%s（%s %s）\n%s\n"), *V.Name, V.SourceIdKind == TEXT("featured-rank") ? TEXT("掲載カラーID") : TEXT("仕様ID"), V.SourceIdKind == TEXT("featured-rank") ? *V.SourceId : *V.Id,
                                 V.ImageUrl.IsEmpty() ? *V.ImageNote : *V.ImageUrl);
-    if (!P.Variants.IsEmpty())
-        Text += FString::Printf(TEXT("\n掲載写真候補 %d枚。同じ商品・色・仕様と撮影方向を確認し、複数の写真を形状と素材に使用します。\n"), P.Variants[0].Images.Num());
+    if (SelectedVariant)
+        Text += FString::Printf(TEXT("\n選択した仕様の掲載写真候補 %d枚\n"), SelectedVariant->Images.Num());
     if (!P.AlternateConfiguration.IsEmpty())
         Text += TEXT("\n別仕様の記載：") + P.AlternateConfiguration + TEXT("\n");
-    Text += TEXT("\n生成試作・品質確認・正式採用は別に管理します\nURLで指定された仕様との対応は未確認\n"
-                 "既存のPSF試作モデル・部屋の保存データは変更しません\n\n出典：") +
-            P.SourceUrl + TEXT("\n取得日時（UTC）：") + P.RetrievedAt + TEXT("\n掲載内容SHA256：") + P.ContentHash;
+    Text += TEXT("\n") + Yohaku::DescribeDimensionEvidence(P, SelectedVariant);
+    if (const auto Model = DisplayedModel(); Model.IsSet())
+        Text += TEXT("\n\n") + (Model->PhotoUseSummary.IsEmpty() ? FString(TEXT("写真の利用内訳は記録されていません")) : Model->PhotoUseSummary);
+    Text += TEXT("\n\n商品ページ ") + P.SourceUrl + TEXT("\n取得 UTC ") + P.RetrievedAt + TEXT("\nSHA-256 ") + P.ContentHash;
     return Text;
 }
 
@@ -319,6 +354,11 @@ void FProductResearch::Generate(const FString &Variant)
 {
     if (!CanSaveCandidate())
         return;
+    if (const FString Block = Yohaku::ProductGenerationBlock(*Result); !Block.IsEmpty())
+    {
+        CandidateStatus = Block;
+        return;
+    }
     FGuid Id;
     bool Existing = false;
     FString Error;
@@ -338,10 +378,70 @@ bool FProductResearch::Retry(const FGenerationJob &Job, FString &Error)
 {
     if (bStopping) { Error = TEXT("終了処理中のため予約できません"); return false; }
     const bool Added = Job.Kind == EGenerationJobKind::Text ? Queue.AddText(Job.Prompt, Error)
-                                                            : Queue.Add(Job.Source, Job.Candidate, Job.Variant, Error);
+                                                            : Queue.Add(Job.Source, Job.Candidate, Job.Variant, Error,
+                                                                        Job.SurfaceModel, Job.SurfaceHash, Job.ReferencePhoto, Job.bFreshShape);
     if (!Added) return false;
     YohakuLog::Write(TEXT("generation"), FString::Printf(TEXT("再試行を予約: %s"),
         *(Job.Kind == EGenerationJobKind::Text ? Job.Prompt.Left(40) : Job.Source.Name)));
+    PollGenerationQueue();
+    return true;
+}
+
+void FProductResearch::RetryInterrupted(const FGuid &Id)
+{
+    FString Error;
+    if (!bStopping && Queue.RetryInterrupted(Id, Error))
+    {
+        CandidateStatus = TEXT("中断した生成を再試行します。");
+        PollGenerationQueue();
+    }
+    else CandidateStatus = Error;
+}
+
+void FProductResearch::RegenerateSurface(const FString &PhotoId)
+{
+    const auto Asset = DisplayedModel();
+    if (!Asset.IsSet()) return;
+    FString Error;
+    if (!RegenerateModel(*Asset, true, Error, PhotoId)) CandidateStatus = Error;
+}
+
+void FProductResearch::RegenerateShape()
+{
+    const auto Asset = DisplayedModel();
+    if (!Asset.IsSet()) return;
+    FString Error;
+    if (!RegenerateModel(*Asset, false, Error)) CandidateStatus = Error;
+}
+
+bool FProductResearch::RegenerateModel(const Yohaku::FAsset &Asset, bool bSurfaceOnly, FString &Error, const FString &PhotoId)
+{
+    if (bStopping) { Error = TEXT("終了処理中のため予約できません。"); return false; }
+    if (!bSurfaceOnly && Asset.Id.StartsWith(TEXT("text-v2-")))
+    {
+        Yohaku::FAsset Verified;
+        FString Prompt;
+        if (!Yohaku::FTextModels::Resolve(Asset.Id, Asset.ManifestHash, Verified, Error, &Prompt) || !GenerateText(Prompt, Error))
+            return false;
+        CandidateStatus = TEXT("元の説明でモデルの再生成を予約しました。");
+        return true;
+    }
+    Yohaku::FProductSource Source;
+    FGuid Candidate;
+    if (!Yohaku::FLocalModels::ReadGenerationSource(Asset, Source, Candidate, Error, bSurfaceOnly)) return false;
+    auto *Variant = Source.Variants.FindByPredicate([&](const auto &V) { return V.Id == Asset.VariantId; });
+    if (!Variant) { Error = TEXT("元の色・仕様を確認できません。"); return false; }
+    if (!PhotoId.IsEmpty())
+    {
+        const int32 Index = Variant->Images.IndexOfByPredicate([&](const auto &Image) { return Image.Id == PhotoId; });
+        if (Index == INDEX_NONE) { Error = TEXT("この仕様の写真を選んでください。"); return false; }
+        Variant->ImageUrl = Variant->Images[Index].Url;
+        if (Index > 0) Variant->Images.Swap(0, Index);
+    }
+    if (!Queue.Add(Source, Candidate, Asset.VariantId, Error, bSurfaceOnly ? Asset.Id : FString(),
+                   bSurfaceOnly ? Asset.ManifestHash : FString(), PhotoId, !bSurfaceOnly)) return false;
+    CandidateStatus = bSurfaceOnly ? TEXT("表面の作り直しを予約しました。元の家具は保持します。")
+                                   : TEXT("形と表面の作り直しを予約しました。");
     PollGenerationQueue();
     return true;
 }
@@ -408,7 +508,8 @@ void FProductResearch::PollGenerationQueue()
         FString Error;
         const bool Started = Job->Kind == EGenerationJobKind::Text
             ? TextGeneration.Start(Job->Prompt, Error)
-            : LocalGeneration.Start(Job->GenerationSource(), Job->Candidate, Job->Variant, Error);
+            : LocalGeneration.Start(Job->GenerationSource(), Job->Candidate, Job->Variant, Error,
+                                    Job->SurfaceModel, Job->SurfaceHash, Job->bFreshShape);
         const FString Name = Job->Kind == EGenerationJobKind::Text ? Job->Prompt.Left(40) : Job->Source.Name;
         if (Started)
         {
@@ -528,9 +629,6 @@ void FProductResearch::Shutdown()
     Cancel();
     LocalGeneration.Cancel();
     TextGeneration.Cancel();
-    TArray<FGuid> Ids;
-    for (const auto &Job : Queue.Entries()) Ids.Add(Job.Id);
-    for (const auto &Id : Ids) Queue.Cancel(Id);
 }
 FString FProductResearch::QueueProgress() const
 {
@@ -577,4 +675,10 @@ void FProductResearch::SelectGenerated(const FGuid &Id)
 void FProductResearch::InspectGenerated(const Yohaku::FAsset &Asset)
 {
     Cancel(); Input = Asset.SourceUrl; InspectedModel = Asset;
+}
+void FProductResearch::ForgetDeletedModel(const FString &Id)
+{
+    if (InspectedModel.IsSet() && InspectedModel->Id == Id)
+        InspectedModel.Reset();
+    Queue.ForgetDeletedModel(Id);
 }

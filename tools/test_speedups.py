@@ -1,8 +1,22 @@
 from pathlib import Path
 import sys,unittest,tempfile,os,time
+from unittest.mock import patch
 root=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np
+
+class ComfyRevision(unittest.TestCase):
+    def test_wrong_or_missing_checkout_fails_preflight(self):
+        from comfy_runtime import COMFY_REV, verify_revision
+        profile = {'comfyRoot': 'fixture'}
+        with patch('subprocess.check_output', return_value=COMFY_REV+'\n'):
+            self.assertEqual(verify_revision(profile), COMFY_REV)
+        with patch('subprocess.check_output', return_value='unexpected'):
+            with self.assertRaisesRegex(RuntimeError, '一致しません'):
+                verify_revision(profile)
+        with patch('subprocess.check_output', side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(RuntimeError, 'Git'):
+                verify_revision(profile)
 
 class GpuMedian(unittest.TestCase):
     def test_same_values_as_scipy(self):

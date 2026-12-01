@@ -102,11 +102,12 @@ def near_alternatives(verified,turn):
     first=verified[0];rows=[r for r in verified[1:] if turn(r)<turn(first)+TURN_STEP and abs(r[1][1]-first[1][1])>ELEVATION_APART]
     return sorted(rows,key=lambda r:(-r[0]['iou'],r[0]['meanBoundary']))[:ALTERNATIVES]
 
-def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limit=75,prefer_near=False,accept_outer=False,boundary_limits=(1.5,4)):
+def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limit=75,prefer_near=False,accept_outer=False,boundary_limits=(1.5,4),search_basins=12):
     """azimuth_limit 180 searches every side; prefer_near then settles near-equal poses by the smaller turn.
     accept_outer also takes a pose whose outer outline agrees while openings (slats, thin frames) differ, and says so.
     boundary_limits: (mean, p95) at the 192-px search size. Shape refinement passes a wider limit,
-    because its purpose is to remove exactly the outline disagreement that the strict limit rejects."""
+    because its purpose is to remove exactly the outline disagreement that the strict limit rejects.
+    Smaller search_basins bounds the work of alternate-view checks. A timed-out search still verifies its best poses."""
     from PIL import Image
     from photo_camera import camera_for,project
     started=time.perf_counter()
@@ -167,13 +168,13 @@ def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limi
               for el in (2,9,18,30,50) for distance in (2,4,8,25)]
         # Thin legs overlap little until nearly right, so the first pass follows the outline distance.
         with ThreadPoolExecutor(SEARCH_THREADS) as pool:
-            candidates=list(zip(pool.map(lambda p:evaluate(p,128,30,.03)[0],grid),grid))
+            candidates.extend(zip(pool.map(lambda p:evaluate(p,128,30,.03)[0],grid),grid))
         candidates.sort(key=lambda x:x[0])
         # Keep distinct pose basins rather than four nearly identical seeds.
         seeds=[]
         for row in candidates:
             if all(abs((row[1][0]-x[1][0]+180)%360-180)>20 or abs(row[1][1]-x[1][1])>8 for x in seeds):seeds.append(row)
-            if len(seeds)==12:break
+            if len(seeds)==search_basins:break
         # Simplex refinement: the parameters are strongly coupled (distance, elevation and scale trade against each
         # other), which one-parameter-at-a-time steps could not follow.
         from scipy.optimize import minimize
@@ -183,12 +184,15 @@ def fit_mesh(photo,vertices,faces,*,max_renders=9000,max_seconds=60,azimuth_limi
             r=minimize(lambda q:evaluate(np.clip(q,lower,upper),size,*weights)[0],p,method='Nelder-Mead',options=dict(initial_simplex=simplex,maxfev=evaluations,xatol=1e-3,fatol=1e-5,adaptive=True))
             return float(r.fun),np.clip(r.x,lower,upper)
         with ThreadPoolExecutor(SEARCH_THREADS) as pool:
-            best_seen=list(pool.map(lambda row:refine(refine(row[1],128,1.,120,30,.03)[1],128,.6,200),seeds))
+            best_seen.extend(pool.map(lambda row:refine(refine(row[1],128,1.,120,30,.03)[1],128,.6,200),seeds))
             best_seen.sort(key=lambda row:row[0])
             # Fine masks resolve slender legs that can be only one or two pixels at 128.
-            refined=list(pool.map(lambda row:refine(refine(row[1],192,.35,260)[1],192,.12,200),best_seen[:4]))
+            fine_basins=min(4,max(1,search_basins//2))
+            refined=list(pool.map(lambda row:refine(refine(row[1],192,.35,260)[1],192,.12,200),best_seen[:fine_basins]))
         best_seen=refined
-    except Budget:exhausted=True
+    except Budget:
+        exhausted=True
+        if not best_seen:best_seen=sorted(candidates,key=lambda row:row[0])[:search_basins]
     if not best_seen:return rejected('mesh-camera-budget-exhausted',renders=renders,seconds=time.perf_counter()-began)
     best_seen.sort(key=lambda x:x[0]);verified=[]
     # Verification renders are reserved, bounded separately, after search stops.

@@ -9,9 +9,9 @@ class PhotoValidation(unittest.TestCase):
   with tempfile.TemporaryDirectory() as temp:
    root=Path(temp);(root/'runtime-lock.json').write_text(json.dumps({'files':{}}))
    profile=dict(photoAnalysisModel=str(root/'model'),photoAnalysisProjector=str(root/'projector'),photoAnalysisServer=str(root/'server'))
-   with patch('quantized_photo.digest',side_effect=lambda p: {'model':MODEL_HASH,'projector':PROJECTOR_HASH}.get(Path(p).name,'adapter')):
+   with patch('comfy_runtime.known_digest',side_effect=lambda p,profile: {'model':MODEL_HASH,'projector':PROJECTOR_HASH}.get(Path(p).name,'adapter')):
     self.assertEqual(identity(profile)['model'],'Qwen/Qwen3-VL-4B-Instruct-GGUF')
-   with patch('quantized_photo.digest',side_effect=lambda p: {'model':MODEL_HASH,'projector':'bad'}.get(Path(p).name,'adapter')):
+   with patch('comfy_runtime.known_digest',side_effect=lambda p,profile: {'model':MODEL_HASH,'projector':'bad'}.get(Path(p).name,'adapter')):
     with self.assertRaises(AssertionError):identity(profile)
   for edge in (448,768,1024):self.assertEqual(settings({'photoAnalysisImageEdge':edge})['imageEdge'],edge)
   for edge in (447,769,True,'768'):
@@ -21,7 +21,7 @@ class PhotoValidation(unittest.TestCase):
   with tempfile.TemporaryDirectory() as temp:
    root=Path(temp);(root/'runtime-lock.json').write_text(json.dumps({'files':{}}))
    profile=dict(photoAnalysisModel=str(root/'gemma-4-12b-it-qat-q4_0.gguf'),photoAnalysisProjector=str(root/'mmproj'),photoAnalysisServer=str(root/'server'),photoAnalysisImageEdge=448,photoAnalysisParallel=3)
-   with patch('quantized_photo.digest',side_effect=lambda p:{'gemma-4-12b-it-qat-q4_0.gguf':GEMMA_HASH,'mmproj':GEMMA_PROJECTOR_HASH}.get(Path(p).name,'adapter')):evidence=identity(profile)
+   with patch('comfy_runtime.known_digest',side_effect=lambda p,profile:{'gemma-4-12b-it-qat-q4_0.gguf':GEMMA_HASH,'mmproj':GEMMA_PROJECTOR_HASH}.get(Path(p).name,'adapter')):evidence=identity(profile)
    self.assertIn('gemma-4-12B',evidence['model']);self.assertEqual(evidence['runtimeSettings']['imageEdge'],GEMMA_EDGE);self.assertEqual(evidence['runtimeSettings']['parallel'],1)
  def test_schema_rejects_wrong_types_and_extra_fields(self):
   good=dict(same_product=True,same_finish=True,same_configuration=False);validate(good,ASSOCIATION_SCHEMA)

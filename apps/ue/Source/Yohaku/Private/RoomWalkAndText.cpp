@@ -31,8 +31,14 @@ void ARoomController::SetPersonHeight(double Cm)
 {
     if (!FMath::IsFinite(Cm) || Cm < 80 || Cm > 220)
     { Notice = TEXT("身長は80〜220cmで指定してください"); return; }
-    if (bWalking && !Yohaku::CanWalk(Document.Get(), WalkPosition, Cm * 10))
-    { Notice = TEXT("この位置にはその身長で立てません。広い場所へ移動してください"); return; }
+    if (bWalking)
+    {
+        const auto Closed = Projection->ClosedDoors();
+        if (!Yohaku::CanWalk(Document.Get(), WalkPosition, Cm * 10, &Closed))
+        { Notice = TEXT("この位置にはその身長で立てません。広い場所へ移動してください"); return; }
+        if (WalkSeat.IsSet() && !HasSeatedEyeClearance(*WalkSeat, Cm))
+        { Notice = TEXT("この座面ではその身長の目線が遮られます"); return; }
+    }
     PersonHeightCm = Cm;
     if (GConfig && !FApp::IsUnattended())
     {
@@ -44,8 +50,10 @@ void ARoomController::SetPersonHeight(double Cm)
 void ARoomController::EnterWalk()
 {
     if (bWalking) return;
+    CloseArrangement();
     FVector2D Start;
-    if (!Yohaku::FindWalkStart(Document.Get(), ActiveRoomId, PersonHeightCm * 10, Start))
+    const auto Closed = Projection->ClosedDoors();
+    if (!Yohaku::FindWalkStart(Document.Get(), ActiveRoomId, PersonHeightCm * 10, Start, &Closed))
     { Notice = TEXT("この部屋に立てる場所がありません。家具の間隔・天井高・身長を確認してください"); return; }
     const auto Center = (CurrentRoom().Min() + CurrentRoom().Max()) / 2;
     const auto Direction = Center - Start;
@@ -76,7 +84,7 @@ bool ARoomController::EnterWalkAt(FVector2D Start, double Yaw)
     WalkPitch = -20;
     bWalking = true; bInitialCameraFitPending = false;
     WalkKeys.Reset();
-    Notice = TEXT("WASD / 矢印で歩く・マウスで見回す・クリックかEでドアを開閉・スイッチで照明・F1で設定・Escで編集へ");
+    Notice = TEXT("WASD / 矢印で歩く・マウスで見回す・Eでドアや照明を操作、椅子に座る・F1で設定・Escで編集へ");
     UpdateCamera();
     ConfigureWalkInput();
     FSlateApplication::Get().SetAllUserFocusToGameViewport();
@@ -86,6 +94,9 @@ void ARoomController::ExitWalk()
 {
     if (!bWalking) return;
     bWalking = false; bShowSettings = false; WalkKeys.Reset(); bRightGesture = false;
+    WalkSeat.Reset();
+    WalkSeatMotion.Reset();
+    bWalkSeatInView = false;
     ViewCamera->GetCameraComponent()->SetFieldOfView(SavedCameraFOV);
     ViewCamera->SetActorLocation(SavedCameraLocation);
     ViewCamera->SetActorRotation(SavedCameraRotation);
@@ -94,13 +105,31 @@ void ARoomController::ExitWalk()
 }
 void ARoomController::TickWalk(float Dt)
 {
+    const bool bSeatWasMoving = WalkSeatMotion.IsSet();
+    if (bSeatWasMoving)
+    {
+        WalkSeatMotion->Elapsed += FMath::Max(0.f, Dt);
+        if (WalkSeatMotion->Elapsed >= WalkSeatMotion->Duration())
+            WalkSeatMotion.Reset();
+        UpdateCamera();
+        return;
+    }
     const auto Focus = FSlateApplication::Get().GetKeyboardFocusedWidget();
     const FString Type = Focus.IsValid() ? Focus->GetTypeAsString() : FString();
     if (!FSlateApplication::Get().IsActive() || bShowSettings || bShowResearch || Type.Contains(TEXT("EditableText")) || Type.Contains(TEXT("SpinBox")))
-    { WalkKeys.Reset(); bRightGesture = false; return; }
+    {
+        WalkKeys.Reset();
+        bRightGesture = false;
+        return;
+    }
     float MouseX = 0, MouseY = 0;
     GetInputMouseDelta(MouseX, MouseY);
     ApplyWalkLook(MouseX, MouseY);
+    if (WalkSeat.IsSet())
+    {
+        UpdateCamera();
+        return;
+    }
     const double Forward = (WalkKeys.Contains(EKeys::W) || WalkKeys.Contains(EKeys::Up) ? 1. : 0.) -
                            (WalkKeys.Contains(EKeys::S) || WalkKeys.Contains(EKeys::Down) ? 1. : 0.);
     const double Side = (WalkKeys.Contains(EKeys::D) || WalkKeys.Contains(EKeys::Right) ? 1. : 0.) -
@@ -111,6 +140,8 @@ void ARoomController::TickWalk(float Dt)
     const auto Closed = Projection->ClosedDoors();
     if (!Direction.IsNearlyZero()) WalkPosition = Yohaku::MoveWalk(Document.Get(), WalkPosition, Direction * 1400 * FMath::Clamp(double(Dt), 0., .25), PersonHeightCm * 10, &Closed);
     UpdateCamera();
+    FSeatProfile Profile;
+    bWalkSeatInView = FindWalkSeat(Profile) != nullptr;
 }
 bool ARoomController::ToggleSwitchAhead()
 {

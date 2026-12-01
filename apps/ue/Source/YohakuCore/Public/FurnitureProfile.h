@@ -1,0 +1,63 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Dom/JsonObject.h"
+
+// Per-model furniture information written by apps/ue/Tools/furniture_profile.py (ADR-044 sections 9 and 10).
+// The file lives next to the models as furniture-profiles.json; this reader never writes it.
+namespace Yohaku
+{
+enum class EFurnitureCategory : uint8
+{
+    Sofa, Armchair, Chair, Stool, DiningTable, CoffeeTable, SideTable, Desk, TvBoard, Tv, OpenShelf, Cabinet, Wardrobe, Bed, Lamp, Plant, Rug, Appliance, Other
+};
+enum class EFurniturePlacement : uint8 { Wall, Free, Either };
+
+struct FFurnitureColour
+{
+    double L = 0, A = 0, B = 0;
+    FString Hex;
+    double Share = 0;
+    bool bMetal = false;
+};
+struct FFurnitureTaste
+{
+    FString Name;
+    double Confidence = 0;
+};
+// One line of the product page's material field ("張地：ポリエステル" -> part 張地, fabric), ADR-044 section 10.
+struct FFurnitureMaterialPart
+{
+    FString Part, Material, Text;
+};
+struct FFurnitureProfile
+{
+    FString ModelId, VersionHash;
+    EFurnitureCategory Category = EFurnitureCategory::Other;
+    EFurniturePlacement Placement = EFurniturePlacement::Either;
+    bool bFrontPositiveY = true; // photo models +Y, text models -Y
+    FVector SizeMm = FVector::ZeroVector; // width, depth, height
+    bool bHasLegs = false;
+    TArray<FFurnitureColour> Colours;
+    TArray<FString> Materials;
+    TArray<FFurnitureTaste> Tastes;
+    FString CategorySource, TastesSource, ColoursSource;
+    FString MaterialsSource; // page | ai | colour | text-recipe; empty in files written before ADR-044 section 10
+    TArray<FFurnitureMaterialPart> MaterialParts; // only when MaterialsSource is page
+    TSharedPtr<FJsonObject> User; // hand-edited values; never overwritten by the profiler
+};
+
+class YOHAKUCORE_API FFurnitureProfiles
+{
+public:
+    // Reads schema 1. A bad file is rejected as a whole (false, Error); a bad entry is rejected alone and listed in Rejected.
+    bool Parse(const FString &Json, FString &Error, TArray<FString> *Rejected = nullptr);
+    // Null unless the id exists and its versionHash equals VersionHash (a changed model has no profile until rebuilt).
+    const FFurnitureProfile *Find(const FString &ModelId, const FString &VersionHash) const;
+    int32 Num() const { return Profiles.Num(); }
+
+private:
+    TMap<FString, FFurnitureProfile> Profiles;
+};
+
+YOHAKUCORE_API FString FurnitureCategoryName(EFurnitureCategory);
+}

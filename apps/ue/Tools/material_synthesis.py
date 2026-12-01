@@ -704,7 +704,7 @@ def guided_materials(guide,samples):
             tileScaleMm=sample['tileScaleMm'] if sample else PARAMETERS[kind][3],status=sample['status'] if sample else 'colour-estimate-insufficient-sample',roughness=f['roughness']))
     return rows
 
-def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=None,detail_weight=None,observed_low=None,exemplar_views=None,surface_parts=None,colour_override=None,shallow=None,near_occlusion=None,seen_facing=None,guide=None):
+def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=None,detail_weight=None,observed_low=None,exemplar_views=None,surface_parts=None,colour_override=None,shallow=None,near_occlusion=None,seen_facing=None,guide=None,direct_projection=None):
     """Transfer MATERIAL IDs from observations; sample synthesized tiles in object space."""
     from scipy.spatial import cKDTree
     from scipy.ndimage import map_coordinates
@@ -812,6 +812,7 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
             tile=seamless_tile(straight_grain(patch) if kind=='wood' else patch)
         else:tile=np.broadcast_to(np.asarray(sample['meanRgb'],np.float32),(256,256,3)).copy()
         tile_scale=max(float(sample['tileScaleMm']),1)
+        exemplar=None
         if detail is not None:
             # Base colour of this material as photographed (median of its visible texels); the small
             # sample tile is biased toward its brighter interior and is only a fallback.
@@ -856,6 +857,13 @@ def generate_atlas(positions,normals,valid,observed,seen,plan,out,photos,detail=
             fine=tile@np.array([.2126,.7152,.0722]);fine=fine/np.maximum(gaussian_filter(fine,FINE_TILE,mode='wrap'),.02)
             fine=map_coordinates(fine,coords,order=1,mode='grid-wrap')
             c=fit_gamut(np.asarray(base)[None]*guide['grain'][area]*(1+FINE_SHARE*(fine-1))[:,None])
+        if direct_projection is not None and kind in ('wood','fabric','leather') and (sample['samplePixels'] or exemplar is not None):
+            from surface_detail import sample_nonperiodic
+            unseen=~direct_projection[area]
+            if unseen.any():
+                texture=sample_nonperiodic(tile,uv[unseen],tile_scale)
+                colour=np.maximum(np.mean(tile,axis=(0,1)),.04)
+                c[unseen]=np.clip(c[unseen]*(.55+.45*texture/colour),0,1)
         h=(c@np.array([.2126,.7152,.0722])-float(np.mean(c@np.array([.2126,.7152,.0722]) if guide is not None and len(c) else tile)))*bump
         if detail is not None:
             # Visible faces: the photographed grain, creases and seams on the material's own colour.

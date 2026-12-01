@@ -5,15 +5,18 @@
 #include "Components/BoxComponent.h"
 #include "Components/MeshComponent.h"
 #include "TextFurniture.h"
+#include "TextModels.h"
 #include "WalkNavigation.h"
 #include "RoomEditorWidget.h"
 #include "Camera/PlayerCameraManager.h"
 #include "InputKeyEventArgs.h"
 #include "LayoutStorage.h"
 #include "LocalModels.h"
+#include "ProductResearch.h"
 #include "SceneProjection.h"
 #include "RoomEditorStyle.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
 #include "Dom/JsonObject.h"
@@ -154,6 +157,46 @@ void ARoomController::RunInteractionSmokeTest()
     FurniturePrompt = TEXT("600インチのテレビ"); PrepareLegacyTextFurniture();
     Check(Document.Get() == BeforeText && !HoldingFurniture(), TEXT("Invalid text creates nothing"));
     Cancel();
+    {
+        const FString Recipe = TEXT(R"({"format":"yohaku-text-geometry","version":2,"prompt":"chair","generator":"Qwen3-VL-4B / assembly-v2","specifiedAxes":[],"recipe":{"supported":true,"name":"chair","note":"estimated","sizeMm":[500,500,800],"parts":[{"shape":"roundedbox","material":"wood","role":"seat","rotation":[0,0,0],"center":[0.62,0.44,0.55],"size":[0.72,0.8,0.1]},{"shape":"box","material":"wood","role":"leg","rotation":[0,0,0],"center":[0.5,0.5,0.25],"size":[0.1,0.1,0.5]}]}})");
+        FEdit Add;
+        FString Error;
+        Add.Type = EEditType::Add;
+        if (FTextModels::DecodeRecipe(Recipe, Add.Asset, Error))
+        {
+            Add.Asset.Id = TEXT("text-v2-seating-smoke-") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+            Add.Asset.ManifestHash = TEXT("seating-smoke-fixture");
+            Add.Item.AssetId = Add.Asset.Id;
+            Add.Item.RoomId = ActiveRoomId;
+            Add.Item.X = Add.Item.Z = 2000;
+            Add.Item.Yaw = UE_DOUBLE_PI / 2;
+            const bool Added = Document.Commit(Add, Error);
+            Check(Added, TEXT("Generated chair fixture places"));
+            if (Added)
+            {
+                Refresh();
+                Selected = Add.Item.Id;
+                Check(SelectedSeatProfile().OffsetCm.Equals(FVector(6, -3, 48), .01),
+                      TEXT("Generated chair uses the named seat part"));
+                const double SavedHeight = PersonHeightCm;
+                SetPersonHeight(170);
+                EnterWalkAt({1080, 2000}, 0);
+                WalkPitch = -40;
+                if (bWalking) UpdateCamera();
+                Key(EKeys::E);
+                TickWalk(.6f);
+                Check(WalkSeat.IsSet() && WalkSeat->ItemId == Add.Item.Id &&
+                          ViewCamera->GetActorLocation().Equals(FVector(197, 194, 121.1), .01) &&
+                          FMath::IsNearlyEqual(FRotator::NormalizeAxis(WalkYaw), 180.),
+                      TEXT("E sits on the generated chair at its rotated seat point"));
+                ExitWalk();
+                SetPersonHeight(SavedHeight);
+                Undo();
+            }
+        }
+        else
+            Check(false, TEXT("Generated chair fixture decodes"));
+    }
     StartPlacement(EVariant::Brown);
     const auto Empty = Document.Get();
     const int32 InitialHistory = Document.UndoCount();
@@ -169,6 +212,99 @@ void ARoomController::RunInteractionSmokeTest()
     Check(DropFurniture(), TEXT("Click-style drop creates item"));
     const FGuid Id = Selected;
     const Yohaku::FScene Original = Document.Get();
+    {
+        const FString AssetId = SelectedItem()->AssetId;
+        const TCHAR *Section = TEXT("Yohaku.Seating");
+        FString PreviousProfile;
+        const bool HadProfile = GConfig->GetString(Section, *AssetId, PreviousProfile, GGameUserSettingsIni);
+        ResetSelectedSeatProfile();
+        const FSeatProfile Automatic = SelectedSeatProfile();
+        Check(Automatic.OffsetCm.Equals(FVector(0, 8.5, 41)), TEXT("Built-in sofa uses cushion position and height"));
+        const FSeatProfile Manual{{8, 5, 48}, 15};
+        SetSelectedSeatProfile(Manual);
+        Check(SelectedSeatProfile().OffsetCm.Equals(Manual.OffsetCm) &&
+                  SelectedSeatProfile().FacingCorrection == Manual.FacingCorrection, TEXT("Seat model override reads back"));
+        SetSelectedSeatProfile({{0, 0, -2}, 0});
+        Check(SelectedSeatProfile().OffsetCm.Equals(Manual.OffsetCm), TEXT("Invalid seat height preserves model override"));
+        SetSelectedSeatEnabled(false);
+        Check(SelectedSeatProfile().OffsetCm.Z == 0, TEXT("Seating can be disabled for a model"));
+        SetSelectedSeatProfile(Manual);
+        const double SavedHeight = PersonHeightCm;
+        SetPersonHeight(170);
+        const FVector2D StandAt(2400, 1050);
+        const FVector EditCamera = ViewCamera->GetActorLocation();
+        const int32 UndoCount = Document.UndoCount();
+        Check(EnterWalkAt(StandAt, 90), TEXT("Walk starts in front of sofa"));
+        Key(EKeys::E);
+        Check(!WalkSeat.IsSet(), TEXT("Looking above the sofa does not sit"));
+        WalkPitch = -40;
+        UpdateCamera();
+        const FVector StandingCamera = ViewCamera->GetActorLocation();
+        const FRotator StandingRotation = ViewCamera->GetActorRotation();
+        Key(EKeys::E);
+        Check(WalkSeatMotion.IsSet() && ViewCamera->GetActorLocation().Equals(StandingCamera) &&
+                  ViewCamera->GetActorRotation().Equals(StandingRotation),
+              TEXT("Sitting starts from the standing camera"));
+        TickWalk(.275f);
+        const FVector MidSeat = ViewCamera->GetActorLocation();
+        Check(WalkSeatMotion.IsSet() && MidSeat.Z < StandingCamera.Z && MidSeat.Z > 121.1 &&
+                  MidSeat.Y > StandingCamera.Y && MidSeat.Y < 195.,
+              TEXT("Sitting lowers and moves the camera before reaching the cushion"));
+        Key(EKeys::E);
+        Check(WalkSeat.IsSet() && WalkSeatMotion.IsSet(), TEXT("Repeated E does not interrupt sitting"));
+        TickWalk(.3f);
+        Check(WalkSeat.IsSet() && WalkSeat->ItemId == Id && WalkSeatHint().Contains(TEXT("立つ")) &&
+                  !WalkSeatMotion.IsSet() &&
+                  ViewCamera->GetActorLocation().Equals(FVector(232, 195, 121.1), .01) &&
+                  FMath::IsNearlyEqual(FRotator::NormalizeAxis(WalkYaw), -75., .01),
+              TEXT("E sits at the configured point facing the sofa front"));
+        const FVector SeatedCamera = ViewCamera->GetActorLocation();
+        Key(EKeys::W);
+        ApplyWalkLook(20, 0);
+        UpdateCamera();
+        Check(WalkKeys.IsEmpty() && ViewCamera->GetActorLocation().Equals(SeatedCamera) &&
+                  !FMath::IsNearlyEqual(FRotator::NormalizeAxis(WalkYaw), -75., .01),
+              TEXT("Seated player can look around without walking"));
+        WalkPosition = {-100000, -100000};
+        Key(EKeys::E);
+        Check(WalkSeat.IsSet() && !WalkSeatMotion.IsSet() && ViewCamera->GetActorLocation().Equals(SeatedCamera),
+              TEXT("Standing stays seated when the destination is blocked"));
+        WalkPosition = StandAt;
+        const double SeatedPitch = ViewCamera->GetActorRotation().Pitch;
+        Key(EKeys::E);
+        Check(!WalkSeat.IsSet() && WalkSeatMotion.IsSet() && WalkSeatMotion->bStandingUp &&
+                  ViewCamera->GetActorLocation().Equals(SeatedCamera),
+              TEXT("Standing starts at the current seated camera"));
+        Key(EKeys::W);
+        Key(EKeys::E);
+        TickWalk(.18f);
+        Check(WalkSeatMotion.IsSet() && WalkKeys.IsEmpty() && ViewCamera->GetActorLocation().Y < SeatedCamera.Y &&
+                  ViewCamera->GetActorLocation().Z < 135. && ViewCamera->GetActorRotation().Pitch < SeatedPitch,
+              TEXT("Standing leans toward the exit before rising and defers movement"));
+        TickWalk(.2f);
+        Check(WalkSeatMotion.IsSet() && ViewCamera->GetActorLocation().Z > SeatedCamera.Z &&
+                  ViewCamera->GetActorLocation().Z < 158.1,
+              TEXT("Standing raises the viewpoint continuously"));
+        TickWalk(.32f);
+        Check(!WalkSeatMotion.IsSet() && ViewCamera->GetActorLocation().Equals(FVector(240, 105, 158.1), .01),
+              TEXT("Standing finishes at the original walking point"));
+        Key(EKeys::W);
+        Check(WalkKeys.Contains(EKeys::W), TEXT("Walking input resumes after standing"));
+        WalkKeys.Reset();
+        WalkYaw = 90;
+        WalkPitch = -40;
+        UpdateCamera();
+        Key(EKeys::E);
+        TickWalk(.2f);
+        Key(EKeys::Escape);
+        Check(!bWalking && !WalkSeat.IsSet() && !WalkSeatMotion.IsSet() && ViewCamera->GetActorLocation().Equals(EditCamera) &&
+                  Document.Get() == Original && Document.UndoCount() == UndoCount,
+              TEXT("Esc exits seating and restores the edit view without modifying the scene"));
+        SetPersonHeight(SavedHeight);
+        Selected = Id;
+        if (HadProfile) GConfig->SetString(Section, *AssetId, *PreviousProfile, GGameUserSettingsIni);
+        else ResetSelectedSeatProfile();
+    }
     Document.MarkSaved();
     Selected = Id;
     ToggleSelectedPositionLock();
@@ -482,6 +618,264 @@ void ARoomController::RunInteractionSmokeTest()
         for (int32 I = 0; I < 5; ++I)
             Undo();
     }
+    {
+        // ADR-044 section 11 (2-2): おすすめ配置. Button -> three plans -> preview -> decide -> undo; locked furniture never moves; Esc puts
+        // the 3D view back. A fixed seed, no furniture profiles (the isolated model root has none), and the rule settings go beside the
+        // isolated layouts, never to the user's Preferences folder.
+        const FDocument SavedForArrange = Document;
+        const FGuid SavedArrangeRoom = ActiveRoomId;
+        Document = FDocument();
+        ActiveRoomId = Document.Get().Rooms[0].Id;
+        ClearSelection();
+        const FVector2D Spots[] = {{1200, 1200}, {3000, 1000}, {1400, 2600}, {3200, 2800}};
+        FGuid LockedId;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            StartPlacement(I % 2 ? EVariant::BlueGray : EVariant::Brown);
+            Preview.X = Spots[I].X;
+            Preview.Z = Spots[I].Y;
+            Preview.Yaw = I * 0.9;
+            DropFurniture();
+            if (I == 3) LockedId = Selected;
+        }
+        Cancel();
+        Selected = LockedId;
+        ToggleSelectedPositionLock();
+        ClearSelection();
+        const auto Placed = Document.Get();
+        const int32 PlacedHistory = Document.UndoCount();
+        const FItem *LockedBefore = Placed.Items.FindByPredicate([&](const FItem &I) { return I.Id == LockedId; });
+        Check(Placed.Items.Num() == 4 && LockedBefore && LockedBefore->bPositionLocked, TEXT("Arrangement fixture: four pieces, one locked"));
+        ArrangeSeed = 1;
+        OpenArrangement();
+        Check(ArrangeStage == EArrangeStage::Setup && ArrangeRoomId == Placed.Rooms[0].Id, TEXT("The arrangement button opens the room and mode step on the room with the furniture"));
+        RunArrangement();
+        Check(ArrangeStage == EArrangeStage::Working, TEXT("Calculating runs off the game thread"));
+        Check(WaitForArrangement(60) && ArrangeResult.IsValid() && ArrangeResult->Plans.Num() == 3, TEXT("Calculation gives three plan cards"));
+        const FString FirstTotals = ArrangeResult.IsValid() ? FString::Printf(TEXT("%.6f %.6f %.6f"), ArrangeResult->Plans.Num() > 0 ? ArrangeResult->Plans[0].Total : 0.0,
+                                                                              ArrangeResult->Plans.Num() > 1 ? ArrangeResult->Plans[1].Total : 0.0,
+                                                                              ArrangeResult->Plans.Num() > 2 ? ArrangeResult->Plans[2].Total : 0.0) : FString();
+        Check(Document.Get() == Placed && Document.UndoCount() == PlacedHistory, TEXT("Calculating does not change the document"));
+        if (ArrangeResult.IsValid() && ArrangeResult->Plans.Num() == 3)
+        {
+            const FArrangePlan Plan0 = ArrangeResult->Plans[0];
+            const FItem *PlanMoved = Plan0.Poses.FindByPredicate([&](const FItem &I) { return I.Id != LockedId; });
+            const FItem *PlanOriginal = PlanMoved ? Placed.Items.FindByPredicate([&](const FItem &I) { return I.Id == PlanMoved->Id; }) : nullptr;
+            PreviewArrangement(0);
+            const auto *Actor = PlanMoved ? Projection->Find(PlanMoved->Id) : nullptr;
+            const auto *LockedActor = Projection->Find(LockedId);
+            Check(ArrangePreview == 0 && Actor && PlanOriginal && FMath::Abs(Actor->GetActorLocation().X - PlanMoved->X / 10) < .01 && FMath::Abs(Actor->GetActorLocation().Y - PlanMoved->Z / 10) < .01 &&
+                      (PlanMoved->X != PlanOriginal->X || PlanMoved->Z != PlanOriginal->Z || PlanMoved->Yaw != PlanOriginal->Yaw),
+                  TEXT("Pressing a card shows that plan in 3D"));
+            Check(Document.Get() == Placed && Document.UndoCount() == PlacedHistory && !Plan0.Poses.ContainsByPredicate([&](const FItem &I) { return I.Id == LockedId; }),
+                  TEXT("The preview leaves the document alone and the locked piece is not in the plan"));
+            Check(LockedActor && FMath::Abs(LockedActor->GetActorLocation().X - LockedBefore->X / 10) < .001 && FMath::Abs(LockedActor->GetActorLocation().Y - LockedBefore->Z / 10) < .001,
+                  TEXT("The locked piece does not move by a millimetre in the preview"));
+            PreviewArrangement(1);
+            Check(ArrangePreview == 1 && Projection->Find(PlanMoved->Id) && ArrangeResult->Plans[1].Poses.ContainsByPredicate([&](const FItem &I) { return I.Id == PlanMoved->Id; }), TEXT("Another card switches the preview"));
+            ShowArrangeBreakdown(0);
+            const FArrangePlan &Shown = ArrangeResult->Plans[0];
+            double Sum = 0;
+            for (const FRuleScore &S : Shown.Breakdown) Sum += S.Points;
+            Check(ArrangeBreakdown == 0 && Shown.Breakdown.Num() == 30 && FMath::Abs(Sum - Shown.Total) < 1e-6, TEXT("The breakdown lists all 30 rules and adds up to the card's score"));
+            OpenArrangeRules(TEXT("tidiness"));
+            Check(bShowArrangeRules && ArrangeRuleFocus == TEXT("tidiness"), TEXT("A breakdown row opens the rule settings at that rule"));
+            Key(EKeys::Escape);
+            Check(!bShowArrangeRules && ArrangeBreakdown == 0 && ArrangeStage == EArrangeStage::Plans, TEXT("Esc closes the rule settings first"));
+            Key(EKeys::Escape);
+            Check(ArrangeBreakdown == -2 && ArrangeStage == EArrangeStage::Plans, TEXT("Esc then closes the breakdown"));
+            PreviewArrangement(0);
+            Key(EKeys::Escape);
+            const auto *BackActor = Projection->Find(PlanMoved->Id);
+            Check(ArrangeStage == EArrangeStage::Closed && Document.Get() == Placed && BackActor && FMath::Abs(BackActor->GetActorLocation().X - PlanOriginal->X / 10) < .01 &&
+                      FMath::Abs(BackActor->GetActorLocation().Y - PlanOriginal->Z / 10) < .01,
+                  TEXT("Esc puts the 3D view back and changes nothing"));
+        }
+        // decide: one edit, locked piece untouched, one undo returns everything
+        OpenArrangement();
+        RunArrangement();
+        const bool bAgain = WaitForArrangement(60);
+        Check(bAgain && ArrangeResult.IsValid() && ArrangeResult->Plans.Num() == 3 &&
+                  FirstTotals == FString::Printf(TEXT("%.6f %.6f %.6f"), ArrangeResult->Plans[0].Total, ArrangeResult->Plans[1].Total, ArrangeResult->Plans[2].Total),
+              TEXT("The same layout and seed give the same plans"));
+        if (bAgain && ArrangeResult.IsValid() && ArrangeResult->Plans.Num() == 3)
+        {
+            const FArrangePlan Chosen = ArrangeResult->Plans[0];
+            PreviewArrangement(0);
+            const bool bApplied = ApplyArrangement(0);
+            const FItem *LockedAfter = Document.Get().Items.FindByPredicate([&](const FItem &I) { return I.Id == LockedId; });
+            bool bPosesMatch = true;
+            for (const FItem &P : Chosen.Poses)
+            {
+                const FItem *Now = Document.Get().Items.FindByPredicate([&](const FItem &I) { return I.Id == P.Id; });
+                bPosesMatch &= Now && Now->X == P.X && Now->Z == P.Z && Now->Yaw == P.Yaw;
+            }
+            Check(bApplied && ArrangeStage == EArrangeStage::Closed && Document.UndoCount() == PlacedHistory + 1 && bPosesMatch, TEXT("\"この案にする\" applies the plan as exactly one edit"));
+            Check(LockedAfter && LockedAfter->X == LockedBefore->X && LockedAfter->Z == LockedBefore->Z && LockedAfter->Yaw == LockedBefore->Yaw && LockedAfter->bPositionLocked,
+                  TEXT("The locked piece is exactly where it was after deciding"));
+            Undo();
+            Check(Document.Get() == Placed && Document.UndoCount() == PlacedHistory, TEXT("One undo brings back the whole layout"));
+        }
+        // the layout changing while plans are shown or being made drops them
+        OpenArrangement();
+        RunArrangement();
+        FEdit Nudge;
+        Nudge.Type = EEditType::ArrangeFurniture;
+        FItem Small = Document.Get().Items[0];
+        Small.X += 100;
+        Nudge.FurniturePoses = {Small};
+        FString NudgeError;
+        const bool bNudged = Document.Commit(Nudge, NudgeError);
+        Check(bNudged && !WaitForArrangement(60) && ArrangeStage == EArrangeStage::Failed && !ArrangeMessage.IsEmpty(), TEXT("A result for a layout that changed meanwhile is dropped"));
+        Undo();
+        RunArrangement();
+        WaitForArrangement(60);
+        PreviewArrangement(0);
+        Nudge.FurniturePoses = {Document.Get().Items[0]};
+        Nudge.FurniturePoses[0].Z += 100;
+        Check(Document.Commit(Nudge, NudgeError), TEXT("Arrangement fixture: edit while plans are shown"));
+        Refresh();
+        Check(ArrangeStage == EArrangeStage::Failed && !ArrangeResult.IsValid(), TEXT("Plans are closed when the layout changes under them"));
+        Undo();
+        CloseArrangement();
+        Check(ArrangeStage == EArrangeStage::Closed && Document.Get() == Placed, TEXT("Arrangement fixture restored"));
+        // rules: switching one off takes it out of the score; settings stay beside the isolated layouts
+        OpenArrangement();
+        const FString PrefsPath = ArrangeSettingsPath();
+        Check(PrefsPath.StartsWith(FPaths::ConvertRelativePathToFull(Root)) && !IFileManager::Get().FileExists(*PrefsPath), TEXT("Rule settings use the isolated folder and open without creating a file"));
+        SetArrangeRule(TEXT("tidiness"), false);
+        SetArrangeRule(TEXT("height_variety"), true);
+        SetArrangeHand(EHandedness::Left);
+        FArrangementSettings Saved;
+        FString PrefsError;
+        Check(IFileManager::Get().FileExists(*PrefsPath) && Saved.Load(PrefsPath, PrefsError) && !Saved.IsOn(TEXT("tidiness")) && Saved.Hand == EHandedness::Left, TEXT("Rule changes are saved at once"));
+        Check(ArrangeSettings.HeightRulesConflict(), TEXT("Both opposite height rules on is flagged"));
+        RunArrangement();
+        const bool bOff = WaitForArrangement(60);
+        const FRuleScore *Tidy = bOff && ArrangeResult.IsValid() && !ArrangeResult->Plans.IsEmpty() ? ArrangeResult->Plans[0].Breakdown.FindByPredicate([](const FRuleScore &S) { return S.Key == TEXT("tidiness"); }) : nullptr;
+        Check(Tidy && Tidy->State == ERuleState::Off && Tidy->Points == 0, TEXT("A rule switched off is shown as off with no points"));
+        ResetArrangeRules();
+        Check(ArrangeSettings.IsOn(TEXT("tidiness")) && !ArrangeSettings.IsOn(TEXT("height_variety")) && ArrangeSettings.Hand == EHandedness::Left, TEXT("Reset brings back the switches only"));
+        CloseArrangement();
+        IFileManager::Get().DeleteDirectory(*FPaths::GetPath(PrefsPath), false, true);
+        Document = SavedForArrange;
+        ActiveRoomId = SavedArrangeRoom;
+        ClearSelection();
+        Refresh();
+    }
+    {
+        // ADR-044 section 12: lights in a plan. The planner's own proposals are checked by Yohaku.Core.ArrangementLights (the isolated
+        // model root has no furniture information, so this run proposes none); here a plan that carries light changes is put through the
+        // screen: the card shows them in 3D, Esc takes them back, deciding is one edit, one undo restores furniture and lights.
+        const FDocument SavedForLights = Document;
+        const FGuid SavedLightsRoom = ActiveRoomId;
+        Document = FDocument();
+        ActiveRoomId = Document.Get().Rooms[0].Id;
+        ClearSelection();
+        const FVector2D Spots[] = {{1200, 1200}, {3000, 1000}, {1400, 2600}};
+        for (int32 I = 0; I < 3; ++I)
+        {
+            StartPlacement(I % 2 ? EVariant::BlueGray : EVariant::Brown);
+            Preview.X = Spots[I].X;
+            Preview.Z = Spots[I].Y;
+            Preview.Yaw = I * 0.9;
+            DropFurniture();
+        }
+        Cancel();
+        const FGuid RoomId = Document.Get().Rooms[0].Id;
+        const double RoomHeight = Document.Get().Rooms[0].Height;
+        const struct { double X, Z; bool Pendant; double Kelvin; } Lamps[] = {{2500, 2000, false, 5000}, {3800, 3200, true, 2700}};
+        for (const auto &Lamp : Lamps)
+        {
+            FEdit E;
+            E.Type = EEditType::Light;
+            E.Light.RoomId = RoomId;
+            E.Light.X = Lamp.X, E.Light.Z = Lamp.Z;
+            E.Light.Height = RoomHeight;
+            E.Light.Pitch = -90;
+            E.Light.bCeiling = true;
+            E.Light.bPendant = Lamp.Pendant;
+            E.Light.Intensity = Lamp.Pendant ? 1500 : 4000;
+            E.Light.Temperature = Lamp.Kelvin;
+            FString LampError;
+            Check(Document.Commit(E, LampError), TEXT("Light plan fixture: a ceiling light and a pendant"));
+        }
+        Refresh();
+        const auto LitBase = Document.Get();
+        const int32 LitHistory = Document.UndoCount();
+        const FLight CeilingBefore = LitBase.Lights[0], PendantBefore = LitBase.Lights[1];
+        ArrangeSeed = 1;
+        OpenArrangement();
+        Check(bArrangeLights, TEXT("\"照明も提案する\" is on at the start"));
+        RunArrangement();
+        Check(WaitForArrangement(60) && ArrangeResult.IsValid() && ArrangeResult->Plans.Num() > 0, TEXT("Plans for a room with lights"));
+        const auto InjectLights = [&]() {
+            // what the planner proposes for a room with a sofa and a dining table, made by hand for a room without furniture information
+            FArrangePlan &Plan = ArrangeResult->Plans[0];
+            FLight Ceiling = CeilingBefore, Pendant = PendantBefore, Lamp;
+            Ceiling.Temperature = 3000;
+            Pendant.X = 2000, Pendant.Z = 2200, Pendant.PendantDropMm = 1100;
+            Lamp.RoomId = RoomId;
+            Lamp.X = 350, Lamp.Z = 2500, Lamp.Height = 1200, Lamp.Pitch = -90, Lamp.Intensity = 400, Lamp.Temperature = 2700, Lamp.bArea = false;
+            Plan.ChangedLights = {Ceiling, Pendant};
+            Plan.AddedLights = {Lamp};
+            return Lamp.Id;
+        };
+        if (ArrangeResult.IsValid() && !ArrangeResult->Plans.IsEmpty())
+        {
+            Check(ArrangeResult->Plans[0].ChangedLights.IsEmpty() && ArrangeResult->Plans[0].AddedLights.IsEmpty(), TEXT("No light is proposed for furniture without information"));
+            const FGuid LampId = InjectLights();
+            PreviewArrangement(0);
+            FVector At;
+            float Kelvin = 0;
+            Check(Projection->LightState(PendantBefore.Id, At, Kelvin) && FMath::Abs(At.X - 200) < .01 && FMath::Abs(At.Y - 220) < .01, TEXT("Pressing a card moves the pendant to its place in 3D"));
+            Check(Projection->LightState(CeilingBefore.Id, At, Kelvin) && FMath::Abs(Kelvin - 3000) < .5, TEXT("...and shows the new colour temperature"));
+            Check(Projection->LightState(LampId, At, Kelvin) && FMath::Abs(At.X - 35) < .01 && FMath::Abs(Kelvin - 2700) < .5, TEXT("...and the light the plan adds"));
+            Check(Document.Get() == LitBase && Document.UndoCount() == LitHistory, TEXT("The preview of lights leaves the document alone"));
+            PreviewArrangement(-1);
+            Check(!Projection->LightState(LampId, At, Kelvin) && Projection->LightState(PendantBefore.Id, At, Kelvin) && FMath::Abs(At.X - PendantBefore.X / 10) < .01,
+                  TEXT("The original view brings the lights back"));
+            PreviewArrangement(0);
+            Key(EKeys::Escape);
+            Check(ArrangeStage == EArrangeStage::Closed && Document.Get() == LitBase && !Projection->LightState(LampId, At, Kelvin) &&
+                      Projection->LightState(PendantBefore.Id, At, Kelvin) && FMath::Abs(At.X - PendantBefore.X / 10) < .01 &&
+                      Projection->LightState(CeilingBefore.Id, At, Kelvin) && FMath::Abs(Kelvin - 5000) < .5,
+                  TEXT("Esc puts the lights of the view back"));
+        }
+        OpenArrangement();
+        RunArrangement();
+        if (WaitForArrangement(60) && ArrangeResult.IsValid() && !ArrangeResult->Plans.IsEmpty())
+        {
+            const FGuid LampId = InjectLights();
+            PreviewArrangement(0);
+            const bool bApplied = ApplyArrangement(0);
+            const FLight *PendantNow = Document.Get().Lights.FindByPredicate([&](const FLight &L) { return L.Id == PendantBefore.Id; });
+            FVector At;
+            float Kelvin = 0;
+            Check(bApplied && Document.UndoCount() == LitHistory + 1 && Document.Get().Lights.Num() == 3 && PendantNow && PendantNow->X == 2000 && PendantNow->PendantDropMm == 1100 &&
+                      Document.Get().Lights.ContainsByPredicate([&](const FLight &L) { return L.Id == LampId; }),
+                  TEXT("Deciding applies furniture and lights as exactly one edit"));
+            Check(Projection->LightState(LampId, At, Kelvin) && Projection->LightState(PendantBefore.Id, At, Kelvin) && FMath::Abs(At.X - 200) < .01,
+                  TEXT("The decided lights are in the 3D view"));
+            Undo();
+            Check(Document.Get() == LitBase && Document.UndoCount() == LitHistory && !Projection->LightState(LampId, At, Kelvin) &&
+                      Projection->LightState(PendantBefore.Id, At, Kelvin) && FMath::Abs(At.X - PendantBefore.X / 10) < .01,
+                  TEXT("One undo returns furniture and lights"));
+        }
+        // the switch: off means furniture only
+        OpenArrangement();
+        SetArrangeLights(false);
+        RunArrangement();
+        const bool bPlain = WaitForArrangement(60) && ArrangeResult.IsValid() && !ArrangeResult->Plans.IsEmpty();
+        const FRuleScore *Temp = bPlain ? ArrangeResult->Plans[0].Breakdown.FindByPredicate([](const FRuleScore &S) { return S.Key == TEXT("light_colour_temp"); }) : nullptr;
+        Check(bPlain && Temp && Temp->State == ERuleState::Unchanged && ArrangeResult->Plans[0].ChangedLights.IsEmpty(), TEXT("With \"照明も提案する\" off the lighting rules do not change"));
+        SetArrangeLights(true);
+        CloseArrangement();
+        Document = SavedForLights;
+        ActiveRoomId = SavedLightsRoom;
+        ClearSelection();
+        Refresh();
+    }
     const auto ReferenceScene = Document.Get();
     const FString ReferenceJson = Encode(ReferenceScene);
     Check(Document.ReplaceLoaded(ReferenceJson, Error) && Document.Get() == ReferenceScene,
@@ -490,6 +884,97 @@ void ARoomController::RunInteractionSmokeTest()
     Document = SavedDocument;
     ActiveRoomId = Document.Get().Rooms[0].Id;
     Refresh();
+    if (FApp::IsUnattended() && FParse::Param(FCommandLine::Get(), TEXT("YohakuModelDeletionSmoke")) &&
+        FLocalModels::Root() == FPaths::ConvertRelativePathToFull(Root / TEXT("models")) &&
+        FTextModels::Root() == FPaths::ConvertRelativePathToFull(Root / TEXT("text")))
+    {
+        const auto TextAssets = FTextModels::List();
+        const auto UrlAsset = ModelLibrary.FindByPredicate([](const FAsset &Asset) {
+            return !Asset.SourceUrl.IsEmpty() && !Asset.ProductId.StartsWith(TEXT("own-"));
+        });
+        Check(!TextAssets.IsEmpty() && UrlAsset, TEXT("Text and URL deletion fixtures available"));
+        if (!TextAssets.IsEmpty() && UrlAsset)
+        {
+            const TArray<FAsset> Assets{TextAssets[0], *UrlAsset};
+            bAutosave = false;
+            for (const auto &Asset : Assets)
+            {
+                NewLayout(false);
+                const bool bText = Asset.Id.StartsWith(TEXT("text-v2-"));
+                const FString Path = bText ? FTextModels::Root() / (Asset.Id + TEXT(".json")) : FLocalModels::Root() / Asset.Id;
+                auto Exists = [&]() { return bText ? FPaths::FileExists(Path) : FPaths::DirectoryExists(Path); };
+                if (bText) PlaceTextAsset(Asset);
+                else PlaceStudyAsset(Asset);
+                Preview.X = 2000;
+                Preview.Z = 1600;
+                const bool bPlaced = DropFurniture();
+                const auto *RegenerationAsset = SelectedRegenerationAsset();
+                Check(bPlaced && RegenerationAsset && RegenerationAsset->Id == Asset.Id &&
+                          RegenerationAsset->ManifestHash == Asset.ManifestHash,
+                      TEXT("Placed furniture regeneration uses the selected model and its verified revision"));
+                Save();
+                const FString PlacedJson = Encode(Document.Get());
+                Yohaku::FScene PlacedScene;
+                Check(bPlaced && !Document.Dirty() && Document.ReadLayout(PlacedJson, PlacedScene, Error) &&
+                          PlacedScene.UsesAsset(Asset.Id),
+                      TEXT("Generated furniture placed, saved, and readable"));
+                SetLibraryHidden({Asset.Id}, true);
+                TSet<FString> Hidden;
+                Check(FLocalModels::ReadHidden(Hidden, Error) && Hidden.Contains(Asset.Id) && Exists() &&
+                          !Document.Dirty() && Document.Get().UsesAsset(Asset.Id),
+                      TEXT("Hiding a generated model preserves its files and placement"));
+                SetLibraryHidden({Asset.Id}, false);
+                Check(FLocalModels::ReadHidden(Hidden, Error) && !Hidden.Contains(Asset.Id) && Exists() &&
+                          (bText || ModelLibrary.ContainsByPredicate([&](const auto &A) { return A.Id == Asset.Id; })),
+                      TEXT("Restoring a hidden generated model makes it available again"));
+                DeleteModelFiles(Asset, true);
+                Check(Exists() && Notice.Contains(TEXT("このレイアウト")), TEXT("File deletion blocked while still placed"));
+                FString Other;
+                Check(FLayoutStorage::Create(FLayoutStorage::NextName(), PlacedJson, Other, Error),
+                      TEXT("Second layout uses the same model"));
+                bool bSaveOpenLayout = false;
+                const auto Users = LayoutsUsingModel(Asset.Id, bSaveOpenLayout, Error);
+                Check(Error.IsEmpty() && !bSaveOpenLayout && Users.ContainsByPredicate([&](const auto &L) { return L.Id == Other; }),
+                      TEXT("Model management can open the other layout by ID"));
+                Selected = Document.Get().Items.IsEmpty() ? FGuid() : Document.Get().Items.Last().Id;
+                DeleteSelected();
+                const bool bRemoved = Document.Dirty() && !Document.Get().UsesAsset(Asset.Id);
+                Check(bRemoved, TEXT("Last instance removed before saving"));
+                DeleteModelFiles(Asset, true);
+                Check(Exists() && Document.Dirty(), TEXT("Other layout's placement protects the model and open edits"));
+                if (!Other.IsEmpty())
+                {
+                    const auto Active = FLayoutStorage::ActiveId();
+                    Check(FLayoutStorage::SetActive(Other, Error), TEXT("Simulate another window switching the active layout"));
+                    DeleteModelFiles(Asset, true);
+                    FString OtherJson;
+                    Check(Exists() && Document.Dirty() && FLayoutStorage::LoadId(Other, OtherJson, Error) &&
+                              OtherJson == PlacedJson && FLayoutStorage::SetActive(Active, Error),
+                          TEXT("External layout switch cannot redirect deletion's save"));
+                }
+                DeleteLayout(Other, true);
+                DeleteModelFiles(Asset);
+                Check(Exists() && Document.Dirty(), TEXT("Unconfirmed deletion leaves the model and unsaved edits alone"));
+                Research->InspectGenerated(Asset);
+                DeleteModelFiles(Asset, true);
+                if (Exists())
+                    Checks.Add(MakeShared<FJsonValueString>(TEXT("Model deletion notice: ") + Notice));
+                FString Saved;
+                Yohaku::FScene Scene;
+                Check(!Exists() && !Document.Dirty() && FLayoutStorage::Load(Saved, Error) &&
+                          Document.ReadLayout(Saved, Scene, Error) && !Scene.UsesAsset(Asset.Id) && !Document.CanUndo(),
+                      bText ? TEXT("Text model recycled after last instance removal and layout reloads")
+                            : TEXT("URL model recycled after last instance removal and layout reloads"));
+                Check(!Research->DisplayedModel().IsSet(), TEXT("Deleted model is removed from the product preview"));
+                if (!bText && FPaths::DirectoryExists(FPaths::ProjectDir() / TEXT("Tools/ReviewedModels") / Asset.Id))
+                {
+                    int32 Added = 0;
+                    Check(FLocalModels::InstallBundled(Added, Error) && !Exists(),
+                          TEXT("Bundled URL model stays deleted when the startup installer runs"));
+                }
+            }
+        }
+    }
     auto Result = MakeShared<FJsonObject>();
     Result->SetBoolField(TEXT("passed"), Passed);
     Result->SetArrayField(TEXT("checks"), Checks);

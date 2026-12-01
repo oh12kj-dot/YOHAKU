@@ -43,24 +43,29 @@ UE5.8.2 / C++ / Slateで実装したWindows用の実寸インテリア編集ア�
 このPCのComfyUI同梱Python 3.13とCUDAを使用します。有料APIは使いません。商品写真・公式資料の取得と初回モデル取得にネット接続が必要です。部屋編集自体にPythonは不要です。
 
 ```powershell
-C:/AI/ComfyUI_windows_portable/python_embeded/python.exe tools/setup-textured-3d.py
+C:/AI/ComfyUI_windows_portable/python_embeded/python.exe tools/setup-generation.py
 ```
 
-固定したTripoSRソース・約1.68GBの重み・セグメンテーション重みと専用パッケージを `local-runtime` / `local-models` に準備します。既存ComfyUIのパッケージは変更しません。利用条件は各モデルフォルダーのLICENSEと固定モデル取得記録を参照してください。重みはアプリ配布へ含みません。
+現在の写真生成はTRELLIS.2を使用します。必要な重みと専用パッケージを用意してからセットアップを実行します。スクリプトはComfyUIの版と重みのSHA-256を照合して、アプリの実行設定を書き込みます。重みの出典、配置先、ハッシュは `apps/ue/Tools/generation-models.json` に記録しています。
 
 ## 開発と検証
 
 UE5.8.2、Visual Studio C++、Windows SDKを使用します。UEの場所は `YOHAKU_UE_ROOT` で変更できます。
 
 ```powershell
-powershell -NoProfile -File tools/build-native.ps1 -Package
-powershell -NoProfile -File tools/test-native.ps1
-powershell -NoProfile -File tools/test-interaction-native.ps1
-powershell -NoProfile -File tools/test-product-native.ps1
-powershell -NoProfile -File tools/test-native-network.ps1
+powershell -NoProfile -File tools/build-native.ps1 -Package -ArchiveDirectory build/native-validation/check
+powershell -NoProfile -File tools/test-native.ps1 -Executable build/native-validation/check/Windows/Yohaku.exe
+powershell -NoProfile -File tools/test-interaction-native.ps1 -Executable build/native-validation/check/Windows/Yohaku.exe
+powershell -NoProfile -File tools/test-python.ps1
 ```
 
-Native Automationは9組。配布exeは基本27項目+別プロセス4項目、間取り/2色モデル37項目+別プロセス10項目、実商品取得・候補保存・オフライン復元、実ローカル生成を検査します。`tools/test-expansion-native.ps1` は `-StudyJob` / `-SecondStudyJob`、実生成は `-Generate` を指定します。保存先はartifactsへ隔離します。ネットワーク試験では商品取得中のTCP待受け/UDPエンドポイントが0件であることを確認し、Windows設定は変更しません。
+ビルドの既定出力は `build/native-validation` 配下の新規フォルダーです。`-ArchiveDirectory` で名前を指定する場合も、別の検証フォルダーを用意してください。通常版の反映では `tools/promote-native.ps1 -Source <検証済みのWindowsディレクトリ> -Verification <package-verification.json>` を使います。配布物の検証記録は `tools/test-native.ps1` が作成します。反映した実行ファイルで起動・再起動を再確認し、失敗時は直前の通常版を復元します。Native Automationだけを実行する場合は `tools/test-native.ps1 -CoreOnly` を使います。検証の保存先と証跡は実行ごとに `artifacts` 配下に作成します。
+
+別プロセスの保存と削除の競合は `tools/test-layout-processes.ps1`、通常版の反映と復旧の手順は `tools/test-native-promotion.ps1` で確認できます。
+
+Pythonの検証は `local-runtime` に準備したパッケージを使用し、`-Python` で起動するPythonを指定できます。現行の生成経路で無効になっている面の直交化を調べる場合は `-Experimental` を指定します。過去のメッシュを使った診断には `YOHAKU_MESH_DIAGNOSTIC` に `mesh-diagnostic.npz` のパスを指定します。
+
+実商品取得とネットワークの確認は `tools/test-product-native.ps1` と `tools/test-native-network.ps1` を使用します。`tools/test-expansion-native.ps1` は `-StudyJob` / `-SecondStudyJob`、実生成は `-Generate` を指定します。
 
 1920x1080、生成家具20点・100万三角形、カメラ周回・配置変更・定期保存を含むShippingの30分試験を完走しました。測定3区間のフレーム時間p95は8.02/8.04/8.05ms。これは当該PC・同じ生成アセット20点での結果であり、全商品や実物再現性の合格ではありません。
 

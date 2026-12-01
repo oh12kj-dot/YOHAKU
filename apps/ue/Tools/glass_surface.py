@@ -18,7 +18,27 @@ def _first_hit(origin,direction,a,e1,e2,normal,near,skip):
     hit=np.flatnonzero(ok&(u>=0)&(w>=0)&(u+w<=1)&(x>near)&~skip)
     return 0 if not len(hit) else (1 if normal[hit[np.argmin(x[hit])]]@direction<0 else -1)
 
-def glass_faces(v,f,field):
+def frame_edges(v,f,centres,i,j,camera,photo):
+    """Strong registered lines that separate a pane from its coplanar frame."""
+    from photo_camera import project
+    from multiview_texture import depth_buffer
+    from invented_openings import photo_lines
+    screen,depth=project(v,camera)
+    if np.any(depth<=0):return np.zeros(len(i),bool)
+    xy,z=project(centres,camera);q=(xy[i]+xy[j])/2
+    delta=xy[j]-xy[i];length=np.linalg.norm(delta,axis=1)
+    direction=delta/np.maximum(length,1e-8)[:,None]
+    x,y=np.rint(q).astype(int).T;h,w=photo.shape[:2]
+    x,y=x.clip(0,w-1),y.clip(0,h-1)
+    buffer=depth_buffer(*screen.T,depth,f,photo.shape[:2],True)
+    expected=2/np.maximum(z[i]+z[j],1e-8)
+    visible=np.isfinite(buffer[y,x])&(abs(buffer[y,x]-expected)<expected*.012)&(photo[y,x,3]>.95)
+    strength,nx,ny,strong=photo_lines(photo)
+    return visible&(length>=.75)&(strength[y,x]>max(.012,.55*strong))&(
+        abs(nx[y,x]*direction[:,0]+ny[y,x]*direction[:,1])>.85)
+
+
+def glass_faces(v,f,field,photo_view=None):
     """(sorted triangle indices, report). `field` in the frame of v, with the opacity as its sixth value. Triangle winding may
     point either way (closed surfaces: measured)."""
     values=np.asarray(field['values'],np.float32)
@@ -45,11 +65,17 @@ def glass_faces(v,f,field):
         report.append(dict(share=round(float(share[k]),4),inside=round(hollow,2),used=used))
         if used:chosen[own]=True
     # The pane goes on to its frame: flat triangles beside it, also where the generator's opacity fades or is mixed.
+    blocked=0
     if chosen.any():
         centre=(a+b+c)/3
+        protected=frame_edges(v,f,centre,i,j,*photo_view) if photo_view is not None else np.zeros(len(i),bool)
+        blocked_edges=np.zeros(len(i),bool)
         for _ in range(GROW):
             for one,two in ((i,j),(j,i)):
-                flat=chosen[one]&~chosen[two]&(np.sum(normal[one]*normal[two],axis=1)>GROW_FLAT)&(np.abs(np.sum((centre[two]-centre[one])*normal[one],axis=1))<GROW_STEP*size)&(alpha[two]<GROW_ALPHA);chosen[two[flat]]=True
+                flat=chosen[one]&~chosen[two]&(np.sum(normal[one]*normal[two],axis=1)>GROW_FLAT)&(np.abs(np.sum((centre[two]-centre[one])*normal[one],axis=1))<GROW_STEP*size)&(alpha[two]<GROW_ALPHA)
+                blocked_edges|=flat&protected
+                chosen[two[flat&~protected]]=True
+        blocked=int(blocked_edges.sum())
     # One-sided leftovers would show through to a solid back: panes count only together.
     if area[chosen].sum()<MIN_AREA*area.sum():chosen[:]=False
-    return np.flatnonzero(chosen).tolist(),dict(panes=len(report),share=round(float(area[chosen].sum()/area.sum()),4),parts=report)
+    return np.flatnonzero(chosen).tolist(),dict(panes=len(report),share=round(float(area[chosen].sum()/area.sum()),4),parts=report,photoFrameEdges=blocked)

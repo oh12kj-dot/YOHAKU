@@ -66,6 +66,8 @@ UCLASS() class YOHAKU_API AYSceneProjection : public AActor
     void TickDoors(float Dt);
     TSet<FGuid> ClosedDoors() const;
     void PreviewLight(const Yohaku::FLight &);
+    // Where the fixture of a light stands in the 3D view (cm) and the colour temperature its light shines with; false when it has none.
+    bool LightState(const FGuid &Id, FVector &Location, float &Kelvin) const;
     FString RenderError;
     UPROPERTY() TMap<FGuid, TObjectPtr<AYFurnitureActor>> Furniture;
     UPROPERTY() TObjectPtr<AYFurnitureActor> Ghost;

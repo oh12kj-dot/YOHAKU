@@ -81,6 +81,17 @@ bool FWalkTextTest::RunTest(const FString &)
         TSet<FGuid> Unrelated{FGuid::NewGuid()};
         TestTrue(TEXT("Unrelated closed door ignored"), CanWalk(S, {3000, 1500}, 1700, &Unrelated));
         TestTrue(TEXT("Room interior unaffected by closed door"), CanWalk(S, {1500, 1500}, 1700, &Closed));
+        FColumn Obstacle;
+        Obstacle.RoomId = S.Rooms[0].Id;
+        Obstacle.X = 1300;
+        Obstacle.Z = 1500;
+        Obstacle.Width = 2540;
+        Obstacle.Depth = 3000;
+        S.Columns.Add(Obstacle);
+        TestTrue(TEXT("Can start beside the open doorway"), FindWalkStart(S, S.Rooms[0].Id, 1700, Start));
+        TestFalse(TEXT("The same start is blocked when the door shuts"), CanWalk(S, Start, 1700, &Closed));
+        TestFalse(TEXT("Start search shares the closed-door collision state"), FindWalkStart(S, S.Rooms[0].Id, 1700, Start, &Closed));
+        S.Columns.Reset();
     }
     S.Openings[0].Height = 1600;
     TestFalse(TEXT("Low lintel blocks"), CanWalk(S, {3000, 1500}, 1700));

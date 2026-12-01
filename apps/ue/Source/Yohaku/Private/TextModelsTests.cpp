@@ -1,6 +1,7 @@
 #include "TextModels.h"
 #include "HAL/FileManager.h"
 #include "TextPrimitiveMesh.h"
+#include "GeneratedMeshFrames.h"
 #include "SurfaceDistance.h"
 #include "WalkNavigation.h"
 #include "FurnitureSupport.h"
@@ -37,18 +38,40 @@ bool FTextModelTest::RunTest(const FString &)
     TestTrue(TEXT("Version 2 shape and rotation decode"), FTextModels::DecodeRecipe(V2,V2Asset,Error));
     TestTrue(TEXT("Semantic role retained"), V2Asset.TextParts.Num()==2 && V2Asset.TextParts[1].Role==TEXT("leg"));
     TestFalse(TEXT("Invalid v2 role rejected"), FTextModels::DecodeRecipe(V2.Replace(TEXT("\"leg\""),TEXT("\"\"")),A,Error));
-    for (const auto &Shape : {FString(TEXT("roundedbox")),FString(TEXT("ellipsoid"))})
+    for (const auto &Shape : {TEXT("box"), TEXT("roundedbox"), TEXT("ellipsoid"), TEXT("cylinder")})
     {
-        FGeneratedMesh ShapeMesh; TextPrimitiveMesh({FVector(0,0,400),FVector(800,800,800)},Shape,ShapeMesh);
-        bool Valid = ShapeMesh.Vertices.Num()>100 && ShapeMesh.Triangles.Num()>100;
-        for (const auto &Point : ShapeMesh.Vertices) Valid &= !Point.ContainsNaN();
+        const FRotator Rotation(18, 27, 11);
+        const FVector Center(0, 0, 400);
+        FGeneratedMesh ShapeMesh;
+        TArray<FVector> Normals;
+        TextPrimitiveMesh({Center, FVector(800, 540, 320)}, Shape, ShapeMesh, Rotation, &Normals,
+                          FCString::Strcmp(Shape, TEXT("roundedbox")) == 0);
+        bool Valid = ShapeMesh.Vertices.Num() == Normals.Num() && ShapeMesh.UVs.Num() == Normals.Num();
+        FBox LocalBounds(ForceInit);
+        for (const auto &Point : ShapeMesh.Vertices)
+        {
+            Valid &= !Point.ContainsNaN();
+            LocalBounds += Rotation.UnrotateVector(Point - Center);
+        }
+        TestTrue(TEXT("Local dimensions preserved by tessellation"), LocalBounds.GetSize().Equals(FVector(800, 540, 320), .01));
         for (int32 J=0; J<ShapeMesh.Triangles.Num(); J+=3)
         {
-            const auto P0=ShapeMesh.Vertices[ShapeMesh.Triangles[J]], P1=ShapeMesh.Vertices[ShapeMesh.Triangles[J+1]], P2=ShapeMesh.Vertices[ShapeMesh.Triangles[J+2]];
-            const auto Normal=FVector::CrossProduct(P1-P0,P2-P0);
-            Valid &= Normal.SizeSquared()>1.e-12 && FVector::DotProduct(Normal,(P0+P1+P2)/3-FVector(0,0,400))>0;
+            const int32 A0 = ShapeMesh.Triangles[J], A1 = ShapeMesh.Triangles[J+1], A2 = ShapeMesh.Triangles[J+2];
+            const auto Face = FVector::CrossProduct(ShapeMesh.Vertices[A1] - ShapeMesh.Vertices[A0],
+                                                    ShapeMesh.Vertices[A2] - ShapeMesh.Vertices[A0]);
+            const auto U1 = ShapeMesh.UVs[A1] - ShapeMesh.UVs[A0], U2 = ShapeMesh.UVs[A2] - ShapeMesh.UVs[A0];
+            Valid &= Face.SizeSquared() > 1.e-12 && FVector::DotProduct(Face, Normals[A0] + Normals[A1] + Normals[A2]) > 0 &&
+                     FMath::Abs(U1.X * U2.Y - U1.Y * U2.X) > 1.e-8;
+            Swap(ShapeMesh.Triangles[J+1], ShapeMesh.Triangles[J+2]);
         }
-        TestTrue(TEXT("Rounded mesh finite and outward wound"),Valid);
+        TestTrue(TEXT("Primitive triangles face outward and have texture area"), Valid);
+        TArray<FProcMeshTangent> Tangents;
+        GeneratedMeshFrames(ShapeMesh.Vertices, ShapeMesh.Triangles, ShapeMesh.UVs, Normals, Tangents, true);
+        bool FramesValid = Normals.Num() == Tangents.Num();
+        for (int32 I = 0; I < Normals.Num(); ++I)
+            FramesValid &= Normals[I].IsNormalized() && Tangents[I].TangentX.IsNormalized() &&
+                           FMath::Abs(FVector::DotProduct(Normals[I], Tangents[I].TangentX)) < 1.e-6;
+        TestTrue(TEXT("Text-only surface frames are orthonormal"), FramesValid);
     }
     const FString RotatedJson=TEXT(R"({"format":"yohaku-text-geometry","version":2,"prompt":"horizontal bar","generator":"Qwen3-VL-4B / assembly-v2","specifiedAxes":[],"recipe":{"supported":true,"name":"bar","note":"estimated","sizeMm":[1000,1000,1000],"parts":[{"shape":"cylinder","material":"gray","role":"bar","rotation":[0,90,0],"center":[0.5,0.5,0.05],"size":[0.1,0.1,0.8]}]}})");
     FAsset Bar; TestTrue(TEXT("Decode horizontal rotated cylinder"),FTextModels::DecodeRecipe(RotatedJson,Bar,Error));
@@ -82,7 +105,9 @@ bool FTextModelTest::RunTest(const FString &)
     FFileHelper::SaveStringToFile(Json,*Input,FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     FAsset Published,Restored;
     TestTrue(TEXT("Publish immutable text model"),FTextModels::Publish(Input,Published,Error));
-    TestTrue(TEXT("Resolve published recipe"),FTextModels::Resolve(Published.Id,Published.ManifestHash,Restored,Error) && Restored.Parts==Published.Parts);
+    FString Prompt;
+    TestTrue(TEXT("Resolve published recipe and original prompt"),FTextModels::Resolve(Published.Id,Published.ManifestHash,Restored,Error,&Prompt) &&
+        Restored.Parts==Published.Parts && Prompt==TEXT("round shelf"));
     TestFalse(TEXT("Bad hash rejected"),FTextModels::Resolve(Published.Id,TEXT("bad"),Restored,Error));
     FFileHelper::SaveStringToFile(Json+TEXT(" "),*(Root/(Published.Id+TEXT(".json"))),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     TestFalse(TEXT("Changed bytes rejected"),FTextModels::Resolve(Published.Id,Published.ManifestHash,Restored,Error));

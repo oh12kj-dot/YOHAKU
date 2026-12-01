@@ -1,5 +1,5 @@
 """Regression for microscopic faces observed in the actual blue-gray reconstruction."""
-import sys,unittest
+import os,sys,unittest
 from pathlib import Path
 workspace=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(workspace/'local-runtime/triposr_packages'))
@@ -23,9 +23,9 @@ class SurfaceCleanupContract(unittest.TestCase):
         v=np.array([[0,0,0],[.0001,0,0],[0,.0001,0]])
         with self.assertRaises(AssertionError):clean_surface(v,np.array([[0,1,2]]*100),np.zeros((3,2)),np.zeros((3,3)))
     def test_actual_diagnostic(self):
-        pointer=workspace/'artifacts/textured-blue-diagnostic-root.txt'
-        if not pointer.exists():self.skipTest('Actual reconstruction artifact not installed')
-        data=np.load(Path(pointer.read_text(encoding='utf-8-sig').strip())/'mesh-diagnostic.npz')
+        diagnostic=os.environ.get('YOHAKU_MESH_DIAGNOSTIC')
+        if not diagnostic:self.skipTest('Set YOHAKU_MESH_DIAGNOSTIC to run the historical diagnostic')
+        data=np.load(diagnostic)
         v,f,u,c,removed=clean_surface(data['vertices'],data['faces'],data['uv'],data['colors'])
         self.assertEqual(removed,1);self.assertEqual(len(f),49999)
         area=np.linalg.norm(np.cross(v[f[:,1]]-v[f[:,0]],v[f[:,2]]-v[f[:,0]]),axis=1)

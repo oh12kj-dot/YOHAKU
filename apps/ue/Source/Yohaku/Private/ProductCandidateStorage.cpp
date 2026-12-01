@@ -156,22 +156,56 @@ bool FProductCandidateStorage::Save(const FProductSource &Source, FGuid &Id, boo
         bReadable = false;
         return false;
     }
-    for (const auto &Item : Next)
-        if (Item.Source.SourceUrl == Source.SourceUrl && Item.Source.ContentHash == Source.ContentHash)
-        {
-            Id = Item.Id;
-            Existing = true;
-            Items = MoveTemp(Next);
-            Error.Reset();
-            return true;
-        }
-    if (Next.Num() >= 100)
+    const int32 Matching = Next.IndexOfByPredicate([&](const FProductCandidate &Item) {
+        return Item.Source.SourceUrl == Validated.SourceUrl && Item.Source.ContentHash == Validated.ContentHash &&
+            Item.Source.bDimensionsUnresolved == Validated.bDimensionsUnresolved &&
+            (!IsUnicoProductId(Validated.ProductId) || Item.Source.Variants[0].Id == Validated.Variants[0].Id) &&
+            (!Validated.bDimensionsUnresolved || Item.Source.AlternateConfiguration == Validated.AlternateConfiguration);
+    });
+    if (Matching != INDEX_NONE)
     {
-        Error = TEXT("保存できる商品候補は100件までです。");
-        return false;
+        auto &Saved = Next[Matching];
+        Id = Saved.Id;
+        const auto &Evidence = Validated.DimensionEvidence;
+        // A candidate saved before schema 5 has no material text; reading the page again fills it in (ADR-044 section 10).
+        const bool bMaterialNew = !Validated.MaterialText.IsEmpty() && Saved.Source.MaterialText != Validated.MaterialText;
+        if (bMaterialNew) Saved.Source.MaterialText = Validated.MaterialText;
+        if (!Evidence.IsSet() || (Saved.Source.DimensionEvidence.IsSet() && Saved.Source.DimensionEvidence->Hash == Evidence->Hash))
+        {
+            Existing = true;
+            if (!bMaterialNew)
+            {
+                Items = MoveTemp(Next);
+                Error.Reset();
+                return true;
+            }
+        }
+        else
+        {
+            if (Evidence->Url == Saved.Source.SourceUrl)
+            {
+                // Both copies have identical page bytes. Keep the original candidate's retrieval timestamp.
+                Validated.DimensionEvidence->RetrievedAt = Saved.Source.RetrievedAt;
+            }
+            if (IsUnicoProductId(Validated.ProductId))
+            {
+                Validated.RetrievedAt = Saved.Source.RetrievedAt;
+                Saved.Source = MoveTemp(Validated);
+            }
+            else Saved.Source.DimensionEvidence = MoveTemp(Validated.DimensionEvidence);
+        }
     }
-    FProductCandidate Item{FGuid::NewGuid(), FDateTime::UtcNow().ToIso8601(), MoveTemp(Validated)};
-    Next.Add(Item);
+    else
+    {
+        if (Next.Num() >= 100)
+        {
+            Error = TEXT("保存できる商品候補は100件までです。");
+            return false;
+        }
+        FProductCandidate Item{FGuid::NewGuid(), FDateTime::UtcNow().ToIso8601(), MoveTemp(Validated)};
+        Id = Item.Id;
+        Next.Add(MoveTemp(Item));
+    }
     const FString Json = EncodeCandidates(Next);
     const FTCHARToUTF8 Encoded(*Json);
     if (Encoded.Length() > Limit)
@@ -189,7 +223,6 @@ bool FProductCandidateStorage::Save(const FProductSource &Source, FGuid &Id, boo
         Error = TEXT("商品候補を保存できません。元のファイルは保持しました。");
         return false;
     }
-    Id = Item.Id;
     Items = MoveTemp(Next);
     Error.Reset();
     return true;

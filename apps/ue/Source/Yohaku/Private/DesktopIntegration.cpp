@@ -1,6 +1,7 @@
 #include "DesktopIntegration.h"
 #include "HAL/FileManager.h"
 #include "Misc/Paths.h"
+#include "Misc/MessageDialog.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Framework/Application/SlateApplication.h"
@@ -113,6 +114,27 @@ bool PickImageFiles(const FString &, TArray<FString> &Out)
 #endif
 }
 
+void YohakuDesktop::ShowInformation(const FString &Title, const FString &Message)
+{
+#if PLATFORM_WINDOWS
+    ::MessageBoxW(::GetActiveWindow(), *Message, *Title, MB_OK | MB_ICONINFORMATION);
+#else
+    FMessageDialog::Open(EAppMsgType::Ok, FText::FromString(Message), FText::FromString(Title));
+#endif
+}
+bool YohakuDesktop::StageForRecycle(const FString &Path, FString &Staged)
+{
+    const FString Full = FPaths::ConvertRelativePathToFull(Path);
+    const FString Pending = FPaths::GetPath(Full) /
+        (TEXT("retired-") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT("-") + FPaths::GetCleanFilename(Full));
+#if PLATFORM_WINDOWS
+    if (!::MoveFileExW(*Full, *Pending, MOVEFILE_WRITE_THROUGH)) return false;
+#else
+    if (!IFileManager::Get().Move(*Pending, *Full, false, true)) return false;
+#endif
+    Staged = Pending;
+    return true;
+}
 bool YohakuDesktop::MoveToRecycleBin(const FString &Path)
 {
     const FString Full = FPaths::ConvertRelativePathToFull(Path).Replace(TEXT("/"), TEXT("\\"));

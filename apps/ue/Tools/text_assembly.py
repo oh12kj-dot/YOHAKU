@@ -84,6 +84,7 @@ def washing_machine(text, add):
     box("drawer", 40, 200, 12, 26, 880, 940)
     box("display", 380, 540, 10, 16, 895, 935, "screen")
     disc("door ring", 300, 440, 430, 11, 41, "gray")
+    disc("drum interior", 300, 440, 319, 9, 25, "screen")
     disc("door glass", 300, 440, 330, 0, 30, "glass")
     disc("dial", 300, 905, 60, 8, 26, "gray")
 
@@ -183,24 +184,37 @@ def assemble(prompt, name, source_parts):
         add("base",[.5,.5,.015],[.55,1,.03],"black","roundedbox")
     elif has(r"テーブル|机|table|desk"):
         rounded=has(r"丸|円形|round|circular")
-        add("top",[.5,.5,.94],[1,1,.12],"wood","cylinder" if rounded else "roundedbox")
-        legs(.90)
-        # legs connect to the underside of the top
-        for part in parts[1:]:
-            part["center"][2]=.45; part["size"][2]=.90
-            if rounded:
-                part["center"][0]=.2 if part["center"][0]<.5 else .8
-                part["center"][1]=.2 if part["center"][1]<.5 else .8
+        add("top", [.5, .5, .973], [1, 1, .054], "wood", "cylinder" if rounded else "roundedbox")
+        inset = .22 if rounded else .13
+        for x in (inset, 1 - inset):
+            for y in (inset, 1 - inset):
+                add("leg", [x, y, .477], [.067, .067, .954], "wood", "cylinder" if rounded else "roundedbox")
+        if rounded:
+            add("underside frame", [.5, .5, .914], [.84, .84, .095], "wood", "cylinder")
+        else:
+            for pos in (.13, .87):
+                add("apron", [.5, pos, .914], [.74, .035, .095], "wood", "roundedbox")
+                add("apron", [pos, .5, .914], [.035, .74, .095], "wood", "roundedbox")
     elif has(r"椅子|いす|チェア|chair"):
         add("seat",[.5,.5,.50],[1,1,.12],"wood","roundedbox")
         add("back",[.5,.94,.77],[1,.12,.46],"wood","roundedbox")
         legs(.46)
     elif has(r"ソファ|sofa|couch"):
-        add("seat",[.5,.46,.39],[1,.92,.24],"fabric","roundedbox")
-        add("back",[.5,.91,.70],[1,.18,.60],"fabric","roundedbox")
-        if not has(r"肘掛け?なし|肘なし|アームなし|肘掛け?のない|without arms|armless|no arm"):
-            for x in (.06,.94): add("arm",[x,.43,.56],[.12,.86,.44],"fabric","roundedbox")
-        legs(.30)
+        armless = has(r"肘掛け?なし|肘なし|アームなし|肘掛け?のない|without arms|armless|no arm")
+        span = 1. if armless else .77
+        add("seat", [.5, .46, .429], [span, .89, .148], "fabric", "roundedbox")
+        add("upholstered base", [.5, .5, .232], [1, 1, .266], "fabric", "roundedbox")
+        add("back frame", [.5, .929, .643], [1, .142, .656], "fabric", "roundedbox")
+        cushions = 3 if has(r"3人掛け|三人掛け|3[- ]seater|three[- ]seater") else 2
+        for i in range(cushions):
+            x = .5 - span / 2 + (i + .5) * span / cushions
+            add("back", [x, .834, .739], [span / cushions - .012, .207, .522], "fabric", "roundedbox")
+        if not armless:
+            for x in (.064, .936):
+                add("arm", [x, .46, .522], [.128, .92, .35], "fabric", "roundedbox")
+        for x in (.104, .896):
+            for y in (.12, .88):
+                add("leg", [x, y, .054], [.055, .081, .108], "wood", "roundedbox")
     elif has(r"ベッド|ベット|寝台|\bbed\b"):
         # Y=0 is the front; the headboard stands at the back (head end).
         add("frame",[.5,.5,.15],[1,1,.18],"wood","roundedbox")

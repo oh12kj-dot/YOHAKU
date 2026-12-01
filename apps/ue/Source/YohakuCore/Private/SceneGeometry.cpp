@@ -448,6 +448,7 @@ bool ValidateGeometry(const FScene &S, FString &Error)
             !Range(L.Height, 100, R->Height) || !Range(L.Intensity, 0, 50000) || !Range(L.Temperature, 1500, 10000) ||
             !Range(L.Pitch, -90, 90) || !FMath::IsFinite(L.Yaw) || !PointInRoom(*R, {L.X, L.Z}) ||
             (L.bPendant && !L.bCeiling) || (L.Diameter != 0 && !Range(L.Diameter, MinLightDiameter, MaxLightDiameter)) ||
+            (L.PendantDropMm != 0 && (!L.bPendant || !Range(L.PendantDropMm, MinPendantDrop, MaxPendantDrop))) ||
             (L.bSwitch && (L.bCeiling || L.bPendant || L.bArea)))
             return Fail(TEXT("照明の位置・明るさ・色温度を確認してください"));
         Ids.Add(L.Id);

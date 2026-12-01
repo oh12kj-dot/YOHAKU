@@ -29,6 +29,9 @@ try:
     assert re.fullmatch(r'study-mv-[0-9a-f]{32}',job['assetId'])
     assert isinstance(job['seed'],int) and 0<=job['seed']<=2147483647
     source=job['source'];variant=next(v for v in source['variants'] if v['id']==job['variantId'])
+    from comfy_runtime import verify_revision
+    status('ComfyUIの生成環境を確認しています')
+    profile['_comfyRevision'] = verify_revision(profile)
     from multiview_reconstruction import reconstruct
     reused=reconstruct(job,profile,out,status)
     atomic_json(out/'total-timing.json',dict(seconds=time.perf_counter()-started,reused=bool(reused)))

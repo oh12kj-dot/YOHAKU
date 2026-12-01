@@ -111,6 +111,17 @@ bool FEvidenceManifestContract::RunTest(const FString &)
     auto Sha=[](const FString &Path){TArray<uint8> Bytes;FFileHelper::LoadFileToArray(Bytes,*Path);return Yohaku::Sha256(Bytes);};
     Yohaku::FAsset Asset;FString Error;
     if (!TestTrue(TEXT("Valid v10 evidence loads and supplementary photos publish"),Yohaku::FLocalModels::Publish(Fixture,Asset,Error))) {AddError(Error);return false;}
+    Yohaku::FProductSource RegenerationSource;
+    FGuid Candidate;
+    TestTrue(TEXT("An older installed model retains its verified regeneration source"),
+        Yohaku::FLocalModels::ReadGenerationSource(Asset, RegenerationSource, Candidate, Error, false) &&
+        Candidate.IsValid() && RegenerationSource.Variants.ContainsByPredicate([&](const auto &V) { return V.Id == Asset.VariantId; }));
+    TestFalse(TEXT("Older model does not support surface-only regeneration"),
+        Yohaku::FLocalModels::ReadGenerationSource(Asset, RegenerationSource, Candidate, Error, true));
+    auto WrongVariant = Asset;
+    WrongVariant.VariantId += TEXT("-changed");
+    TestFalse(TEXT("Regeneration source cannot be selected from a different variant"),
+        Yohaku::FLocalModels::ReadGenerationSource(WrongVariant, RegenerationSource, Candidate, Error, false));
     Yohaku::FAsset Reloaded;TestTrue(TEXT("Published evidence resolves"),Yohaku::FLocalModels::Resolve(Asset.Id,Asset.ManifestHash,Reloaded,Error));
     const auto Version=Load(Fixture/TEXT("manifest.json"))->GetNumberField(TEXT("version"));
     const bool Parametric=Version>=11;

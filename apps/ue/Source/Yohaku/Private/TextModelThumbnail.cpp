@@ -37,7 +37,8 @@ TArray<FThumbnailTriangle> TextModelThumbnail(const FAsset &A)
         FCollisionBox Box = A.Parts[I];
         if (!A.TextParts[I].LocalRenderSize.IsNearlyZero()) Box.Size = A.TextParts[I].LocalRenderSize;
         FGeneratedMesh M;
-        TextPrimitiveMesh(Box, A.TextParts[I].Shape, M, A.TextParts[I].Rotation);
+        TextPrimitiveMesh(Box, A.TextParts[I].Shape, M, A.TextParts[I].Rotation, nullptr,
+                          A.TextParts[I].Material == TEXT("fabric"));
         const FLinearColor Base = MaterialColor(A.TextParts[I].Material);
         for (int32 J = 0; J + 2 < M.Triangles.Num(); J += 3)
         {

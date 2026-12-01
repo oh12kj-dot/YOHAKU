@@ -127,7 +127,9 @@ FString Encode(const FScene &S)
     const bool HasPrices = S.Items.ContainsByPredicate([](const FItem &Item) { return Item.PriceYen >= 0; });
     const auto IsLocked = [](const auto &Entity) { return Entity.bPositionLocked; };
     const bool HasLocks = S.Items.ContainsByPredicate(IsLocked) || S.Openings.ContainsByPredicate(IsLocked);
-    O->SetNumberField(TEXT("version"), HasLocks ? 12 : HasPrices ? 11 : 10);
+    // v13: pendant length (only written when a pendant has its own length, so a layout without one stays readable by v12).
+    const bool HasDrops = S.Lights.ContainsByPredicate([](const FLight &L) { return L.PendantDropMm != 0; });
+    O->SetNumberField(TEXT("version"), HasDrops ? 13 : HasLocks ? 12 : HasPrices ? 11 : 10);
     TArray<TSharedPtr<FJsonValue>> Rooms, Openings, Assets, Items, Columns, Lights;
     for (const auto &R : S.Rooms)
     {
@@ -173,7 +175,7 @@ FString Encode(const FScene &S)
         R->SetBoolField(TEXT("swingInward"), P.SwingInward);
         R->SetBoolField(TEXT("closed"), P.Closed);
         R->SetStringField(TEXT("doorType"), DoorTypeKey(P.DoorType));
-        if (HasLocks) R->SetBoolField(TEXT("positionLocked"), P.bPositionLocked);
+        if (HasLocks || HasDrops) R->SetBoolField(TEXT("positionLocked"), P.bPositionLocked);
         Openings.Add(Value(R));
     }
     for (const auto &A : S.Assets)
@@ -195,8 +197,8 @@ FString Encode(const FScene &S)
         R->SetNumberField(TEXT("zMm"), I.Z);
         R->SetNumberField(TEXT("yawRad"), I.Yaw);
         R->SetNumberField(TEXT("baseHeightMm"), I.BaseHeight);
-        if (HasPrices || HasLocks) R->SetNumberField(TEXT("priceYen"), I.PriceYen);
-        if (HasLocks) R->SetBoolField(TEXT("positionLocked"), I.bPositionLocked);
+        if (HasPrices || HasLocks || HasDrops) R->SetNumberField(TEXT("priceYen"), I.PriceYen);
+        if (HasLocks || HasDrops) R->SetBoolField(TEXT("positionLocked"), I.bPositionLocked);
         Items.Add(Value(R));
     }
     for (const auto &C : S.Columns)
@@ -232,6 +234,7 @@ FString Encode(const FScene &S)
         R->SetStringField(TEXT("pendantStyle"), PendantStyleKey(L.PendantStyle));
         R->SetNumberField(TEXT("diameterMm"), L.Diameter);
         R->SetBoolField(TEXT("switch"), L.bSwitch);
+        if (HasDrops) R->SetNumberField(TEXT("pendantDropMm"), L.PendantDropMm);
         Lights.Add(Value(R));
     }
     O->SetArrayField(TEXT("columns"), Columns);
@@ -287,7 +290,7 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
         if (!Legacy(O, S, E, Resolver))
             return false;
     }
-    else if (Version == 2 || Version == 3 || Version == 4 || Version == 5 || Version == 6 || Version == 7 || Version == 8 || Version == 9 || Version == 10 || Version == 11 || Version == 12)
+    else if (Version == 2 || Version == 3 || Version == 4 || Version == 5 || Version == 6 || Version == 7 || Version == 8 || Version == 9 || Version == 10 || Version == 11 || Version == 12 || Version == 13)
     {
         const bool RootKeys = Version == 2 ? Keys(O, {TEXT("format"), TEXT("version"), TEXT("rooms"), TEXT("openings"),
                                                       TEXT("assets"), TEXT("furniture")})
@@ -486,7 +489,8 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
                 !(Version >= 10
                       ? Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("xMm"), TEXT("zMm"), TEXT("heightMm"), TEXT("yawRad"),
                                  TEXT("pitchDegrees"), TEXT("lumens"), TEXT("kelvin"), TEXT("area"), TEXT("ceiling"),
-                                 TEXT("pendant"), TEXT("on"), TEXT("pendantStyle"), TEXT("diameterMm"), TEXT("switch")})
+                                 TEXT("pendant"), TEXT("on"), TEXT("pendantStyle"), TEXT("diameterMm"), TEXT("switch")},
+                                Version >= 13 ? TEXT("pendantDropMm") : nullptr)
                   : Version >= 9
                       ? Keys(R, {TEXT("id"), TEXT("roomId"), TEXT("xMm"), TEXT("zMm"), TEXT("heightMm"), TEXT("yawRad"),
                                  TEXT("pitchDegrees"), TEXT("lumens"), TEXT("kelvin"), TEXT("area"), TEXT("ceiling"),
@@ -518,6 +522,8 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
             }
             if (Version >= 10 && (!R->TryGetNumberField(TEXT("diameterMm"), L.Diameter) ||
                                   !R->TryGetBoolField(TEXT("switch"), L.bSwitch)))
+                return false;
+            if (Version >= 13 && (!R->TryGetNumberField(TEXT("pendantDropMm"), L.PendantDropMm) || !FMath::IsFinite(L.PendantDropMm)))
                 return false;
             S.Lights.Add(L);
         }

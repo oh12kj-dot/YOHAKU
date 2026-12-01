@@ -2,10 +2,11 @@
 namespace Yohaku
 {
 void GeneratedMeshFrames(const TArray<FVector> &V, const TArray<int32> &T, const TArray<FVector2D> &UV,
-                         TArray<FVector> &N, TArray<FProcMeshTangent> &Tangents)
+                         TArray<FVector> &N, TArray<FProcMeshTangent> &Tangents, bool bUseInputNormals)
 {
     TMap<FVector, FVector> Smooth;
-    Smooth.Reserve(V.Num());
+    if (!bUseInputNormals)
+        Smooth.Reserve(V.Num());
     TArray<FVector> U, W;
     U.SetNumZeroed(V.Num());
     W.SetNumZeroed(V.Num());
@@ -13,9 +14,12 @@ void GeneratedMeshFrames(const TArray<FVector> &V, const TArray<int32> &T, const
     {
         const int32 A = T[I], B = T[I + 1], C = T[I + 2];
         const auto E1 = V[B] - V[A], E2 = V[C] - V[A];
-        const auto Face = FVector::CrossProduct(E2, E1);
-        for (int32 Index : {A, B, C})
-            Smooth.FindOrAdd(V[Index], FVector::ZeroVector) += Face;
+        if (!bUseInputNormals)
+        {
+            const auto Face = FVector::CrossProduct(E2, E1);
+            for (int32 Index : {A, B, C})
+                Smooth.FindOrAdd(V[Index], FVector::ZeroVector) += Face;
+        }
         const auto D1 = UV[B] - UV[A], D2 = UV[C] - UV[A];
         const double Det = D1.X * D2.Y - D1.Y * D2.X;
         if (FMath::Abs(Det) > 1e-12)
@@ -32,7 +36,7 @@ void GeneratedMeshFrames(const TArray<FVector> &V, const TArray<int32> &T, const
     Tangents.SetNum(V.Num());
     for (int32 I = 0; I < V.Num(); ++I)
     {
-        const auto Normal = Smooth.FindRef(V[I]).GetSafeNormal(SMALL_NUMBER, FVector::UpVector);
+        const auto Normal = bUseInputNormals ? N[I] : Smooth.FindRef(V[I]).GetSafeNormal(SMALL_NUMBER, FVector::UpVector);
         auto X = (U[I] - Normal * FVector::DotProduct(Normal, U[I])).GetSafeNormal();
         if (X.IsNearlyZero())
             X = FVector::CrossProduct(FMath::Abs(Normal.Z) < .9 ? FVector::UpVector : FVector::RightVector, Normal)

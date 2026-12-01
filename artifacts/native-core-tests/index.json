@@ -2,8 +2,8 @@
 	"devices": [
 		{
 			"deviceName": "KJPC",
-			"instance": "F92AB4984AA008964D1AC9B9ABDD9F09",
-			"instanceName": "KJPC-4688",
+			"instance": "FE19E9D143CCB44F1C5FA69AB01F5CA7",
+			"instanceName": "KJPC-19884",
 			"platform": "WindowsEditor",
 			"oSVersion": "Windows 11 (26H2) [10.0.26300.9974] ",
 			"model": "Default",
@@ -15,13 +15,13 @@
 			"appInstanceLog": ""
 		}
 	],
-	"reportCreatedOn": "2026.11.22-13.05.32",
-	"succeeded": 37,
+	"reportCreatedOn": "2026.11.25-01.19.22",
+	"succeeded": 40,
 	"succeededWithWarnings": 0,
 	"failed": 1,
 	"notRun": 0,
 	"inProcess": 0,
-	"totalDuration": 2.7602074146270752,
+	"totalDuration": 5.245391845703125,
 	"comparisonExported": false,
 	"comparisonExportDirectory": "",
 	"tests": [
@@ -31,10 +31,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0078448988497257233,
-			"dateTime": "2026.11.22-13.05.29",
+			"duration": 0.046253297477960587,
+			"dateTime": "2026.11.25-01.19.15",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -46,10 +46,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0082122981548309326,
-			"dateTime": "2026.11.22-13.05.29",
+			"duration": 0.021215599030256271,
+			"dateTime": "2026.11.25-01.19.15",
 			"entries": [
 				{
 					"event":
@@ -61,7 +61,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.29"
+					"timestamp": "2026.11.25-01.19.15"
 				},
 				{
 					"event":
@@ -73,7 +73,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.29"
+					"timestamp": "2026.11.25-01.19.15"
 				},
 				{
 					"event":
@@ -85,7 +85,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.29"
+					"timestamp": "2026.11.25-01.19.15"
 				},
 				{
 					"event":
@@ -97,7 +97,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.29"
+					"timestamp": "2026.11.25-01.19.15"
 				},
 				{
 					"event":
@@ -109,7 +109,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.29"
+					"timestamp": "2026.11.25-01.19.15"
 				}
 			],
 			"warnings": 0,
@@ -122,10 +122,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.008203800767660141,
-			"dateTime": "2026.11.22-13.05.29",
+			"duration": 0.014481101185083389,
+			"dateTime": "2026.11.25-01.19.15",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -137,10 +137,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0081651993095874786,
-			"dateTime": "2026.11.22-13.05.29",
+			"duration": 0.008798699826002121,
+			"dateTime": "2026.11.25-01.19.15",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -152,10 +152,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0083361975848674774,
-			"dateTime": "2026.11.22-13.05.29",
+			"duration": 0.042647302150726318,
+			"dateTime": "2026.11.25-01.19.15",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -167,10 +167,25 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0083342008292675018,
-			"dateTime": "2026.11.22-13.05.29",
+			"duration": 0.0031361989676952362,
+			"dateTime": "2026.11.25-01.19.15",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "GeneratedModelReferences",
+			"fullTestPath": "Yohaku.Core.GeneratedModelReferences",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
+			],
+			"duration": 0.03665580227971077,
+			"dateTime": "2026.11.25-01.19.16",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -182,10 +197,25 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0081711001694202423,
-			"dateTime": "2026.11.22-13.05.29",
+			"duration": 0.0079891011118888855,
+			"dateTime": "2026.11.25-01.19.16",
+			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "PlanningTools",
+			"fullTestPath": "Yohaku.Core.PlanningTools",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
+			],
+			"duration": 0.010142803192138672,
+			"dateTime": "2026.11.25-01.19.16",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -197,10 +227,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 1.3341789245605469,
-			"dateTime": "2026.11.22-13.05.29",
+			"duration": 2.2190244197845459,
+			"dateTime": "2026.11.25-01.19.16",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -212,10 +242,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0080996006727218628,
-			"dateTime": "2026.11.22-13.05.30",
+			"duration": 0.060710500925779343,
+			"dateTime": "2026.11.25-01.19.18",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -227,10 +257,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0082491971552371979,
-			"dateTime": "2026.11.22-13.05.30",
+			"duration": 0.07495579868555069,
+			"dateTime": "2026.11.25-01.19.18",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -242,10 +272,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0080188997089862823,
-			"dateTime": "2026.11.22-13.05.30",
+			"duration": 0.063835799694061279,
+			"dateTime": "2026.11.25-01.19.18",
 			"entries": [
 				{
 					"event":
@@ -257,7 +287,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.30"
+					"timestamp": "2026.11.25-01.19.18"
 				},
 				{
 					"event":
@@ -269,7 +299,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.30"
+					"timestamp": "2026.11.25-01.19.18"
 				}
 			],
 			"warnings": 0,
@@ -282,10 +312,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0080677010118961334,
-			"dateTime": "2026.11.22-13.05.30",
+			"duration": 0.063907399773597717,
+			"dateTime": "2026.11.25-01.19.18",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -297,10 +327,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.055128801614046097,
-			"dateTime": "2026.11.22-13.05.30",
+			"duration": 0.076238304376602173,
+			"dateTime": "2026.11.25-01.19.18",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -312,10 +342,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0080038011074066162,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.033079702407121658,
+			"dateTime": "2026.11.25-01.19.19",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -327,10 +357,10 @@
 			"tags": [],
 			"state": "Fail",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.080907106399536133,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.19879110157489777,
+			"dateTime": "2026.11.25-01.19.19",
 			"entries": [
 				{
 					"event":
@@ -342,7 +372,7 @@
 					},
 					"filename": "C:\\AI\\App_Dev\\YOHAKU\\apps\\ue\\Source\\Yohaku\\Private\\MaterialManifestTests.cpp",
 					"lineNumber": 108,
-					"timestamp": "2026.11.22-13.05.31"
+					"timestamp": "2026.11.25-01.19.19"
 				}
 			],
 			"warnings": 0,
@@ -355,10 +385,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0078693032264709473,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.059849098324775696,
+			"dateTime": "2026.11.25-01.19.19",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -370,10 +400,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0084983035922050476,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.013219397515058517,
+			"dateTime": "2026.11.25-01.19.19",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -385,10 +415,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.075390294194221497,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.17088890075683594,
+			"dateTime": "2026.11.25-01.19.19",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -400,10 +430,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.30757281184196472,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.54343831539154053,
+			"dateTime": "2026.11.25-01.19.19",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -415,10 +445,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.008657701313495636,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.0072322003543376923,
+			"dateTime": "2026.11.25-01.19.20",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -430,10 +460,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0082492008805274963,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.021232899278402328,
+			"dateTime": "2026.11.25-01.19.20",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -445,10 +475,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.26606708765029907,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.33492711186408997,
+			"dateTime": "2026.11.25-01.19.20",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -460,11 +490,39 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.31363248825073242,
-			"dateTime": "2026.11.22-13.05.31",
+			"duration": 0.38594290614128113,
+			"dateTime": "2026.11.25-01.19.20",
 			"entries": [],
+			"warnings": 0,
+			"errors": 0,
+			"artifacts": []
+		},
+		{
+			"testDisplayName": "PublishJob",
+			"fullTestPath": "Yohaku.Native.PublishJob",
+			"tags": [],
+			"state": "Success",
+			"deviceInstance": [
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
+			],
+			"duration": 0.0065816976130008698,
+			"dateTime": "2026.11.25-01.19.21",
+			"entries": [
+				{
+					"event":
+					{
+						"type": "Info",
+						"message": "Publish diagnostic needs -YohakuPublishJob and an isolated -YohakuModelRoot",
+						"context": "",
+						"artifact": "00000000000000000000000000000000"
+					},
+					"filename": "",
+					"lineNumber": -1,
+					"timestamp": "2026.11.25-01.19.21"
+				}
+			],
 			"warnings": 0,
 			"errors": 0,
 			"artifacts": []
@@ -475,10 +533,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0047344975173473358,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.043186098337173462,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [
 				{
 					"event":
@@ -490,7 +548,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.32"
+					"timestamp": "2026.11.25-01.19.21"
 				}
 			],
 			"warnings": 0,
@@ -503,10 +561,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0083636976778507233,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.014597702771425247,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [
 				{
 					"event":
@@ -518,7 +576,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.32"
+					"timestamp": "2026.11.25-01.19.21"
 				}
 			],
 			"warnings": 0,
@@ -531,10 +589,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0061520002782344818,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.10106709599494934,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -546,10 +604,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.019861198961734772,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.021771699190139771,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -561,10 +619,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0070032998919487,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.02345610037446022,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [
 				{
 					"event":
@@ -576,7 +634,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.32"
+					"timestamp": "2026.11.25-01.19.21"
 				}
 			],
 			"warnings": 0,
@@ -589,10 +647,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0086117982864379883,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.030700698494911194,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -604,10 +662,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0088464990258216858,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.0077778995037078857,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [
 				{
 					"event":
@@ -619,7 +677,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.32"
+					"timestamp": "2026.11.25-01.19.21"
 				}
 			],
 			"warnings": 0,
@@ -632,10 +690,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.056791801005601883,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.066615499556064606,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -647,10 +705,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0074907988309860229,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.077349096536636353,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -662,10 +720,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0092692002654075623,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.017121002078056335,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -677,10 +735,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0091833025217056274,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.075816303491592407,
+			"dateTime": "2026.11.25-01.19.21",
 			"entries": [
 				{
 					"event":
@@ -692,7 +750,7 @@
 					},
 					"filename": "",
 					"lineNumber": -1,
-					"timestamp": "2026.11.22-13.05.32"
+					"timestamp": "2026.11.25-01.19.22"
 				}
 			],
 			"warnings": 0,
@@ -705,10 +763,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0084756985306739807,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.089954599738121033,
+			"dateTime": "2026.11.25-01.19.22",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -720,10 +778,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.024254702031612396,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.056446000933647156,
+			"dateTime": "2026.11.25-01.19.22",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -735,10 +793,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0089375004172325134,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.051645800471305847,
+			"dateTime": "2026.11.25-01.19.22",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,
@@ -750,10 +808,10 @@
 			"tags": [],
 			"state": "Success",
 			"deviceInstance": [
-				"F92AB4984AA008964D1AC9B9ABDD9F09"
+				"FE19E9D143CCB44F1C5FA69AB01F5CA7"
 			],
-			"duration": 0.0083722993731498718,
-			"dateTime": "2026.11.22-13.05.32",
+			"duration": 0.042710799723863602,
+			"dateTime": "2026.11.25-01.19.22",
 			"entries": [],
 			"warnings": 0,
 			"errors": 0,

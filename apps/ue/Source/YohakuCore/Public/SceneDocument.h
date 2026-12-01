@@ -125,7 +125,14 @@ struct FAsset
     FString BaseColorFile, NormalFile, RoughnessFile, MetallicFile, QualityFile;
     FString DetailNormalFile, DetailRoughnessFile, DetailMaskFile;
     double DetailTiling = 1, DetailNormalStrength = 0, DetailRoughnessStrength = 0;
-    FString QualitySummary;
+    FString QualitySummary, PhotoUseSummary, DimensionEvidenceSummary;
+    struct FPhotoUseRow
+    {
+        FString Label, Thumbnail, Hash, PhotoId, Comparison, ComparisonHash;
+        bool bAligned = false;
+    };
+    TArray<FPhotoUseRow> PhotoUseRows;
+    bool bSurfaceRebuildSupported = false;
     // Transient library metadata; immutable manifest and scene references are unchanged.
     FString ProductId, ProductName, VariantId, VariantName, GeneratedAt, GeneratorName;
     FString ImageHash;
@@ -178,6 +185,8 @@ struct FLight
     // A wall switch, not a light: a plate on the wall (Yaw faces the room, Height = plate centre) that switches
     // every light of its room together. bOn mirrors the state it last set.
     bool bSwitch = false;
+    // Pendants only: how far the bottom of the fixture hangs below the ceiling (mm). 0 keeps the standard PendantDrop.
+    double PendantDropMm = 0;
     static constexpr double PendantDrop = 700;
     static constexpr double SwitchHeight = 1200;
     bool operator==(const FLight &B) const
@@ -185,9 +194,12 @@ struct FLight
         return Id == B.Id && RoomId == B.RoomId && X == B.X && Z == B.Z && Height == B.Height && Yaw == B.Yaw &&
                Pitch == B.Pitch && Intensity == B.Intensity && Temperature == B.Temperature && bArea == B.bArea &&
                bCeiling == B.bCeiling && bPendant == B.bPendant && bOn == B.bOn && PendantStyle == B.PendantStyle &&
-               Diameter == B.Diameter && bSwitch == B.bSwitch;
+               Diameter == B.Diameter && bSwitch == B.bSwitch && PendantDropMm == B.PendantDropMm;
     }
 };
+// Allowed hanging lengths (mm) of a pendant (FLight::PendantDropMm; 0 = the standard length).
+constexpr double MinPendantDrop = 300, MaxPendantDrop = 1800;
+inline double LightPendantDrop(const FLight &L) { return L.PendantDropMm > 0 ? L.PendantDropMm : FLight::PendantDrop; }
 // Standard fixture diameter (mm) of a light: the size it is drawn at when Diameter is 0.
 inline double StandardLightDiameter(const FLight &L)
 {
@@ -203,6 +215,23 @@ inline double StandardLightDiameter(const FLight &L)
 }
 inline double LightDiameter(const FLight &L) { return L.Diameter > 0 ? L.Diameter : StandardLightDiameter(L); }
 inline double LightDiameterScale(const FLight &L) { return LightDiameter(L) / StandardLightDiameter(L); }
+// Height (mm, top to bottom) of a pendant's shade or globe. A globe grows in every direction with its diameter; shades keep their height.
+inline double PendantShadeHeight(const FLight &L)
+{
+    double Height = 230;
+    switch (L.PendantStyle)
+    {
+    case EPendantStyle::Dome: Height = 170; break;
+    case EPendantStyle::Globe: Height = 400 * LightDiameterScale(L); break;
+    case EPendantStyle::Drum: Height = 250; break;
+    default: break;
+    }
+    return Height;
+}
+// The shortest hanging length that still lets the whole shade hang below the ceiling (the cap sits 42 mm under it).
+inline double MinimumPendantDropFor(const FLight &L) { return PendantShadeHeight(L) + 42; }
+// Height of the bottom of the fixture above the floor (mm).
+inline double PendantBottomMm(const FLight &L, double Ceiling) { return Ceiling - FMath::Max(LightPendantDrop(L), MinimumPendantDropFor(L)); }
 // Allowed fixture diameters (mm).
 constexpr double MinLightDiameter = 50, MaxLightDiameter = 1500;
 struct YOHAKUCORE_API FScene
@@ -276,7 +305,10 @@ enum class EEditType : uint8
     ToggleSwitch, // Target: a switch; every light of its room goes off if any is on, otherwise all go on
     MoveFurnitureSet,
     SetFurniturePrice,
-    TogglePositionLock
+    TogglePositionLock,
+    // ADR-044 section 11 (2-1): FurniturePoses (1 or more) give each moved item's new X, Z, Yaw and RoomId in one edit.
+    // Section 12: LightPoses change existing lights (only X, Z, Temperature, PendantDropMm) and add at most one new light.
+    ArrangeFurniture
 };
 struct FEdit
 {
@@ -295,6 +327,7 @@ struct FEdit
     FScene::FStrokeWall StrokeWall;
     TArray<FIntPoint> Cells;
     TArray<FItem> FurniturePoses;
+    TArray<FLight> LightPoses;
 };
 struct FWarning
 {
@@ -387,7 +420,9 @@ class YOHAKUCORE_API FDocument
     {
         SavedJson = Encode(Scene);
     }
+    bool MatchesSavedScene(const FScene &Other) const { return SavedJson == Encode(Other); }
     bool ReplaceLoaded(const FString &, FString &);
+    void ApplyLoaded(FScene &&ValidatedScene);
     bool ReadLayout(const FString &, FScene &, FString &) const;
     void ForgetDeletedAsset(const FString &Id);
     void SetAssetResolver(FAssetResolver);
