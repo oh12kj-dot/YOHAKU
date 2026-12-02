@@ -1,5 +1,9 @@
 ﻿#include "RoomController.h"
 #include "ArrangementChoices.h"
+#include "ArrangementTaste.h"
+#include "IImageWrapper.h"
+#include "IImageWrapperModule.h"
+#include "Modules/ModuleManager.h"
 #include "Engine/Light.h"
 #include "Components/LightComponent.h"
 #include "Camera/CameraActor.h"
@@ -678,7 +682,7 @@ void ARoomController::RunInteractionSmokeTest()
             const FArrangePlan &Shown = ArrangeResult->Plans[0];
             double Sum = 0;
             for (const FRuleScore &S : Shown.Breakdown) Sum += S.Points;
-            Check(ArrangeBreakdown == 0 && Shown.Breakdown.Num() == 30 && FMath::Abs(Sum - Shown.Total) < 1e-6, TEXT("The breakdown lists all 30 rules and adds up to the card's score"));
+            Check(ArrangeBreakdown == 0 && Shown.Breakdown.Num() == 31 && FMath::Abs(Sum - Shown.Total) < 1e-6, TEXT("The breakdown lists all 31 rules and adds up to the card's score"));
             OpenArrangeRules(TEXT("tidiness"));
             Check(bShowArrangeRules && ArrangeRuleFocus == TEXT("tidiness"), TEXT("A breakdown row opens the rule settings at that rule"));
             Key(EKeys::Escape);
@@ -1013,6 +1017,183 @@ void ARoomController::RunInteractionSmokeTest()
         bArrangeUseGiven = false;
         Document = SavedForSelect;
         ActiveRoomId = SavedSelectRoom;
+        ClearSelection();
+        Refresh();
+    }
+    {
+        // ADR-044 section 14: learning from the cards, from photos, and the reset. Everything is written beside the isolated layouts (never the user's
+        // Preferences); the photos are synthetic pictures made here; the photo tool runs without the AI (colours only, no GPU).
+        const FDocument SavedForTaste = Document;
+        const FGuid SavedTasteRoom = ActiveRoomId;
+        Document = FDocument();
+        ActiveRoomId = Document.Get().Rooms[0].Id;
+        ClearSelection();
+        const FVector2D TasteSpots[] = {{1200, 1200}, {3000, 1000}, {1400, 2600}, {3200, 2800}};
+        for (int32 I = 0; I < 4; ++I)
+        {
+            StartPlacement(I % 2 ? EVariant::BlueGray : EVariant::Brown);
+            Preview.X = TasteSpots[I].X;
+            Preview.Z = TasteSpots[I].Y;
+            Preview.Yaw = I * 0.9;
+            DropFurniture();
+        }
+        Cancel();
+        ClearSelection();
+        const Yohaku::FScene TasteBase = Document.Get();
+        const int32 TasteHistory = Document.UndoCount();
+        const FAsset *TasteBrown = TasteBase.Asset(VariantId(EVariant::Brown)), *TasteBlue = TasteBase.Asset(VariantId(EVariant::BlueGray));
+        Check(TasteBase.Items.Num() == 4 && TasteBrown && TasteBlue, TEXT("Learning fixture: four pieces"));
+        if (TasteBrown && TasteBlue)
+        {
+            // the plans of the 家具も選ぶ mode differ in colours, so they have something to be learned from
+            const auto TasteProfile = [](const FAsset &A, EFurnitureCategory Category, double L, double Aa, double B, const TCHAR *Taste) {
+                FFurnitureProfile P;
+                P.ModelId = A.Id;
+                P.VersionHash = A.ManifestHash;
+                P.Category = Category;
+                P.SizeMm = A.Size;
+                P.bHasLegs = true;
+                P.Colours.Add({L, Aa, B, TEXT("#808080"), 1.0, false});
+                P.Materials.Add(TEXT("fabric"));
+                P.Tastes.Add({Taste, 0.8});
+                return P;
+            };
+            ArrangeProfilesOverride = MakeShared<FFurnitureProfiles>();
+            ArrangeProfilesOverride->Add(TasteProfile(*TasteBrown, EFurnitureCategory::Sofa, 46, 10, 22, TEXT("natural")));
+            ArrangeProfilesOverride->Add(TasteProfile(*TasteBlue, EFurnitureCategory::Armchair, 52, -3, -18, TEXT("modern")));
+            ArrangeLibraryOverride = TArray<FAsset>{*TasteBrown, *TasteBlue};
+        }
+        ArrangeSeed = 1;
+        ArrangeMode = EArrangeMode::Select;
+        bArrangeUseGiven = false;
+        bArrangeTasteNoAi = true;
+        const FString TastePath = ArrangeTastePath();
+        const FString FullRoot = FPaths::ConvertRelativePathToFull(Root);
+        Check(TastePath.StartsWith(FullRoot) && TastePath != FArrangementTasteStore::DefaultPath(), TEXT("The learned taste is kept beside the isolated layouts, not in the user's Preferences"));
+        IFileManager::Get().DeleteDirectory(*FPaths::GetPath(TastePath), false, true);
+        OpenArrangement();
+        Check(ArrangeTaste.IsEmpty() && ArrangeTasteSummary() == TEXT("まだ学んでいません") && !IFileManager::Get().FileExists(*TastePath) && ArrangeSettings.Multiplier.IsEmpty(),
+              TEXT("Nothing learned: the panel says so, and opening it creates no file"));
+        RunArrangement();
+        const bool bTasteRun = WaitForArrangement(60) && ArrangeResult.IsValid() && ArrangeResult->Plans.Num() >= 2;
+        Check(bTasteRun, TEXT("Learning fixture: at least two plans"));
+        const auto Totals = [&]() {
+            if (!ArrangeResult.IsValid()) return FString();
+            FString Out = FString::Printf(TEXT("cur %.6f"), ArrangeResult->Current.Total);
+            for (const FArrangePlan &P : ArrangeResult->Plans) Out += FString::Printf(TEXT(" %.6f"), P.Total);
+            return Out;
+        };
+        const FString Unlearned = Totals();
+        if (bTasteRun)
+        {
+            const bool bTidyOn = ArrangeSettings.IsOn(TEXT("tidiness"));
+            MarkArrangementLiked(1);
+            Check(ArrangeVerdicts.FindRef(1) == 1 && ArrangeTaste.Good == 1 && IFileManager::Get().FileExists(*TastePath) && ArrangeTasteCounts().Contains(TEXT("良い 1回")),
+                  TEXT("良い learns from the card at once, saves, and is counted"));
+            const FString AfterGood = ArrangeTaste.ToJson();
+            MarkArrangementLiked(1);
+            MarkArrangementDisliked(1);
+            Check(ArrangeTaste.ToJson() == AfterGood && ArrangeTaste.Good == 1 && ArrangeTaste.Bad == 0, TEXT("Pressing again on the same card of the same run learns nothing more"));
+            MarkArrangementDisliked(0);
+            Check(ArrangeVerdicts.FindRef(0) == 2 && ArrangeTaste.Bad == 1, TEXT("違う learns from another card"));
+            Check(Totals() == Unlearned && Document.Get() == TasteBase && Document.UndoCount() == TasteHistory && ArrangeSettings.IsOn(TEXT("tidiness")) == bTidyOn,
+                  TEXT("Learning leaves the plans on the screen, the layout and the rule switches alone"));
+            RunArrangement();
+            const bool bLearnedRun = WaitForArrangement(60);
+            Check(bLearnedRun && Totals() != Unlearned && ArrangeVerdicts.IsEmpty(), TEXT("The next calculation reads what was learned; a new run can be learned from again"));
+            Check(Document.Get() == TasteBase, TEXT("Calculating with a learned taste still does not touch the layout"));
+            const bool bApplied = ApplyArrangement(0);
+            Check(bApplied && ArrangeTaste.Applied == 1 && Document.UndoCount() == TasteHistory + 1, TEXT("Applying a card learns from it (once) and is still exactly one edit"));
+            Undo();
+            Check(Document.Get() == TasteBase, TEXT("One undo returns the layout"));
+            Check(!ArrangeTaste.RuleMultipliers.IsEmpty() || !ArrangeTaste.TasteWeights.IsEmpty(), TEXT("Something was learned from the plans (a multiplier or a look weight moved)"));
+        }
+        // photos
+        const FString PhotoDir = FullRoot / TEXT("taste-photos");
+        IFileManager::Get().MakeDirectory(*PhotoDir, true);
+        const auto MakePng = [&](const FString &Name, FColor Left, FColor Right) {
+            IImageWrapperModule &Wrapper = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
+            TSharedPtr<IImageWrapper> Png = Wrapper.CreateImageWrapper(EImageFormat::PNG);
+            TArray<FColor> Pixels;
+            for (int32 Y = 0; Y < 24; ++Y)
+                for (int32 X = 0; X < 32; ++X) Pixels.Add(X < 16 ? Left : Right);
+            Png->SetRaw(Pixels.GetData(), Pixels.Num() * sizeof(FColor), 32, 24, ERGBFormat::BGRA, 8);
+            const FString Path = PhotoDir / Name;
+            FFileHelper::SaveArrayToFile(Png->GetCompressed(), *Path);
+            return Path;
+        };
+        const FString PhotoA = MakePng(TEXT("room-a.png"), FColor(235, 225, 205), FColor(140, 100, 60));
+        const FString NotPhoto = PhotoDir / TEXT("notes.txt");
+        FFileHelper::SaveStringToFile(TEXT("not a photo"), *NotPhoto);
+        TArray<uint8> PhotoBytes;
+        FFileHelper::LoadFileToArray(PhotoBytes, *PhotoA);
+        const double PhotoStart = FPlatformTime::Seconds();
+        Check(!StartTastePhotos({NotPhoto}) && !ArrangeTasteBusy(), TEXT("Only jpg and png photos are accepted"));
+        Check(StartTastePhotos({PhotoA, NotPhoto}) && ArrangeTaste.PhotoCount == 0, TEXT("A photo starts reading in the background (the call returns at once)"));
+        Check(ArrangeTasteBusy() && !StartTastePhotos({PhotoA}), TEXT("A second photo run cannot start while one is reading"));
+        const bool bRead = WaitForTastePhotos(120);
+        Check(bRead && ArrangeTaste.PhotoCount == 1 && ArrangeTaste.Photos.Num() == 1 && ArrangeTasteMessage.Contains(TEXT("1枚の写真")), TEXT("The photo is read and learned from"));
+        TArray<uint8> PhotoAfter;
+        TArray<FString> Left;
+        IFileManager::Get().FindFiles(Left, *(PhotoDir / TEXT("*")), true, false);
+        Check(FFileHelper::LoadFileToArray(PhotoAfter, *PhotoA) && PhotoAfter == PhotoBytes && Left.Num() == 2, TEXT("The photo is neither changed nor copied"));
+        FString TasteJson;
+        FFileHelper::LoadFileToString(TasteJson, *TastePath);
+        Check(TasteJson.Contains(TEXT("\"colours\"")) && !TasteJson.Contains(TEXT("room-a")) && !TasteJson.Contains(PhotoDir), TEXT("Only what was read (colours, tastes) and the hash of the file name are kept, not the name or the path"));
+        const FString AfterPhoto = ArrangeTaste.ToJson();
+        Check(StartTastePhotos({PhotoA}) && WaitForTastePhotos(120) && ArrangeTaste.ToJson() == AfterPhoto && ArrangeTasteMessage.Contains(TEXT("読み込み済み")),
+              TEXT("The same photo read again is not added twice"));
+        const FString PhotoB = MakePng(TEXT("room-b.png"), FColor(30, 30, 30), FColor(60, 40, 20));
+        ArrangeGenerationBusyOverride = true;
+        Check(StartTastePhotos({PhotoB}) && ArrangeTasteStage == EArrangeTasteStage::Waiting && ArrangeTasteBusy(), TEXT("While generation runs the photos wait, and the panel says so"));
+        TickArrangeTaste();
+        Check(ArrangeTasteStage == EArrangeTasteStage::Waiting && ArrangeTaste.PhotoCount == 1, TEXT("...and keep waiting while it runs"));
+        ArrangeGenerationBusyOverride = false;
+        TickArrangeTaste();
+        Check(ArrangeTasteStage == EArrangeTasteStage::Reading && WaitForTastePhotos(120) && ArrangeTaste.PhotoCount == 2, TEXT("When generation is over the photos are read"));
+        ArrangeGenerationBusyOverride.Reset();
+        TArray<FString> Many;
+        for (int32 I = 0; I < 8; ++I) Many.Add(MakePng(FString::Printf(TEXT("many-%d.png"), I), FColor(20 + I * 25, 120, 200 - I * 20), FColor(240, 230 - I * 10, 100)));
+        Check(StartTastePhotos(Many) && ArrangeTasteMessage.Contains(TEXT("2枚は使えません")) && WaitForTastePhotos(180) && ArrangeTaste.PhotoCount == 8, TEXT("At most six photos are read in one go"));
+        Check(FPlatformTime::Seconds() - PhotoStart < 400, TEXT("Reading photos stays within a few minutes"));
+        // reset: asks first (never confirmed when nobody can answer), then the file goes to the Recycle Bin and nothing else changes
+        SetArrangeRule(TEXT("balance"), false);
+        const FString RulesPath = ArrangeSettingsPath();
+        const bool bResetDeclined = !ResetArrangeTaste(false);
+        Check(bResetDeclined && IFileManager::Get().FileExists(*TastePath) && ArrangeTaste.PhotoCount == 8 && ArrangeTaste.Good == 1, TEXT("The reset asks first: not confirmed, nothing is lost"));
+        const bool bReset = ResetArrangeTaste(true);
+        FArrangementSettings RulesAfter;
+        FString RulesError;
+        Check(bReset && ArrangeTaste.IsEmpty() && !IFileManager::Get().FileExists(*TastePath) && ArrangeSettings.Multiplier.IsEmpty() && ArrangeSettings.TasteWeight.IsEmpty() &&
+                  ArrangeTasteSummary() == TEXT("まだ学んでいません"),
+              TEXT("The reset empties what was learned and moves the file to the Recycle Bin"));
+        Check(RulesAfter.Load(RulesPath, RulesError) && !RulesAfter.IsOn(TEXT("balance")) && !ArrangeSettings.IsOn(TEXT("balance")), TEXT("The reset leaves the rule switches alone"));
+        SetArrangeRule(TEXT("balance"), true);
+        if (ArrangeStage == EArrangeStage::Closed) OpenArrangement();
+        RunArrangement();
+        const bool bAfterReset = WaitForArrangement(60);
+        Check(bAfterReset && bTasteRun && Totals() == Unlearned, TEXT("After the reset the scores are exactly the unlearned ones (same layout, same seed)"));
+        // a broken file is not read and is kept as ".broken"
+        CloseArrangement();
+        IFileManager::Get().MakeDirectory(*FPaths::GetPath(TastePath), true);
+        FFileHelper::SaveStringToFile(TEXT("{broken"), *TastePath);
+        OpenArrangement();
+        FString BrokenText;
+        Check(ArrangeTaste.IsEmpty() && !IFileManager::Get().FileExists(*TastePath) && FFileHelper::LoadFileToString(BrokenText, *(TastePath + TEXT(".broken"))) && BrokenText == TEXT("{broken") &&
+                  ArrangeTasteMessage.Contains(TEXT("読めなかった")),
+              TEXT("A broken taste file is not read, starts from nothing and is kept as .broken"));
+        CloseArrangement();
+        ArrangeLibraryOverride.Reset();
+        ArrangeProfilesOverride.Reset();
+        ArrangeMode = EArrangeMode::Existing;
+        bArrangeUseGiven = false;
+        bArrangeTasteNoAi = false;
+        ArrangeGenerationBusyOverride.Reset();
+        IFileManager::Get().DeleteDirectory(*PhotoDir, false, true);
+        IFileManager::Get().DeleteDirectory(*FPaths::GetPath(TastePath), false, true);
+        ArrangeTasteMessage.Reset();
+        Document = SavedForTaste;
+        ActiveRoomId = SavedTasteRoom;
         ClearSelection();
         Refresh();
     }

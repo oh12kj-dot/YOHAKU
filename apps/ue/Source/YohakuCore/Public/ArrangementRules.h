@@ -36,6 +36,14 @@ struct YOHAKUCORE_API FArrangementSettings
     FArrangementSettings();
     bool IsOn(const FString &Key) const;
     double WeightOf(const FString &Key) const;
+    // ADR-044 section 14: the learned multiplier of the rule (1.0 when nothing was learned) and the weight the points are multiplied by: weight x multiplier.
+    // The multipliers and the taste weights are not part of the rules file; the app sets them from the taste store (FArrangementTasteStore::ApplyTo)
+    // before it calls the planner. Reset learning = set them empty again.
+    TMap<FString, double> Multiplier;
+    TMap<FString, double> TasteWeight; // feature name -> v (section 14); empty: nothing learned, the rule "好み（学習）" scores 0
+    double MultiplierOf(const FString &Key) const;
+    double EffectiveWeight(const FString &Key) const { return WeightOf(Key) * MultiplierOf(Key); }
+    bool HasTaste() const;
     // "規則を初期設定に戻す": only the on/off switches. Learned weights and the handedness stay.
     void ResetOnOff();
     // The settings screen warns when both opposite rules are on (their points are still both counted).

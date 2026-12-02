@@ -1286,6 +1286,7 @@ void ARoomController::PlayerTick(float Dt)
     TickPerformanceSmokeTest();
     TickAutosave();
     TickArrangement();
+    TickArrangeTaste();
     if (Research)
     {
         Research->PollGenerationQueue();

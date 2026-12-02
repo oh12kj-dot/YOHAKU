@@ -8,6 +8,13 @@
 #include "HAL/PlatformTime.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "ArrangementChoices.h"
+#include "DesktopIntegration.h"
+#include "ProductResearch.h"
+#include "Misc/App.h"
+#include "Misc/MessageDialog.h"
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#endif
 #include "LayoutStorage.h"
 #include "LocalModels.h"
 #include "Misc/CommandLine.h"
@@ -35,6 +42,15 @@ struct FArrangeJob
     TArray<FString> ProfilesFailed;
 };
 
+// ADR-044 section 14: one run of room_taste.py (the photos are read off the game thread; the result is taken over by TickArrangeTaste).
+struct FTasteJob
+{
+    TFuture<void> Future;
+    FThreadSafeBool bDone;
+    FString OutPath, Json;
+    bool bAi = false; // the AI was asked for (a profile was given)
+};
+
 namespace
 {
 using Yohaku::FLocalModels;
@@ -42,11 +58,12 @@ using Yohaku::FTextModels;
 FString ProfilesFile() { return FLocalModels::Root() / TEXT("furniture-profiles.json"); }
 
 // The Python of the local generation set-up (runtime.json), which furniture_profile.py needs (numpy).
+FString RuntimeJsonPath() { return FString(FPlatformProcess::UserSettingsDir()) / TEXT("Yohaku/LocalGeneration/runtime.json"); }
 bool ProfilerPython(FString &Python)
 {
     FString Text;
     TSharedPtr<FJsonObject> O;
-    const FString Path = FString(FPlatformProcess::UserSettingsDir()) / TEXT("Yohaku/LocalGeneration/runtime.json");
+    const FString Path = RuntimeJsonPath();
     if (!FFileHelper::LoadFileToString(Text, *Path) || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text), O) || !O.IsValid()) return false;
     return O->TryGetStringField(TEXT("python"), Python) && IFileManager::Get().FileExists(*Python);
 }
@@ -196,6 +213,7 @@ void ARoomController::OpenArrangement()
         return;
     }
     LoadArrangeSettings();
+    LoadArrangeTaste();
     LoadArrangeChoices();
     ArrangeRoomId = DefaultArrangeRoom();
     RefreshArrangeInference();
@@ -293,6 +311,10 @@ void ARoomController::RunArrangement()
     ArrangeScene = Document.Get();
     ArrangeBaseJson = Yohaku::Encode(Document.Get());
     ArrangeStage = EArrangeStage::Working;
+    // a new run: its plans have not been learned from yet (section 14), and the planner reads what has been learned so far
+    ArrangeTasteRun = Yohaku::FTasteRun();
+    ArrangeVerdicts.Reset();
+    ArrangeTaste.ApplyTo(ArrangeSettings);
     TSharedPtr<FArrangeJob> Job = MakeShared<FArrangeJob>();
     ArrangeJob = Job;
     Yohaku::FSelectOptions SelectOptions; // section 13 ("家具も選ぶ"); unused in the other mode
@@ -418,6 +440,7 @@ bool ARoomController::ApplyArrangement(int32 PlanIndex)
         PreviewArrangement(PlanIndex);
         return false;
     }
+    LearnArrangement(PlanIndex, Yohaku::ETasteVerdict::Applied); // before the panel (and its plans) is closed
     CloseArrangement(false);
     Notice = TEXT("この案にしました。元に戻す（Ctrl+Z）1回で戻せます");
     return true;
@@ -709,4 +732,247 @@ void ARoomController::RunArrangementSelectShot(const FString &Directory)
             }), 1, false);
         }), 2, false);
     }), 6, false);
+}
+
+// ---- ADR-044 section 14: 好みの学習・写真からの学習・リセット
+namespace
+{
+bool AskResetTaste()
+{
+    if (FApp::IsUnattended()) return false;
+    const FString Message = TEXT("学んだ好みをすべて消して、初期状態に戻しますか？\n規則のオン・オフと重み、使う・使わないの指定は変わりません。\nファイルはごみ箱へ移動します。");
+#if PLATFORM_WINDOWS
+    return ::MessageBoxW(::GetActiveWindow(), *Message, TEXT("余白 — おすすめ配置"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+#else
+    return FMessageDialog::Open(EAppMsgType::YesNo, FText::FromString(Message)) == EAppReturnType::Yes;
+#endif
+}
+bool IsPhotoFile(const FString &Path)
+{
+    const FString Ext = FPaths::GetExtension(Path).ToLower();
+    return Ext == TEXT("jpg") || Ext == TEXT("jpeg") || Ext == TEXT("png");
+}
+} // namespace
+
+FString ARoomController::ArrangeTastePath() const
+{
+    FString Root;
+    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuPreferencesRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("arrangement-taste.json");
+    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("Preferences/arrangement-taste.json");
+    return Yohaku::FArrangementTasteStore::DefaultPath();
+}
+
+void ARoomController::LoadArrangeTaste()
+{
+    const FString Path = ArrangeTastePath();
+    FString Error;
+    if (!ArrangeTaste.Load(Path, Error))
+    {
+        // A file that cannot be read is not used and not deleted: it is kept beside the new one as ".broken".
+        FString Kept = Path + TEXT(".broken");
+        if (IFileManager::Get().FileExists(*Kept)) Kept = Path + FDateTime::Now().ToString(TEXT(".%Y%m%d-%H%M%S.broken"));
+        const bool bKept = IFileManager::Get().Move(*Kept, *Path, false, true, false, false);
+        ArrangeTaste.Reset();
+        ArrangeTasteMessage = bKept ? FString::Printf(TEXT("学んだ好みの記録を読めなかったので、初期状態から始めます（元のファイルは「%s」として残しました）"), *FPaths::GetCleanFilename(Kept))
+                                    : FString(TEXT("学んだ好みの記録を読めなかったので、初期状態から始めます"));
+    }
+    ArrangeTaste.ApplyTo(ArrangeSettings);
+}
+
+bool ARoomController::LearnArrangement(int32 PlanIndex, Yohaku::ETasteVerdict Verdict)
+{
+    if (!ArrangeResult.IsValid() || !ArrangeResult->Plans.IsValidIndex(PlanIndex)) return false;
+    if (!ArrangeTaste.Learn(ArrangeResult->Plans, PlanIndex, Verdict, ArrangeTasteRun)) return false;
+    ArrangeVerdicts.Add(PlanIndex, Verdict == Yohaku::ETasteVerdict::Bad ? 2 : 1);
+    FString Error;
+    if (!ArrangeTaste.Save(ArrangeTastePath(), Error)) Notice = TEXT("学んだ好みを保存できませんでした");
+    ArrangeTaste.ApplyTo(ArrangeSettings); // the next calculation reads it; the plans on the screen keep the points they have
+    return true;
+}
+void ARoomController::MarkArrangementLiked(int32 PlanIndex)
+{
+    if (ArrangeStage != EArrangeStage::Plans) return;
+    if (!LearnArrangement(PlanIndex, Yohaku::ETasteVerdict::Good)) Notice = TEXT("この案からは、もう学びました");
+}
+void ARoomController::MarkArrangementDisliked(int32 PlanIndex)
+{
+    if (ArrangeStage != EArrangeStage::Plans) return;
+    if (!LearnArrangement(PlanIndex, Yohaku::ETasteVerdict::Bad)) Notice = TEXT("この案からは、もう学びました");
+}
+
+FString ARoomController::ArrangeTasteSummary() const
+{
+    const TArray<FString> Said = ArrangeTaste.Sentences(3);
+    if (Said.IsEmpty()) return TEXT("まだ学んでいません");
+    FString Out;
+    for (const FString &S : Said) Out += (Out.IsEmpty() ? TEXT("・") : TEXT("\n・")) + S;
+    return Out;
+}
+FString ARoomController::ArrangeTasteCounts() const
+{
+    return FString::Printf(TEXT("適用 %d回　良い %d回　違う %d回　写真 %d枚"), ArrangeTaste.Applied, ArrangeTaste.Good, ArrangeTaste.Bad, ArrangeTaste.PhotoCount);
+}
+
+bool ARoomController::GenerationBusy() const
+{
+    if (ArrangeGenerationBusyOverride.IsSet()) return ArrangeGenerationBusyOverride.GetValue();
+    return Research.IsValid() && (Research->GenerationQueue().Active() || Research->GenerationQueue().Waiting() > 0);
+}
+
+void ARoomController::LearnTastePhotosFromDialog()
+{
+    if (ArrangeTasteBusy())
+    {
+        ArrangeTasteMessage = TEXT("いま写真を読んでいます。終わるまでお待ちください");
+        return;
+    }
+    TArray<FString> Files;
+    if (!YohakuDesktop::PickImageFiles(TEXT("好みを学ぶ写真を選ぶ（jpg・png、6枚まで）"), Files) || Files.IsEmpty()) return;
+    StartTastePhotos(Files);
+}
+
+bool ARoomController::StartTastePhotos(const TArray<FString> &Files)
+{
+    if (ArrangeTasteBusy())
+    {
+        ArrangeTasteMessage = TEXT("いま写真を読んでいます。終わるまでお待ちください");
+        return false;
+    }
+    TArray<FString> Usable;
+    int32 Skipped = 0;
+    for (const FString &File : Files)
+    {
+        if (IsPhotoFile(File) && IFileManager::Get().FileExists(*File) && Usable.Num() < Yohaku::TasteMaxPhotos) Usable.Add(FPaths::ConvertRelativePathToFull(File));
+        else ++Skipped;
+    }
+    if (Usable.IsEmpty())
+    {
+        ArrangeTasteMessage = TEXT("jpg か png の写真を選んでください");
+        return false;
+    }
+    TasteFiles = Usable;
+    ArrangeTasteMessage = Skipped > 0 ? FString::Printf(TEXT("%d枚は使えません（jpg・png、6枚まで）。"), Skipped) : FString();
+    if (GenerationBusy())
+    {
+        ArrangeTasteStage = EArrangeTasteStage::Waiting;
+        return true;
+    }
+    LaunchTasteJob();
+    return ArrangeTasteStage != EArrangeTasteStage::Idle;
+}
+
+void ARoomController::LaunchTasteJob()
+{
+    FString Python;
+    const FString Script = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Tools/room_taste.py"));
+    if (!ProfilerPython(Python) || !IFileManager::Get().FileExists(*Script))
+    {
+        ArrangeTasteStage = EArrangeTasteStage::Idle;
+        ArrangeTasteMessage += TEXT("写真を読むためのPythonが見つかりません");
+        TasteFiles.Reset();
+        return;
+    }
+    TSharedPtr<FTasteJob> Job = MakeShared<FTasteJob>();
+    Job->OutPath = FPaths::ConvertRelativePathToFull(FString(FPlatformProcess::UserTempDir()) / (TEXT("yohaku-room-taste-") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".json")));
+    Job->bAi = !bArrangeTasteNoAi && IFileManager::Get().FileExists(*RuntimeJsonPath());
+    FString Args = FString::Printf(TEXT("\"%s\" --photos"), *Script);
+    for (const FString &File : TasteFiles) Args += FString::Printf(TEXT(" \"%s\""), *File);
+    Args += FString::Printf(TEXT(" --out \"%s\""), *Job->OutPath);
+    Args += Job->bAi ? FString::Printf(TEXT(" --profile \"%s\""), *RuntimeJsonPath()) : FString(TEXT(" --no-ai"));
+    TasteJob = Job;
+    ArrangeTasteStage = EArrangeTasteStage::Reading;
+    Job->Future = Async(EAsyncExecution::ThreadPool, [Job, Python, Args, WorkDir = FPaths::GetPath(Script)]() {
+        uint32 Pid = 0;
+        FProcHandle Handle = FPlatformProcess::CreateProc(*Python, *Args, false, true, true, &Pid, 0, *WorkDir, nullptr);
+        if (Handle.IsValid())
+        {
+            const double Start = FPlatformTime::Seconds();
+            while (FPlatformProcess::IsProcRunning(Handle))
+            {
+                if (FPlatformTime::Seconds() - Start > 1200) // the model has to start first
+                {
+                    FPlatformProcess::TerminateProc(Handle, true);
+                    break;
+                }
+                FPlatformProcess::Sleep(0.1f);
+            }
+            FPlatformProcess::CloseProc(Handle);
+            FFileHelper::LoadFileToString(Job->Json, *Job->OutPath);
+        }
+        IFileManager::Get().Delete(*Job->OutPath, false, true, true);
+        Job->bDone = true;
+    });
+}
+
+void ARoomController::FinishTasteJob()
+{
+    TSharedPtr<FTasteJob> Job = TasteJob;
+    TasteJob.Reset();
+    Job->Future.Wait();
+    ArrangeTasteStage = EArrangeTasteStage::Idle;
+    TasteFiles.Reset();
+    TArray<Yohaku::FTastePhoto> Photos;
+    TArray<FString> Errors;
+    FString AiState;
+    if (Job->Json.IsEmpty() || !Yohaku::ParseTastePhotos(Job->Json, Photos, Errors, AiState))
+    {
+        ArrangeTasteMessage = TEXT("写真を読めませんでした");
+        return;
+    }
+    int32 Added = 0, Known = 0;
+    for (const Yohaku::FTastePhoto &Photo : Photos)
+    {
+        if (ArrangeTaste.AddPhoto(Photo)) ++Added;
+        else ++Known;
+    }
+    if (Added > 0)
+    {
+        FString Error;
+        if (!ArrangeTaste.Save(ArrangeTastePath(), Error)) Notice = TEXT("学んだ好みを保存できませんでした");
+        ArrangeTaste.ApplyTo(ArrangeSettings);
+    }
+    FString Message = FString::Printf(TEXT("%d枚の写真から好みを学びました"), Added);
+    if (Known > 0) Message += FString::Printf(TEXT("（%d枚は読み込み済み）"), Known);
+    if (!Errors.IsEmpty()) Message += FString::Printf(TEXT("　%d枚は読めませんでした"), Errors.Num());
+    if (Added > 0 && !AiState.StartsWith(TEXT("on"))) Message += TEXT("　AIが使えなかったため、色だけ学びました");
+    ArrangeTasteMessage = Message;
+}
+
+void ARoomController::TickArrangeTaste()
+{
+    if (ArrangeTasteStage == EArrangeTasteStage::Waiting && !GenerationBusy()) LaunchTasteJob();
+    if (ArrangeTasteStage == EArrangeTasteStage::Reading && TasteJob.IsValid() && TasteJob->bDone) FinishTasteJob();
+}
+
+bool ARoomController::WaitForTastePhotos(double TimeoutSeconds)
+{
+    const double Start = FPlatformTime::Seconds();
+    while (ArrangeTasteStage == EArrangeTasteStage::Reading && FPlatformTime::Seconds() - Start < TimeoutSeconds)
+    {
+        FPlatformProcess::Sleep(0.05f);
+        TickArrangeTaste();
+    }
+    return ArrangeTasteStage == EArrangeTasteStage::Idle;
+}
+
+bool ARoomController::ResetArrangeTaste(bool bConfirmed)
+{
+    if (ArrangeTasteBusy())
+    {
+        ArrangeTasteMessage = TEXT("写真を読んでいる間はリセットできません");
+        return false;
+    }
+    if (!bConfirmed && !AskResetTaste()) return false;
+    const FString Path = ArrangeTastePath();
+    if (IFileManager::Get().FileExists(*Path) && !YohakuDesktop::MoveToRecycleBin(Path))
+    {
+        ArrangeTasteMessage = TEXT("学んだ好みのファイルをごみ箱へ移せませんでした");
+        return false;
+    }
+    ArrangeTaste.Reset();
+    ArrangeTaste.ApplyTo(ArrangeSettings);
+    ArrangeTasteRun = Yohaku::FTasteRun();
+    ArrangeVerdicts.Reset();
+    ArrangeTasteMessage = TEXT("学んだ好みをリセットしました（ファイルはごみ箱へ移動）");
+    return true;
 }

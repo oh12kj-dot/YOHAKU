@@ -1,4 +1,5 @@
 #include "Arrangement.h"
+#include "ArrangementTaste.h"
 #include "FurnitureSupport.h"
 #include "HAL/PlatformTime.h"
 
@@ -205,15 +206,17 @@ struct FSetRow
     ERuleState State = ERuleState::NoTarget;
     double Q = 0;
 };
+constexpr int32 NumSetRules = 12; // the ten set rules of section 13, height_variety, and 好み（学習）(section 14)
 struct FSetEval
 {
-    FSetRow Rows[11];
+    FSetRow Rows[NumSetRules];
+    TArray<double> Feat; // the look features of the set (TasteFeatureNames order), section 14
     bool bFits[4] = {true, false, false, false}; // by ESetType
     int32 FocalUnit = INDEX_NONE;                // the piece of the 1点外し type
     double HueClose = 1;
 };
-const TCHAR *SetKeys[11] = {TEXT("hue_harmony"), TEXT("one_off"), TEXT("colour_ratio"), TEXT("wood_tones"), TEXT("colour_material_limits"), TEXT("floor_third"),
-                            TEXT("legs_preferred"), TEXT("round_furniture"), TEXT("plants"), TEXT("height_align"), TEXT("height_variety")};
+const TCHAR *SetKeys[NumSetRules] = {TEXT("hue_harmony"), TEXT("one_off"), TEXT("colour_ratio"), TEXT("wood_tones"), TEXT("colour_material_limits"), TEXT("floor_third"),
+                                     TEXT("legs_preferred"), TEXT("round_furniture"), TEXT("plants"), TEXT("height_align"), TEXT("height_variety"), TEXT("taste_learned")};
 
 // Resultant length of the hues (1: all the same hue, 0: spread all around), weighted.
 double HueCloseness(const TArray<const FSetUnit *> &Us, int32 Skip, double *MeanHue)
@@ -252,10 +255,51 @@ bool CanHaveLegs(EFurnitureCategory C)
            C == EFurnitureCategory::Bed || C == EFurnitureCategory::OpenShelf || C == EFurnitureCategory::Cabinet;
 }
 
-// Q of each rule in -1..1 (the same scale as the rules of the "今ある家具" mode: a rule gives 10 x weight x Q points).
-void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &Out)
+// Section 14: the look features of a set of furniture (the order of TasteFeatureNames()).
+TArray<double> SetFeatures(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx)
 {
-    for (int32 K = 0; K < 11; ++K) Out.Rows[K] = {SetKeys[K], ERuleState::NoTarget, 0};
+    const TArray<FString> &Vocabulary = TasteVocabulary();
+    TArray<double> F;
+    F.Init(0.0, TasteFeatureNames().Num());
+    if (Us.IsEmpty()) return F;
+    const double N = Us.Num();
+    double L = 0, Sat = 0, Area = 0;
+    int32 Coloured = 0, Wood = 0, Legs = 0;
+    for (const FSetUnit *U : Us)
+    {
+        const int32 T = Vocabulary.IndexOfByKey(U->Taste);
+        if (T != INDEX_NONE) F[T] += 1.0 / N;
+        if (U->bColour) ++Coloured, L += Clamp01(U->Primary.X / 100.0), Sat += Clamp01(Chroma(U->Primary) / 80.0);
+        Wood += U->Materials.Contains(TEXT("wood"));
+        Legs += U->bProfile && U->bLegs;
+        Area += U->Area();
+    }
+    const int32 Base = Vocabulary.Num();
+    F[Base] = Coloured > 0 ? L / Coloured : 0.5;
+    F[Base + 1] = Coloured > 0 ? Sat / Coloured : 0.0;
+    F[Base + 2] = Wood / N;
+    F[Base + 3] = Legs / N;
+    F[Base + 4] = Clamp01(Area / Ctx.FloorArea);
+    return F;
+}
+
+// Q of each rule in -1..1 (the same scale as the rules of the "今ある家具" mode: a rule gives 10 x weight x Q points).
+// Settings and Base (the mean features of the candidate sets of this run) are for the learned rule of section 14; Base null: the set is its own baseline.
+void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &Out, const FArrangementSettings &Settings, const TArray<double> *Base)
+{
+    for (int32 K = 0; K < NumSetRules; ++K) Out.Rows[K] = {SetKeys[K], ERuleState::NoTarget, 0};
+    Out.Feat = SetFeatures(Us, Ctx);
+    if (Settings.HasTaste())
+    {
+        const TArray<FString> &Names = TasteFeatureNames();
+        double Sum = 0;
+        for (int32 F = 0; F < Names.Num(); ++F)
+        {
+            const double *V = Settings.TasteWeight.Find(Names[F]);
+            if (V) Sum += *V * (Out.Feat[F] - (Base && Base->IsValidIndex(F) ? (*Base)[F] : Out.Feat[F]));
+        }
+        Out.Rows[11] = {SetKeys[11], ERuleState::Scored, FMath::Clamp(Sum, -1.0, 1.0)};
+    }
     Out.bFits[1] = Out.bFits[2] = Out.bFits[3] = false;
     Out.FocalUnit = INDEX_NONE;
     Out.HueClose = 1;
@@ -427,10 +471,10 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
 }
 
 // The points of the set rules of one type. Off rules and rules that do not apply give 0; one_off counts for its type only.
-double SetPoints(const FSetEval &E, ESetType Type, const FArrangementSettings &S, FRuleScore *Rows /*optional, 11 of them in SetKeys order*/)
+double SetPoints(const FSetEval &E, ESetType Type, const FArrangementSettings &S, FRuleScore *Rows /*optional, NumSetRules of them in SetKeys order*/)
 {
     double Sum = 0;
-    for (int32 K = 0; K < 11; ++K)
+    for (int32 K = 0; K < NumSetRules; ++K)
     {
         FRuleScore R;
         R.Key = SetKeys[K];
@@ -439,7 +483,8 @@ double SetPoints(const FSetEval &E, ESetType Type, const FArrangementSettings &S
         else
         {
             R.State = ERuleState::Scored;
-            R.Points = PointsPerRule * S.WeightOf(R.Key) * E.Rows[K].Q + 0.0;
+            R.Raw = PointsPerRule * E.Rows[K].Q + 0.0;
+            R.Points = R.Raw * S.EffectiveWeight(R.Key) + 0.0;
             Sum += R.Points;
         }
         if (Rows) Rows[K] = R;
@@ -603,6 +648,8 @@ class FSelector
     TArray<TArray<int32>> Fixed;      // per slot: Kept units of the slot's categories (they count against the slot)
     TArray<const FAsset *> TvAssets;  // what can stand on a TV board, best first
     FArrangeResult Result;
+    FArrangeResult Stage2Of; // the "今ある家具" result of the present arrangement (the present plan is scored again once the taste baseline is known)
+    TArray<double> TasteBase; // section 14: the mean look features of the candidate sets of this run (empty until they are made)
     FString LastWhy; // why the last arrangement failed (for the diagnostics)
 
     double Elapsed() const { return FPlatformTime::Seconds() - Started; }
@@ -1032,9 +1079,10 @@ FArrangePlan FSelector::Assemble(const FEvaluated &E, ESetType Type) const
         }
     }
     // the set rules of the type, in place of the "このモードでは変わりません" rows
-    FRuleScore Rows[11];
+    FRuleScore Rows[NumSetRules];
     SetPoints(E.Eval, Type, Settings, Rows);
-    for (int32 K = 0; K < 11; ++K)
+    P.Features = E.Eval.Feat;
+    for (int32 K = 0; K < NumSetRules; ++K)
     {
         FRuleScore *Slot = P.Breakdown.FindByPredicate([&](const FRuleScore &S) { return S.Key == Rows[K].Key; });
         if (!Slot) continue;
@@ -1068,10 +1116,11 @@ FArrangePlan FSelector::CurrentPlan(const FArrangeResult &Stage2) const
     TArray<const FSetUnit *> Ptrs;
     for (const FSetUnit &U : Present) Ptrs.Add(&U);
     FSetEval Eval;
-    EvalSet(Ptrs, Ctx, Eval);
-    FRuleScore Rows[11];
+    EvalSet(Ptrs, Ctx, Eval, Settings, TasteBase.IsEmpty() ? nullptr : &TasteBase);
+    FRuleScore Rows[NumSetRules];
     SetPoints(Eval, ESetType::None, Settings, Rows);
-    for (int32 K = 0; K < 11; ++K)
+    P.Features = Eval.Feat;
+    for (int32 K = 0; K < NumSetRules; ++K)
         if (FRuleScore *Slot = P.Breakdown.FindByPredicate([&](const FRuleScore &S) { return S.Key == Rows[K].Key; }))
         {
             P.Total -= Slot->Points;
@@ -1115,6 +1164,7 @@ FArrangeResult FSelector::Run()
         const FArrangeResult Stage2 = ArrangeRoom(Scene, Room.Id, Profiles, Settings, Quick);
         Result.bCurrentValid = Stage2.bOk ? Stage2.bCurrentValid : true;
         Result.Notes = Stage2.Notes;
+        Stage2Of = Stage2;
         Result.Current = CurrentPlan(Stage2);
     }
 
@@ -1195,6 +1245,17 @@ FArrangeResult FSelector::Run()
         }
     }
     Result.Diagnostics = FString::Printf(TEXT("use %s, slots %d, sets %d of %d"), *RoomUseName(Use), Slots.Num(), Combos.Num(), int32(Total));
+    // Section 14: the baseline of the learned look rule is the mean of the candidate sets, so the rule only ranks the sets against each other
+    if (Settings.HasTaste() && !Combos.IsEmpty())
+    {
+        TasteBase.Init(0.0, TasteFeatureNames().Num());
+        for (const FCombo &C : Combos)
+        {
+            const TArray<double> F = SetFeatures(SetOf(C), Ctx);
+            for (int32 I = 0; I < F.Num(); ++I) TasteBase[I] += F[I] / Combos.Num();
+        }
+        Result.Current = CurrentPlan(Stage2Of);
+    }
 
     // Score the sets by the set rules, for each type
     struct FScored { int32 Index; FSetEval Eval; double Pts[4]; };
@@ -1203,7 +1264,7 @@ FArrangeResult FSelector::Run()
     {
         FScored S;
         S.Index = I;
-        EvalSet(SetOf(Combos[I]), Ctx, S.Eval);
+        EvalSet(SetOf(Combos[I]), Ctx, S.Eval, Settings, TasteBase.IsEmpty() ? nullptr : &TasteBase);
         for (int32 T = 0; T < 4; ++T) S.Pts[T] = SetPoints(S.Eval, ESetType(T), Settings, nullptr);
         Scored.Add(S);
     }
@@ -1255,7 +1316,7 @@ FArrangeResult FSelector::Run()
             if (E.Combo.Units.Num() == Before) break;
         }
         if (!E.bOk) continue;
-        EvalSet(SetOf(E.Combo), Ctx, E.Eval);
+        EvalSet(SetOf(E.Combo), Ctx, E.Eval, Settings, TasteBase.IsEmpty() ? nullptr : &TasteBase);
         for (int32 T = 0; T < 4; ++T) E.SetPts[T] = SetPoints(E.Eval, ESetType(T), Settings, nullptr);
         for (int32 S = 0; S < Slots.Num(); ++S) // a required slot that the room could not hold
         {

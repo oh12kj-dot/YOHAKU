@@ -228,7 +228,7 @@ bool FYohakuArrangement::RunTest(const FString &)
         const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::AutomationTransientDir() / (TEXT("arrangement-rules-") + FGuid::NewGuid().ToString(EGuidFormats::Digits)));
         const FString Path = Dir / TEXT("arrangement-rules.json");
         FArrangementSettings S;
-        TestEqual(TEXT("30 rules in the table of section 2.1"), ArrangementRuleInfos().Num(), 30);
+        TestEqual(TEXT("31 rules in the table of section 2.1"), ArrangementRuleInfos().Num(), 31);
         TestTrue(TEXT("Defaults: height variety off, the opposite rule on, finishes off"), !S.IsOn(TEXT("height_variety")) && S.IsOn(TEXT("height_align")) && !S.IsOn(TEXT("finishes")) && S.IsOn(TEXT("tidiness")));
         TestFalse(TEXT("No height conflict by default"), S.HeightRulesConflict());
         S.On[TEXT("height_variety")] = true;
@@ -381,7 +381,7 @@ bool FYohakuArrangement::RunTest(const FString &)
                 if (S.State != ERuleState::Scored) TestEqual(*(S.Key + TEXT(" points when not scored")), S.Points, 0.0);
             }
             TestTrue(TEXT("The breakdown adds up to the total"), FMath::Abs(Sum - Plan.Total) < 1e-9);
-            TestEqual(TEXT("A row for each of the 30 rules"), Plan.Breakdown.Num(), 30);
+            TestEqual(TEXT("A row for each of the 31 rules"), Plan.Breakdown.Num(), 31);
             TestTrue(TEXT("Some rules score"), Scored >= 6);
             TestFalse(TEXT("A reason is given"), Plan.Reason.IsEmpty());
             TestTrue(TEXT("Missing information is noted nowhere when every model has a profile"), Plan.Notes.IsEmpty());

@@ -3,6 +3,7 @@
 #include "GameFramework/PlayerController.h"
 #include "SceneDocument.h"
 #include "Arrangement.h"
+#include "ArrangementTaste.h"
 #include "TextModels.h"
 #include "GenerationQueue.h"
 #include "LayoutStorage.h"
@@ -21,6 +22,7 @@ class SRoomEditor;
 class FProductResearch;
 struct FYohakuPerformanceRun;
 struct FArrangeJob;
+struct FTasteJob;
 // ADR-044 section 11 (2-2): how one piece of furniture is drawn on a plan card.
 struct FArrangeLook
 {
@@ -40,6 +42,12 @@ enum class EArrangeStage : uint8
     Working, // profiles are made if missing, then the planner runs off the game thread
     Plans,   // three cards (or fewer)
     Failed   // nothing to show; ArrangeMessage says why
+};
+enum class EArrangeTasteStage : uint8
+{
+    Idle,
+    Waiting, // photos are chosen but generation holds the GPU: waiting for it to finish (shown to the user)
+    Reading  // room_taste.py is reading the photos
 };
 struct FSeatProfile
 {
@@ -344,6 +352,26 @@ class YOHAKU_API ARoomController : public APlayerController
     bool bArrangeLightsShown = false;        // the 3D view shows the lights of a plan (so the document's lights must be put back)
     FString ArrangeRuleFocus;
     int32 ArrangeScrollPending = 0;
+    // ---- ADR-044 section 14: 好みの学習 (the numbers live in ArrangeTaste; ArrangeSettings carries them into the planner)
+    Yohaku::FArrangementTasteStore ArrangeTaste;
+    Yohaku::FTasteRun ArrangeTasteRun;       // the plans of this run that were learned from
+    TMap<int32, uint8> ArrangeVerdicts;      // plan index -> 1: liked (適用・良い), 2: disliked (違う), in this run
+    FString ArrangeTasteMessage;             // progress / result of the photos, a broken file, the reset
+    EArrangeTasteStage ArrangeTasteStage = EArrangeTasteStage::Idle;
+    bool bArrangeTasteNoAi = false;          // smoke tests: read the colours only (no GPU)
+    TOptional<bool> ArrangeGenerationBusyOverride; // smoke tests: pretend generation is (not) running
+    FString ArrangeTastePath() const;
+    bool LearnArrangement(int32 PlanIndex, Yohaku::ETasteVerdict Verdict); // false: learned from already in this run / no such plan
+    void MarkArrangementLiked(int32 PlanIndex);    // 良い
+    void MarkArrangementDisliked(int32 PlanIndex); // 違う
+    void LearnTastePhotosFromDialog();             // 写真から好みを学ぶ
+    bool StartTastePhotos(const TArray<FString> &Files); // jpg / png, at most 6; reads them in the background (waits while generation runs)
+    bool WaitForTastePhotos(double TimeoutSeconds);      // smoke tests
+    void TickArrangeTaste();
+    bool ResetArrangeTaste(bool bConfirmed = false);     // 好みをリセット (asks first; the file goes to the Recycle Bin)
+    FString ArrangeTasteSummary() const;                 // up to three sentences, or まだ学んでいません
+    FString ArrangeTasteCounts() const;
+    bool ArrangeTasteBusy() const { return ArrangeTasteStage != EArrangeTasteStage::Idle; }
     // ---- ADR-044 section 13: "家具も選ぶ"
     EArrangeMode ArrangeMode = EArrangeMode::Existing;
     bool bArrangeUseGiven = false;           // false: the use of the room is guessed from its furniture
@@ -418,6 +446,12 @@ class YOHAKU_API ARoomController : public APlayerController
 
   private:
     TSharedPtr<FArrangeJob> ArrangeJob;
+    TSharedPtr<FTasteJob> TasteJob;
+    TArray<FString> TasteFiles;
+    void LoadArrangeTaste();
+    bool GenerationBusy() const;
+    void LaunchTasteJob();
+    void FinishTasteJob();
     FString ArrangeBaseJson;
     bool bApplyingArrangement = false;
     void LoadArrangeSettings();

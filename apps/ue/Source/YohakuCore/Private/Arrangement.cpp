@@ -282,6 +282,7 @@ class FPlanner
     struct FSoftOut
     {
         double Points[40];
+        double Raw[40];
         uint8 State[40];
         double Total = 0;
     };
@@ -1351,12 +1352,14 @@ void FPlanner::Soft(const TArray<FW> &W, bool bNarrow, int32 NarrowFailed, int32
     {
         const FArrangementRuleInfo &Info = ArrangementRuleInfos()[I];
         Out.Points[I] = 0;
+        Out.Raw[I] = 0;
         if (!Settings.IsOn(Info.Key)) { Out.State[I] = uint8(ERuleState::Off); continue; }
         // The three lighting rules are scored by ApplyLights() once the furniture is placed (section 12), not by the search.
         if (!Info.bUsedInStage2 || IsLightingRule(Info.Key)) { Out.State[I] = uint8(ERuleState::Unchanged); continue; }
         if (!Val[I].bApplies) { Out.State[I] = uint8(ERuleState::NoTarget); continue; }
         Out.State[I] = uint8(ERuleState::Scored);
-        Out.Points[I] = PointsPerRule * Settings.WeightOf(Info.Key) * Val[I].Q + 0.0; // + 0.0 turns -0.0 into 0.0
+        Out.Raw[I] = PointsPerRule * Val[I].Q + 0.0;
+        Out.Points[I] = Out.Raw[I] * Settings.EffectiveWeight(Info.Key) + 0.0; // + 0.0 turns -0.0 into 0.0
         Out.Total += Out.Points[I];
     }
 }
@@ -1408,6 +1411,7 @@ void FPlanner::Breakdown(const TArray<FPose> &Poses, FArrangePlan &Plan) const
         S.Key = RuleKeys[I];
         S.State = ERuleState(Out.State[I]);
         S.Points = Out.Points[I];
+        S.Raw = Out.Raw[I];
         Plan.Total += S.Points;
         Plan.Breakdown.Add(S);
     }
@@ -1691,7 +1695,8 @@ void FPlanner::ApplyLights(const TArray<FPose> &Poses, bool bPropose, FArrangePl
         if (!S || S->State == ERuleState::Off) return;
         Plan.Total -= S->Points;
         S->State = bApplies ? ERuleState::Scored : ERuleState::NoTarget;
-        S->Points = bApplies ? PointsPerRule * Settings.WeightOf(Key) * Q + 0.0 : 0.0;
+        S->Raw = bApplies ? PointsPerRule * Q + 0.0 : 0.0;
+        S->Points = bApplies ? S->Raw * Settings.EffectiveWeight(Key) + 0.0 : 0.0;
         Plan.Total += S->Points;
     };
     {

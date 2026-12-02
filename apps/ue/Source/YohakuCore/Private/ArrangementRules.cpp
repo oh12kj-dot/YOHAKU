@@ -48,6 +48,7 @@ const TArray<FArrangementRuleInfo> &Build()
         {TEXT("clearances"), TEXT("通路の幅・テレビとの距離"), T, true, true, TEXT("通路は600mm以上あけ、テレビから座る位置まで画面の高さの約3倍にします。")},
         {TEXT("light_colour_temp"), TEXT("照明の色温度を用途で決める"), R, true, true, TEXT("くつろぐ場所は暖かい色、作業する場所は白い色にします。")},
         {TEXT("light_wall_wash"), TEXT("壁を照らす光を足す"), R, true, true, TEXT("壁を照らす光を足すと、明るく広く見えます。")},
+        {TEXT("taste_learned"), TEXT("好み（学習）"), T, true, false, TEXT("選んだ案・評価・写真から学んだ見た目の好みに近い組み合わせの点数を上げます（家具も選ぶモード）。")},
         {TEXT("finishes"), TEXT("壁・天井・床の仕上げも提案する"), R, false, false, TEXT("壁・天井・床の仕上げも案に含めます（賃貸では初期オフ）。")},
     };
     return Rules;
@@ -66,7 +67,7 @@ const FArrangementRuleInfo *FindArrangementRule(const FString &Key)
 bool ArrangementRuleIsSetRule(const FString &Key)
 {
     static const TCHAR *Keys[] = {TEXT("hue_harmony"), TEXT("one_off"), TEXT("colour_ratio"), TEXT("wood_tones"), TEXT("colour_material_limits"), TEXT("floor_third"),
-                                  TEXT("legs_preferred"), TEXT("round_furniture"), TEXT("plants"), TEXT("height_align"), TEXT("height_variety")};
+                                  TEXT("legs_preferred"), TEXT("round_furniture"), TEXT("plants"), TEXT("height_align"), TEXT("height_variety"), TEXT("taste_learned")};
     for (const TCHAR *K : Keys)
         if (Key == K) return true;
     return false;
@@ -94,6 +95,17 @@ double FArrangementSettings::WeightOf(const FString &Key) const
 {
     const double *V = Weight.Find(Key);
     return V ? *V : 1.0;
+}
+double FArrangementSettings::MultiplierOf(const FString &Key) const
+{
+    const double *V = Multiplier.Find(Key);
+    return V ? *V : 1.0;
+}
+bool FArrangementSettings::HasTaste() const
+{
+    for (const auto &P : TasteWeight)
+        if (P.Value != 0) return true;
+    return false;
 }
 void FArrangementSettings::ResetOnOff()
 {

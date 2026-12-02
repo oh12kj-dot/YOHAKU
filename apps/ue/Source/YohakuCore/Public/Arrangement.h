@@ -20,6 +20,8 @@ struct FRuleScore
     FString Key;
     ERuleState State = ERuleState::Off;
     double Points = 0; // 0 unless Scored; the Points of all rules add up to the plan's Total
+    // ADR-044 section 14: the points before the weight and the learned multiplier (10 x Q; 0 unless Scored). The learning compares these.
+    double Raw = 0;
 };
 // ADR-044 section 13 ("家具も選ぶ"): the use of a room, the user's choice per piece of furniture / per model, and the three kinds of set.
 enum class EUseChoice : uint8 { Auto, Must, Never }; // おまかせ, 必ず使う, 使わない
@@ -66,6 +68,9 @@ struct FArrangePlan
     ESetType Type = ESetType::None;
     FString TypeName;
     bool bSelect = false;
+    // ADR-044 section 14 ("家具も選ぶ" mode; empty in the other): the values of the plan's furniture set for the learned taste features, in the order of
+    // TasteFeatureNames(). The learning compares them between plans.
+    TArray<double> Features;
 };
 struct FArrangeOptions
 {

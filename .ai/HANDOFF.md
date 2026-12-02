@@ -2,11 +2,11 @@
 
 更新 2026-11-25。UE5の編集時から写実的に配置し、アプリ側で商品寸法を調査する要求を維持。
 
-## おすすめ配置（2026-11-29、設計のみ・未実装・未コミット）
+## おすすめ配置（段階1〜5 実装済み。段階4・5は未コミット・未反映）
 
 - 設計書 `docs/ADR-044_おすすめ配置.md`（案）。ボタンで自動配置、3案を並べて比較。モードは「今ある家具」と「家具も選ぶ」。ロックした家具は動かさない。
-- 規則30個は1つずつオン・オフ可（第2.1節、研究と経験則の印付き）。壁・天井・床の仕上げの提案は初期オフ（賃貸のため、参考用）。必ず守る条件4つ（第3節）はオフにできない。
-- 採用済み: 照明の提案、好みの学習（写真から・リセット可）、点数の内訳、使う・使わないの指定。未採用の提案: ラグを作る機能、下書きの家具の印、模様替えの手順図、転倒の向き、色違いの提案など。
+- 規則31個は1つずつオン・オフ可（第2.1節、研究と経験則の印付き。31個目は「好み（学習）」）。壁・天井・床の仕上げの提案は初期オフ（賃貸のため、参考用）。必ず守る条件4つ（第3節）はオフにできない。
+- 採用済み: 照明の提案、好みの学習（写真から・リセット可、段階5）、点数の内訳、使う・使わないの指定。未採用の提案: ラグを作る機能、下書きの家具の印、模様替えの手順図、転倒の向き、色違いの提案など。
 - 段階1（ADR-044 第9節）実装済み・未コミット: `apps/ue/Tools/furniture_profile.py`、`YohakuCore/FurnitureProfile.h/.cpp`（試験 `Yohaku.Core.FurnitureProfile`）、`tools/test_furniture_profile.py`、`build-native.ps1` の写し先。Python 232件成功、Core 45件成功。実データ22モデル（Gemma使用、約3分）→ `Models/furniture-profiles.json`、他の1647ファイルは不変。確認用 `local-models/profiles-check.png`（コミット禁止）。
 - 2026-12-01 追加: 種類 `tv`（`--force` で変わっていないモデルも作り直し、`user` は保持）。Python 19件・Core 45件成功、実データのテレビを tv に更新。正面の向きはユーザー了承（一旦このまま）。設備（洗面台など）はユーザーが自分でロックするので種類は追加しない。PSFの布判定は正しかった（ページに「レザー調のファブリック」）。
 - 素材を商品ページから取る（ADR-044 第10節）実装済み・未コミット・未反映: `FProductSource::MaterialText`（FLYMEe `<dt>素材</dt>`、unico `table.unico-product-detail` の `th` 材質。unicoの形は2026-12-01に実ページで確認）、商品の保存形式 schema 5（2〜4も読める。5は元の色の並びの形を保ったまま `materialText` を追加）、同じページを読み直したときも `materialText` を保存、`multiview_cache.source_context` は `materialText`・`schemaVersion` を除外（このファイルの変更で生成の再利用は一度だけ無効になる）、`furniture_profile.py --candidates` と言葉の対応表（`materialParts`、`sources.materials`）。Python 245件・Core 45件成功。保存済みの商品はまだ schema 2 なので、ページの素材はユーザーが商品を読み込み直した後に入る。
@@ -15,7 +15,8 @@
 - 通常版へ反映済み（2026-12-02 0:32、ユーザー「通常版へ反映してください」）: 段階1・素材の読み取り・段階2を含む。受領 `artifacts/arrange-release.json`（216ファイル、hashesMatch・storesPreserved）。反映前 `build/arrange-release` で Core 47・interaction 151・Smoke 28・Reload 4、反映後 Smoke 28・Reload 4 に合格。旧版は `build/` 内の `…_windows_before_arrange_20261202-003048-df16a3ac`（PowerShell 5.1 で実行したためフォルダー名の「削除対象」が文字化け。中身は旧版）。`build/arrange-pending`・`build/arrange-release` は検証用の残り。
 - 2026-12-02 一時フォルダー65件をごみ箱へ（build の検証用・旧版、artifacts の dev-*・native-validation-* など、apps/ue/Saved の Cooked・StagedBuilds・Shaders）。`Models/jobs` はアプリ起動中のため未削除。
 - 段階3 照明の提案（ADR-044 第12節）実装済み・通常版へ反映済み（2026-12-02 8:03、ユーザー「反映、コミットし、続けて」。受領 `artifacts/lights-release.json`、216ファイル、反映後 Smoke 28・Reload 4）・コミット `a80c3c8`（段階1〜3と、ほかのセッションの未コミット分をまとめて。`images/` と未追跡の artifacts は含めない。未プッシュ）: 色温度（天井3000K/4000K、席・ベッドの近く2700K、机4000K）、ペンダントをテーブル中心の真上・天板から700mm、壁から600mm以内に照明がなければ点の照明を1つ追加。「照明も提案する」（初期オン、保存しない）。保存形式 v13（`pendantDropMm`、ペンダントの長さを変えたときだけ13で書く）。Core 48、`build/lights-pending` で interaction 166・Smoke 28・Reload 4 成功、受領用 `artifacts/lights-pending-verify/package-verification.json`。画像 `local-models/arrange-lights.png`。小さな見た目の問題: 案2の図の「2700K」の文字がカードの文章に重なる。ペンダントの長さを手で変える欄はない。
-- 段階4「家具も選ぶ」（ADR-044 第13節・13.1）実装済み・未反映: `ArrangementSelect.cpp`（用途の枠、上位3候補×組み合わせ最大400、9組を配置して型ごとに選ぶ）、`ArrangementChoices`（使う・使わない、`<Preferences>/arrangement-choices.json`、レイアウトIDごと）、`ArrangeFurniture` に追加・外すを追加。用途にリビングダイニング（ソファ＋ダイニングテーブルの部屋の推定）。Core 50、`build/select-pending` で interaction 185・Smoke 28・Reload 4（受領用 `artifacts/select-pending-verify`）。実データの写しのメインの部屋 2.2〜2.5秒、ダイニング一式とソファは残る。今のライブラリでは「1点外し」の型は出ない（色相の離れた家具がない）。`M_GeneratedPBR_Detail.uasset` はエディタの再保存で変更ありのまま（コミットしない）。
+- 段階4「家具も選ぶ」（ADR-044 第13節・13.1）実装済み・未反映: `ArrangementSelect.cpp`（用途の枠、上位3候補×組み合わせ最大400、9組を配置して型ごとに選ぶ）、`ArrangementChoices`（使う・使わない、`<Preferences>/arrangement-choices.json`、レイアウトIDごと）、`ArrangeFurniture` に追加・外すを追加。用途にリビングダイニング（ソファ＋ダイニングテーブルの部屋の推定）。Core 50、`build/select-pending` で interaction 185・Smoke 28・Reload 4（受領用 `artifacts/select-pending-verify`）。実データの写しのメインの部屋 2.2〜2.5秒、ダイニング一式とソファは残る。今のライブラリでは「1点外し」の型は出ない（色相の離れた家具がない）。`M_GeneratedPBR_Detail.uasset` はビルド（パッケージ）のたびにエディタが再保存して変わる（コミットしない）。
+- 段階5 好みの学習・写真からの学習・リセット（ADR-044 第14節・14.1）実装済み・未コミット・未反映: `YohakuCore/ArrangementTaste.h/.cpp`（`<Preferences>/arrangement-taste.json` schema 1。規則の倍率0.5〜2.0、見た目の重み±3、写真はハッシュ付きの読み取り結果だけ、適用・良い・違うの回数）、規則「好み（学習）」`taste_learned`（家具も選ぶだけ、初期オン、何も学んでいなければ0点）、`FRuleScore::Raw`・`FArrangePlan::Features`・`FArrangementSettings::Multiplier/TasteWeight`。同じ回の同じ案は最初の1回だけ学ぶ。`apps/ue/Tools/room_taste.py`（k-meansの色、Gemmaのテイストと量、`--no-ai` は色だけ。`build-native.ps1` の写し先に追加済み）。画面: カードの「良い」「違う」、「学んだ好み」の欄（設定の画面と案の画面）、「写真から好みを学ぶ」（jpg・png 6枚まで、背景実行、生成中は待つ表示）、「好みをリセット」（確認あり、ごみ箱へ）。壊れたファイルは `.broken` で残す。解釈の一覧は ADR-044 14.1。Core 51（`artifacts/taste-pending-core`）、Shipping `build/taste-pending` で interaction 215・Smoke 28・Reload 4（受領用 `artifacts/taste-pending-verify`）、Python 259。実データ5フォルダー426ファイルのSHA-256は試験の前後で一致。未確認: ユーザーが選んだ本物の部屋写真での読み取り（Gemma使用時）。画面の画像の確認も未。
 - `EFurnitureCategory` に `Tv` を追加（名前の表だけに足していて、棚以降が1つずれていた）。static_assert と読み戻しの試験を追加。
 
 ## 椅子・ソファへの着座（2026-11-25、通常版へ反映済み）

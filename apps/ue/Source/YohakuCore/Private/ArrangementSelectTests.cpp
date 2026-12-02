@@ -1,5 +1,6 @@
 #include "Arrangement.h"
 #include "ArrangementChoices.h"
+#include "ArrangementTaste.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -214,7 +215,7 @@ bool FYohakuArrangementSelect::RunTest(const FString &)
         TestTrue(TEXT("The mode runs and is flagged as such"), R.bOk && R.bSelect);
         TestTrue(TEXT("Within ten seconds"), Seconds <= 10.0);
         TestEqual(TEXT("Three plans"), R.Plans.Num(), 3);
-        TestTrue(TEXT("The present arrangement is scored too"), R.Current.Breakdown.Num() == 30);
+        TestTrue(TEXT("The present arrangement is scored too"), R.Current.Breakdown.Num() == 31);
         TSet<FString> Keys;
         for (int32 I = 0; I < R.Plans.Num(); ++I)
         {
@@ -476,6 +477,368 @@ bool FYohakuArrangementSelect::RunTest(const FString &)
         for (const FArrangePlan &P : R.Plans)
             TestTrue(TEXT("Everything locked: nothing of the room is moved or removed"), P.Poses.IsEmpty() && P.RemovedItemIds.IsEmpty());
         TestTrue(TEXT("No crash with nothing movable"), R.bOk || !R.Message.IsEmpty());
+    }
+    return !HasAnyErrors();
+}
+// ADR-044 section 14: preference learning. The pure store (multipliers, look weights, photos, files) and the way the planner reads it.
+namespace
+{
+FRuleScore Row(const TCHAR *Key, double Raw, ERuleState State = ERuleState::Scored)
+{
+    FRuleScore S;
+    S.Key = Key;
+    S.State = State;
+    S.Raw = State == ERuleState::Scored ? Raw : 0.0;
+    S.Points = S.Raw;
+    return S;
+}
+// A made-up plan: raw points of two rules, one rule that is off, and a feature vector.
+FArrangePlan FakePlan(double Tidy, double Balance, double Lightness, double Wood)
+{
+    FArrangePlan P;
+    P.Breakdown = {Row(TEXT("tidiness"), Tidy), Row(TEXT("balance"), Balance), Row(TEXT("clearances"), 0, ERuleState::Off)};
+    P.Features.Init(0.0, TasteFeatureNames().Num());
+    P.Features[TasteVocabulary().Num()] = Lightness;     // lightness
+    P.Features[TasteVocabulary().Num() + 2] = Wood;      // wood_share
+    return P;
+}
+double FeatureIndexValue(const FArrangementTasteStore &S, const FString &Name)
+{
+    const double *V = S.TasteWeights.Find(Name);
+    return V ? *V : 0.0;
+}
+double Multiplier(const FArrangementTasteStore &S, const TCHAR *Key)
+{
+    const double *V = S.RuleMultipliers.Find(Key);
+    return V ? *V : 1.0;
+}
+// How much better plan A scores than plan B under a store (rule points x multiplier + look points); the thing learning must raise.
+double Advantage(const FArrangementTasteStore &S, const FArrangePlan &A, const FArrangePlan &B)
+{
+    double Sum = 0;
+    for (const FRuleScore &R : A.Breakdown)
+    {
+        const FRuleScore *O = B.Breakdown.FindByPredicate([&](const FRuleScore &X) { return X.Key == R.Key; });
+        Sum += (R.Raw - (O ? O->Raw : 0.0)) * Multiplier(S, *R.Key);
+    }
+    const TArray<FString> &Names = TasteFeatureNames();
+    for (int32 F = 0; F < Names.Num(); ++F) Sum += 10.0 * FeatureIndexValue(S, Names[F]) * (A.Features[F] - B.Features[F]);
+    return Sum;
+}
+} // namespace
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FYohakuArrangementTaste, "Yohaku.Core.ArrangementTaste", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FYohakuArrangementTaste::RunTest(const FString &)
+{
+    FString Error;
+
+    // ---- the rule table: the new rule is in it, on by default, a set rule (select mode only)
+    {
+        const FArrangementRuleInfo *Rule = FindArrangementRule(TEXT("taste_learned"));
+        TestTrue(TEXT("The learned rule is in the table, on at the start"), Rule && Rule->bDefaultOn && !Rule->bUsedInStage2);
+        TestTrue(TEXT("It is a rule of the 家具も選ぶ mode only"), ArrangementRuleIsSetRule(TEXT("taste_learned")) && ArrangementRuleUsedInSelect(TEXT("taste_learned")));
+        TestTrue(TEXT("Its name is 好み（学習）"), Rule && FString(Rule->Name) == TEXT("好み（学習）"));
+        FArrangementSettings S;
+        TestTrue(TEXT("Nothing learned: no taste, multipliers 1"), !S.HasTaste() && S.EffectiveWeight(TEXT("tidiness")) == 1.0);
+        S.Multiplier.Add(TEXT("tidiness"), 1.5);
+        S.Weight.Add(TEXT("tidiness"), 2.0);
+        TestTrue(TEXT("Points are weighted by weight x multiplier"), FMath::IsNearlyEqual(S.EffectiveWeight(TEXT("tidiness")), 3.0));
+    }
+
+    // ---- pairwise learning on made-up plans
+    {
+        TArray<FArrangePlan> Plans = {FakePlan(8, 2, 0.8, 0.6), FakePlan(2, 6, 0.3, 0.2), FakePlan(5, 5, 0.5, 0.4)};
+        FArrangementTasteStore S;
+        FTasteRun Run;
+        TestTrue(TEXT("Applying a plan learns"), S.Learn(Plans, 0, ETasteVerdict::Applied, Run));
+        // m_tidiness = exp(0.05 x ((8-2) + (8-5)) / 10), m_balance = exp(0.05 x ((2-6) + (2-5)) / 10)
+        TestTrue(TEXT("The multiplier follows the contract's formula"), FMath::IsNearlyEqual(Multiplier(S, TEXT("tidiness")), FMath::Exp(0.05 * 9.0 / 10.0), 1e-9));
+        TestTrue(TEXT("...down for the rule the plan was worse at"), FMath::IsNearlyEqual(Multiplier(S, TEXT("balance")), FMath::Exp(0.05 * -7.0 / 10.0), 1e-9));
+        TestTrue(TEXT("A rule that was off in both plans is not touched (and stays off: it has no row of points)"), !S.RuleMultipliers.Contains(TEXT("clearances")));
+        TestTrue(TEXT("The look weight follows the contract's formula (lightness)"), FMath::IsNearlyEqual(FeatureIndexValue(S, TEXT("lightness")), 0.3 * ((0.8 - 0.3) + (0.8 - 0.5)), 1e-9));
+        TestTrue(TEXT("...and the wood share"), FMath::IsNearlyEqual(FeatureIndexValue(S, TEXT("wood_share")), 0.3 * ((0.6 - 0.2) + (0.6 - 0.4)), 1e-9));
+        TestEqual(TEXT("History counts the apply"), S.Applied, 1);
+        TestTrue(TEXT("The chosen plan now scores relatively higher than each of the others"), Advantage(S, Plans[0], Plans[1]) > Advantage(FArrangementTasteStore(), Plans[0], Plans[1]) &&
+                                                                                           Advantage(S, Plans[0], Plans[2]) > Advantage(FArrangementTasteStore(), Plans[0], Plans[2]));
+        // the same plan of the same run is learned once
+        const FString Once = S.ToJson();
+        TestFalse(TEXT("A second press on the same plan of the same run learns nothing"), S.Learn(Plans, 0, ETasteVerdict::Good, Run));
+        TestFalse(TEXT("...whichever button"), S.Learn(Plans, 0, ETasteVerdict::Bad, Run));
+        TestEqual(TEXT("...and changes nothing"), S.ToJson(), Once);
+        TestFalse(TEXT("A plan that does not exist is not learned from"), S.Learn(Plans, 7, ETasteVerdict::Good, Run));
+        // another plan of the run is learned once more; a new run starts again
+        TestTrue(TEXT("Another plan of the same run can be learned from"), S.Learn(Plans, 2, ETasteVerdict::Good, Run));
+        TestEqual(TEXT("History counts the 良い"), S.Good, 1);
+        FTasteRun Next;
+        TestTrue(TEXT("A new run can learn from plan 0 again"), S.Learn(Plans, 0, ETasteVerdict::Applied, Next));
+    }
+    {
+        // 違う goes the other way, by the same amount
+        TArray<FArrangePlan> Plans = {FakePlan(8, 2, 0.8, 0.6), FakePlan(2, 6, 0.3, 0.2), FakePlan(5, 5, 0.5, 0.4)};
+        FArrangementTasteStore Good, Bad;
+        FTasteRun R1, R2;
+        Good.Learn(Plans, 0, ETasteVerdict::Good, R1);
+        Bad.Learn(Plans, 0, ETasteVerdict::Bad, R2);
+        TestTrue(TEXT("違う moves the multiplier the opposite way"), Multiplier(Good, TEXT("tidiness")) > 1.0 && Multiplier(Bad, TEXT("tidiness")) < 1.0 &&
+                                                                         FMath::IsNearlyEqual(Multiplier(Good, TEXT("tidiness")) * Multiplier(Bad, TEXT("tidiness")), 1.0, 1e-9));
+        TestTrue(TEXT("...and the look weight"), FMath::IsNearlyEqual(FeatureIndexValue(Good, TEXT("lightness")), -FeatureIndexValue(Bad, TEXT("lightness")), 1e-9) && FeatureIndexValue(Bad, TEXT("lightness")) < 0);
+        TestTrue(TEXT("The disliked plan scores relatively lower afterwards"), Advantage(Bad, Plans[0], Plans[1]) < Advantage(FArrangementTasteStore(), Plans[0], Plans[1]));
+        TestEqual(TEXT("History counts the 違う"), Bad.Bad, 1);
+    }
+    {
+        // ranges
+        TArray<FArrangePlan> Plans = {FakePlan(10, -10, 1.0, 1.0), FakePlan(-10, 10, 0.0, 0.0)};
+        FArrangementTasteStore Up, Down;
+        for (int32 I = 0; I < 3000; ++I)
+        {
+            FTasteRun A, B;
+            Up.Learn(Plans, 0, ETasteVerdict::Good, A);
+            Down.Learn(Plans, 0, ETasteVerdict::Bad, B);
+        }
+        TestTrue(TEXT("Multipliers stop at 0.5 and 2.0"), FMath::IsNearlyEqual(Multiplier(Up, TEXT("tidiness")), 2.0) && FMath::IsNearlyEqual(Multiplier(Up, TEXT("balance")), 0.5) &&
+                                                           FMath::IsNearlyEqual(Multiplier(Down, TEXT("tidiness")), 0.5) && FMath::IsNearlyEqual(Multiplier(Down, TEXT("balance")), 2.0));
+        TestTrue(TEXT("Look weights stop at -3 and 3"), FMath::IsNearlyEqual(FeatureIndexValue(Up, TEXT("lightness")), 3.0) && FMath::IsNearlyEqual(FeatureIndexValue(Down, TEXT("lightness")), -3.0));
+        for (const auto &P : Up.RuleMultipliers) TestTrue(TEXT("Every multiplier is within range"), P.Value >= 0.5 && P.Value <= 2.0);
+        for (const auto &P : Up.TasteWeights) TestTrue(TEXT("Every weight is within range"), P.Value >= -3.0 && P.Value <= 3.0);
+    }
+    {
+        // plans of the other mode carry no features: only the multipliers move; the learned rule never gets a multiplier of its own
+        TArray<FArrangePlan> Plans = {FakePlan(8, 2, 0, 0), FakePlan(2, 6, 0, 0)};
+        for (FArrangePlan &P : Plans) P.Features.Reset();
+        Plans[0].Breakdown.Add(Row(TEXT("taste_learned"), 6));
+        FArrangementTasteStore S;
+        FTasteRun Run;
+        TestTrue(TEXT("Learned without features"), S.Learn(Plans, 0, ETasteVerdict::Applied, Run));
+        TestTrue(TEXT("No look weight moves without features"), S.TasteWeights.IsEmpty());
+        TestTrue(TEXT("The multipliers moved"), Multiplier(S, TEXT("tidiness")) > 1.0);
+        TestFalse(TEXT("好み（学習）learns through its weights, not a multiplier"), S.RuleMultipliers.Contains(TEXT("taste_learned")));
+    }
+
+    // ---- the planner reads the numbers: multipliers, the learned rule, rules that are off, and the reset
+    {
+        FFixture F;
+        const FScene Scene = F.Doc.Get();
+        const FGuid RoomId = Scene.Rooms[0].Id;
+        FArrangementSettings Plain;
+        FSelectOptions O = F.Options();
+        const FArrangeResult Base = SelectAndArrange(Scene, RoomId, &F.Profiles, Plain, O);
+        TestTrue(TEXT("Unlearned run makes plans"), Base.bOk && Base.Plans.Num() == 3);
+        for (const FArrangePlan &P : Base.Plans)
+        {
+            const FRuleScore *T = P.Breakdown.FindByPredicate([](const FRuleScore &X) { return X.Key == TEXT("taste_learned"); });
+            TestTrue(TEXT("Nothing learned: 好み（学習）scores 0"), T && T->Points == 0 && T->State != ERuleState::Scored);
+            TestEqual(TEXT("A select plan carries one value per look feature"), P.Features.Num(), TasteFeatureNames().Num());
+            double Sum = 0;
+            for (const FRuleScore &S : P.Breakdown)
+            {
+                Sum += S.Points;
+                TestTrue(TEXT("Raw and Points agree at weight 1, multiplier 1"), FMath::Abs(S.Raw - S.Points) < 1e-9);
+            }
+            TestTrue(TEXT("The breakdown still adds up"), FMath::Abs(Sum - P.Total) < 1e-9);
+        }
+
+        // multipliers are applied (the present arrangement is scored the same way in both runs, so its rows can be compared exactly)
+        FArrangementSettings Weighted;
+        Weighted.Multiplier.Add(TEXT("colour_ratio"), 2.0);
+        Weighted.Multiplier.Add(TEXT("hue_harmony"), 0.5);
+        const FArrangeResult WithM = SelectAndArrange(Scene, RoomId, &F.Profiles, Weighted, O);
+        const auto Find = [](const FArrangePlan &P, const TCHAR *Key) { return P.Breakdown.FindByPredicate([&](const FRuleScore &X) { return X.Key == Key; }); };
+        const FRuleScore *C0 = Find(Base.Current, TEXT("colour_ratio")), *C1 = Find(WithM.Current, TEXT("colour_ratio")), *H0 = Find(Base.Current, TEXT("hue_harmony")), *H1 = Find(WithM.Current, TEXT("hue_harmony"));
+        TestTrue(TEXT("A multiplier of 2 doubles the points of its rule"), C0 && C1 && C0->State == ERuleState::Scored && FMath::Abs(C1->Points - 2.0 * C0->Points) < 1e-9 && FMath::Abs(C1->Raw - C0->Raw) < 1e-9);
+        TestTrue(TEXT("A multiplier of 0.5 halves them"), H0 && H1 && FMath::Abs(H1->Points - 0.5 * H0->Points) < 1e-9);
+        // ... also in the "今ある家具" mode
+        const FArrangeResult Ex0 = ArrangeRoom(Scene, RoomId, &F.Profiles, Plain, FArrangeOptions());
+        FArrangementSettings Tidy;
+        Tidy.Multiplier.Add(TEXT("tidiness"), 2.0);
+        const FArrangeResult Ex1 = ArrangeRoom(Scene, RoomId, &F.Profiles, Tidy, FArrangeOptions());
+        const FRuleScore *E0 = Find(Ex0.Current, TEXT("tidiness")), *E1 = Find(Ex1.Current, TEXT("tidiness"));
+        TestTrue(TEXT("The multiplier is applied in the other mode too"), E0 && E1 && E0->State == ERuleState::Scored && FMath::Abs(E1->Points - 2.0 * E0->Points) < 1e-9);
+
+        // a rule that is off stays at 0 and off, whatever was learned about it
+        FArrangementSettings OffLearned;
+        OffLearned.On.Add(TEXT("colour_ratio"), false);
+        OffLearned.Multiplier.Add(TEXT("colour_ratio"), 2.0);
+        OffLearned.TasteWeight.Add(TEXT("lightness"), 2.0);
+        OffLearned.On.Add(TEXT("taste_learned"), false);
+        const FArrangeResult OffRun = SelectAndArrange(Scene, RoomId, &F.Profiles, OffLearned, O);
+        for (const FArrangePlan &P : OffRun.Plans)
+        {
+            const FRuleScore *R = Find(P, TEXT("colour_ratio")), *T = Find(P, TEXT("taste_learned"));
+            TestTrue(TEXT("A rule that is off stays off and scores 0 after learning"), R && R->State == ERuleState::Off && R->Points == 0 && R->Raw == 0);
+            TestTrue(TEXT("...also the learned look rule"), T && T->State == ERuleState::Off && T->Points == 0);
+        }
+
+        // the learned look rule: scored, ranks the sets by the learned features, adds up
+        FArrangementSettings Likes;
+        Likes.TasteWeight.Add(TEXT("lightness"), 3.0);
+        Likes.TasteWeight.Add(TEXT("wood_share"), 1.0);
+        const FArrangeResult Liked = SelectAndArrange(Scene, RoomId, &F.Profiles, Likes, O);
+        TestTrue(TEXT("Plans with a learned look"), Liked.bOk && !Liked.Plans.IsEmpty());
+        for (const FArrangePlan &P : Liked.Plans)
+        {
+            const FRuleScore *T = Find(P, TEXT("taste_learned"));
+            TestTrue(TEXT("The learned look rule is scored and within -10..10"), T && T->State == ERuleState::Scored && T->Points >= -10.0 - 1e-9 && T->Points <= 10.0 + 1e-9);
+            double Sum = 0;
+            for (const FRuleScore &S : P.Breakdown) Sum += S.Points;
+            TestTrue(TEXT("The breakdown adds up with it"), FMath::Abs(Sum - P.Total) < 1e-9);
+        }
+        for (int32 A = 0; A < Liked.Plans.Num(); ++A)
+            for (int32 B = A + 1; B < Liked.Plans.Num(); ++B)
+            {
+                const double Dx = 3.0 * (Liked.Plans[A].Features[TasteVocabulary().Num()] - Liked.Plans[B].Features[TasteVocabulary().Num()]) + 1.0 * (Liked.Plans[A].Features[TasteVocabulary().Num() + 2] - Liked.Plans[B].Features[TasteVocabulary().Num() + 2]);
+                const double Dp = Find(Liked.Plans[A], TEXT("taste_learned"))->Points - Find(Liked.Plans[B], TEXT("taste_learned"))->Points;
+                TestTrue(TEXT("Between two plans, the one with more of what was learned gets more points from the rule"), Dp * Dx >= -1e-9);
+            }
+
+        // learning from real plans, then the reset: the scores are back to the unlearned ones (same input, same seed)
+        FArrangementTasteStore Store;
+        FTasteRun Run;
+        TestTrue(TEXT("Learned from a real plan"), Store.Learn(Base.Plans, 0, ETasteVerdict::Applied, Run) && !Store.IsEmpty());
+        for (const FRuleScore &S : Base.Plans[0].Breakdown)
+            if (S.State == ERuleState::Scored && S.Key != TEXT("taste_learned"))
+            {
+                double Expected = 0;
+                for (int32 O2 = 1; O2 < Base.Plans.Num(); ++O2)
+                {
+                    const FRuleScore *Other = Find(Base.Plans[O2], *S.Key);
+                    Expected += 0.05 * (S.Raw - (Other && Other->State == ERuleState::Scored ? Other->Raw : 0.0)) / 10.0;
+                }
+                TestTrue(*FString::Printf(TEXT("Real plans: multiplier of %s follows the formula"), *S.Key), FMath::IsNearlyEqual(Multiplier(Store, *S.Key), FMath::Clamp(FMath::Exp(Expected), 0.5, 2.0), 1e-9));
+            }
+        FArrangementSettings Learned;
+        Store.ApplyTo(Learned);
+        const FArrangeResult After = SelectAndArrange(Scene, RoomId, &F.Profiles, Learned, O);
+        bool bDiffers = false;
+        for (int32 I = 0; I < FMath::Min(After.Plans.Num(), Base.Plans.Num()); ++I) bDiffers |= FMath::Abs(After.Plans[I].Total - Base.Plans[I].Total) > 1e-9 || After.Plans[I].AddedNames != Base.Plans[I].AddedNames;
+        TestTrue(TEXT("What was learned changes the scores of the next run"), bDiffers || FMath::Abs(After.Current.Total - Base.Current.Total) > 1e-9);
+        Store.Reset();
+        TestTrue(TEXT("Reset: nothing learned"), Store.IsEmpty());
+        FArrangementSettings Reset;
+        Store.ApplyTo(Reset);
+        const FArrangeResult Again = SelectAndArrange(Scene, RoomId, &F.Profiles, Reset, O);
+        bool bSame = Again.Plans.Num() == Base.Plans.Num() && FMath::Abs(Again.Current.Total - Base.Current.Total) < 1e-12;
+        for (int32 I = 0; bSame && I < Base.Plans.Num(); ++I)
+        {
+            bSame &= FMath::Abs(Again.Plans[I].Total - Base.Plans[I].Total) < 1e-12 && Again.Plans[I].AddedNames == Base.Plans[I].AddedNames && Again.Plans[I].Breakdown.Num() == Base.Plans[I].Breakdown.Num();
+            for (int32 R = 0; bSame && R < Base.Plans[I].Breakdown.Num(); ++R) bSame &= Again.Plans[I].Breakdown[R].Points == Base.Plans[I].Breakdown[R].Points && Again.Plans[I].Breakdown[R].State == Base.Plans[I].Breakdown[R].State;
+        }
+        TestTrue(TEXT("After the reset the scores are exactly the unlearned ones (same input, same seed)"), bSame);
+        // the other mode as well
+        const FArrangeResult ExAgain = ArrangeRoom(Scene, RoomId, &F.Profiles, Reset, FArrangeOptions());
+        TestTrue(TEXT("...and in the 今ある家具 mode"), FMath::Abs(ExAgain.Current.Total - Ex0.Current.Total) < 1e-12 && ExAgain.Plans.Num() == Ex0.Plans.Num() &&
+                                                       (ExAgain.Plans.IsEmpty() || FMath::Abs(ExAgain.Plans[0].Total - Ex0.Plans[0].Total) < 1e-12));
+        TestTrue(TEXT("Learning never changed the rule switches or weights it was given"), Plain.On.Num() == FArrangementSettings().On.Num() && Plain.IsOn(TEXT("colour_ratio")) && Plain.WeightOf(TEXT("colour_ratio")) == 1.0);
+    }
+
+    // ---- photos: merge with the contract's amounts, once per hash, within range
+    {
+        FArrangementTasteStore S;
+        FTastePhoto P;
+        P.Hash = TEXT("aaaa");
+        P.Tastes = {TEXT("scandinavian"), TEXT("natural"), TEXT("not-a-taste")};
+        P.Lightness = 0.8;
+        P.Saturation = 0.3;
+        P.Amount = TEXT("few");
+        P.Colours = {{TEXT("#e8e0d0"), 0.6}, {TEXT("#806040"), 0.4}};
+        TestTrue(TEXT("A photo is added"), S.AddPhoto(P));
+        TestTrue(TEXT("Tastes that appeared get +0.5"), FMath::IsNearlyEqual(FeatureIndexValue(S, TEXT("taste:scandinavian")), 0.5) && FMath::IsNearlyEqual(FeatureIndexValue(S, TEXT("taste:natural")), 0.5) && !S.TasteWeights.Contains(TEXT("taste:not-a-taste")));
+        TestTrue(TEXT("Lightness: (photo - 0.5) x 2"), FMath::IsNearlyEqual(FeatureIndexValue(S, TEXT("lightness")), 0.6, 1e-9));
+        TestTrue(TEXT("Saturation: (photo - 0.5) x 2"), FMath::IsNearlyEqual(FeatureIndexValue(S, TEXT("saturation")), -0.4, 1e-9));
+        TestTrue(TEXT("Few pieces of furniture: -0.5"), FMath::IsNearlyEqual(FeatureIndexValue(S, TEXT("amount")), -0.5));
+        const FString Once = S.ToJson();
+        TestFalse(TEXT("The same photo again is not added twice"), S.AddPhoto(P));
+        TestEqual(TEXT("...nothing changes"), S.ToJson(), Once);
+        TestEqual(TEXT("One photo is counted"), S.PhotoCount, 1);
+        FTastePhoto Q = P;
+        Q.Hash = TEXT("bbbb");
+        Q.Amount = TEXT("many");
+        TestTrue(TEXT("A different photo is added"), S.AddPhoto(Q));
+        TestTrue(TEXT("Many: +0.5 (so the two photos cancel on amount)"), FMath::Abs(FeatureIndexValue(S, TEXT("amount"))) < 1e-9 && !S.TasteWeights.Contains(TEXT("amount")));
+        FTastePhoto NoAi;
+        NoAi.Hash = TEXT("cccc");
+        NoAi.Lightness = 0.5;
+        NoAi.Saturation = 0.5;
+        TestTrue(TEXT("A photo read without AI (colours only) adds no taste and no amount"), S.AddPhoto(NoAi) && FMath::IsNearlyEqual(FeatureIndexValue(S, TEXT("taste:natural")), 1.0));
+        for (int32 I = 0; I < 40; ++I)
+        {
+            FTastePhoto M = P;
+            M.Hash = FString::Printf(TEXT("m%d"), I);
+            S.AddPhoto(M);
+        }
+        for (const auto &W : S.TasteWeights) TestTrue(TEXT("Weights stay within -3..3 after many photos"), W.Value >= -3.0 && W.Value <= 3.0);
+        TestFalse(TEXT("An empty hash is refused"), S.AddPhoto(FTastePhoto()));
+        // what the Python tool writes
+        TArray<FTastePhoto> Read;
+        TArray<FString> Errors;
+        FString Ai;
+        const FString Json = TEXT("{\"schema\":1,\"ai\":\"on\",\"photos\":[{\"hash\":\"h1\",\"ok\":true,\"colours\":[{\"hex\":\"#c81e1e\",\"share\":0.5}],\"lightness\":0.4,\"saturation\":0.6,\"tastes\":[\"modern\",\"bogus\"],\"amount\":\"normal\"},")
+                             TEXT("{\"hash\":\"h2\",\"ok\":false,\"error\":\"unreadable\"},{\"hash\":\"h3\",\"ok\":true,\"lightness\":0.5}]}");
+        TestTrue(TEXT("The tool's output parses"), ParseTastePhotos(Json, Read, Errors, Ai));
+        TestTrue(TEXT("The good photos are read, the failed one is reported"), Read.Num() == 1 && Read[0].Hash == TEXT("h1") && Read[0].Tastes == TArray<FString>({TEXT("modern")}) && Errors.Num() == 2 && Ai == TEXT("on"));
+        TestFalse(TEXT("Output that is not the tool's is refused"), ParseTastePhotos(TEXT("{\"schema\":2}"), Read, Errors, Ai));
+    }
+
+    // ---- the file: round trip, atomic save, broken file
+    {
+        const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::AutomationTransientDir() / (TEXT("arrangement-taste-") + FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+        const FString Path = Dir / TEXT("arrangement-taste.json");
+        FArrangementTasteStore Store;
+        TestTrue(TEXT("A missing file means nothing learned"), Store.Load(Path, Error) && Store.IsEmpty());
+        TArray<FArrangePlan> Plans = {FakePlan(8, 2, 0.8, 0.6), FakePlan(2, 6, 0.3, 0.2)};
+        FTasteRun Run;
+        Store.Learn(Plans, 0, ETasteVerdict::Applied, Run);
+        FTastePhoto P;
+        P.Hash = TEXT("deadbeef");
+        P.Tastes = {TEXT("japanese")};
+        P.Lightness = 0.7, P.Saturation = 0.2;
+        P.Amount = TEXT("normal");
+        P.Colours = {{TEXT("#aabbcc"), 1.0}};
+        Store.AddPhoto(P);
+        TestTrue(TEXT("Saved"), Store.Save(Path, Error));
+        TArray<FString> Left;
+        IFileManager::Get().FindFiles(Left, *(Dir / TEXT("*")), true, false);
+        TestEqual(TEXT("Atomic save leaves only the taste file"), Left.Num(), 1);
+        FArrangementTasteStore Back;
+        TestTrue(TEXT("Loaded"), Back.Load(Path, Error));
+        TestEqual(TEXT("The round trip is exact"), Back.ToJson(), Store.ToJson());
+        TestTrue(TEXT("Multipliers, weights, photos and counts survive"), Back.RuleMultipliers.Num() == Store.RuleMultipliers.Num() && Back.TasteWeights.Num() == Store.TasteWeights.Num() &&
+                                                                          Back.Photos.Contains(TEXT("deadbeef")) && Back.Applied == 1 && Back.PhotoCount == 1);
+        TestTrue(TEXT("The photo is kept as what was read (colours, tastes), not as an image"), Back.Photos[TEXT("deadbeef")].Colours.Num() == 1 && Back.Photos[TEXT("deadbeef")].Tastes.Num() == 1);
+        // broken files: not read, nothing learned, the file is left as it is
+        const TCHAR *Bad[] = {TEXT("{broken"), TEXT("{\"schema\":2,\"ruleMultipliers\":{},\"tasteWeights\":{},\"photos\":{},\"history\":{}}"),
+                              TEXT("{\"schema\":1,\"ruleMultipliers\":{\"tidiness\":9.0},\"tasteWeights\":{},\"photos\":{},\"history\":{\"applied\":0,\"good\":0,\"bad\":0,\"photos\":0}}"),
+                              TEXT("{\"schema\":1,\"ruleMultipliers\":{},\"tasteWeights\":{\"lightness\":-7},\"photos\":{},\"history\":{\"applied\":0,\"good\":0,\"bad\":0,\"photos\":0}}"),
+                              TEXT("{\"schema\":1,\"ruleMultipliers\":{}}")};
+        for (const TCHAR *Text : Bad)
+        {
+            FFileHelper::SaveStringToFile(Text, *Path);
+            FArrangementTasteStore Broken;
+            Broken.Applied = 5;
+            TestFalse(TEXT("A broken file is reported"), Broken.Load(Path, Error));
+            FString After;
+            FFileHelper::LoadFileToString(After, *Path);
+            TestTrue(TEXT("...is treated as nothing learned, and is left as it is"), After == Text && Broken.IsEmpty());
+        }
+        IFileManager::Get().DeleteDirectory(*Dir, false, true);
+    }
+
+    // ---- what was learned, in words
+    {
+        FArrangementTasteStore S;
+        TestEqual(TEXT("Nothing learned: no sentences"), S.Sentences().Num(), 0);
+        S.TasteWeights.Add(TEXT("lightness"), 1.5);
+        S.TasteWeights.Add(TEXT("taste:scandinavian"), 1.0);
+        S.TasteWeights.Add(TEXT("legs_share"), -0.5);
+        S.TasteWeights.Add(TEXT("amount"), 0.1);
+        S.RuleMultipliers.Add(TEXT("colour_ratio"), 1.4);
+        S.RuleMultipliers.Add(TEXT("balance"), 1.001);
+        const TArray<FString> Said = S.Sentences();
+        TestEqual(TEXT("At most three, the strongest first"), Said.Num(), 3);
+        TestTrue(TEXT("The strongest is the lightness"), Said.Num() == 3 && Said[0] == TEXT("明るい色の案を選びがち"));
+        TestTrue(TEXT("The taste is said in words"), Said.Contains(TEXT("北欧のテイストが好み")));
+        TestTrue(TEXT("A weighted rule is named"), S.Sentences(10).Contains(TEXT("「色の割合 60:30:10」を重く見ている")));
+        TestEqual(TEXT("A tiny change is not worth a sentence (5 of the 6 things are said)"), S.Sentences(10).Num(), 5);
+        TestTrue(TEXT("A negative look weight is said the other way round"), Said.Contains(TEXT("脚のない家具が好み")));
     }
     return !HasAnyErrors();
 }

@@ -792,11 +792,49 @@ TSharedRef<SWidget> ArrangeCard(TWeakObjectPtr<ARoomController> C, int32 I)
                                     if (P->AddedNames.Num() > 3) Out += FString::Printf(TEXT("\n　ほか%d点"), P->AddedNames.Num() - 3);
                                     return FText::FromString(Out);
                                 })]] +
+                  SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 4)
+                      [SNew(SHorizontalBox) +
+                       SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("良い"), [C, I]() { if (C.IsValid()) C->MarkArrangementLiked(I); }, nullptr,
+                                                                                           TEXT("この案は好みだと学びます。案は適用しません"))] +
+                       SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("違う"), [C, I]() { if (C.IsValid()) C->MarkArrangementDisliked(I); }, nullptr,
+                                                                                           TEXT("この案は好みと違うと学びます。案は適用しません"))] +
+                       SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+                           [SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).Text_Lambda([C, I]() {
+                               const uint8 *V = C.IsValid() ? C->ArrangeVerdicts.Find(I) : nullptr;
+                               return FText::FromString(!V ? FString() : *V == 2 ? FString(TEXT("違うと学びました")) : FString(TEXT("好みとして学びました")));
+                           })]] +
                   SVerticalBox::Slot().AutoHeight()
                       [SNew(SHorizontalBox) +
                        SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("内訳"), [C, I]() { if (C.IsValid()) C->ShowArrangeBreakdown(I); }, nullptr, TEXT("規則ごとの点数を見ます"))] +
                        SHorizontalBox::Slot().FillWidth(1)[SmallButton(TEXT("この案にする"), [C, I]() { if (C.IsValid()) C->ApplyArrangement(I); }, &PrimaryButtonStyle(),
                                                                          TEXT("家具を動かします。元に戻す1回で戻せます"))]]]]];
+}
+
+// ADR-044 section 14: what has been learned (three sentences and the counts), the photos button and the reset button.
+TSharedRef<SWidget> ArrangeTastePanel(TWeakObjectPtr<ARoomController> C)
+{
+    return SNew(SBorder).BorderImage(CardBrush()).Padding(FMargin(10, 8))
+        [SNew(SVerticalBox) +
+         SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Font(Font(11, true)).ColorAndOpacity(Ink).Text(FText::FromString(TEXT("学んだ好み")))] +
+         SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+             [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Ink).AutoWrapText(true).Text_Lambda([C]() { return FText::FromString(C.IsValid() ? C->ArrangeTasteSummary() : FString()); })] +
+         SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
+             [SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).AutoWrapText(true).Text_Lambda([C]() { return FText::FromString(C.IsValid() ? C->ArrangeTasteCounts() : FString()); })] +
+         SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+             [SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Accent).AutoWrapText(true)
+                  .Visibility_Lambda([C]() { return C.IsValid() && (C->ArrangeTasteBusy() || !C->ArrangeTasteMessage.IsEmpty()) ? EVisibility::Visible : EVisibility::Collapsed; })
+                  .Text_Lambda([C]() {
+                      if (!C.IsValid()) return FText();
+                      if (C->ArrangeTasteStage == EArrangeTasteStage::Waiting) return FText::FromString(TEXT("生成が終わるまで待っています（写真の解析は生成と同じGPUを使います）"));
+                      if (C->ArrangeTasteStage == EArrangeTasteStage::Reading) return FText::FromString(TEXT("写真を読んでいます。しばらくお待ちください"));
+                      return FText::FromString(C->ArrangeTasteMessage);
+                  })] +
+         SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)
+             [SNew(SHorizontalBox) +
+              SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("写真から好みを学ぶ"), [C]() { if (C.IsValid()) C->LearnTastePhotosFromDialog(); }, nullptr,
+                                                                                  TEXT("部屋の写真（jpg・png、6枚まで）から配色とテイストを読み取ります。写真は端末の外に出さず、コピーも残しません"))] +
+              SHorizontalBox::Slot().AutoWidth()[SmallButton(TEXT("好みをリセット"), [C]() { if (C.IsValid()) C->ResetArrangeTaste(); }, nullptr,
+                                                             TEXT("学んだ好みを消して初期状態に戻します。規則の設定と使う・使わないの指定は変わりません"))]]];
 }
 
 TSharedRef<SWidget> ArrangeBreakdownView(TWeakObjectPtr<ARoomController> C)
@@ -923,7 +961,8 @@ TSharedRef<SWidget> ArrangePlansView(TWeakObjectPtr<ARoomController> C)
                [SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Color(TEXT("D9822B"))).AutoWrapText(true)
                     .Visibility_Lambda([C]() { return C.IsValid() && C->bArrangeRulesChanged ? EVisibility::Visible : EVisibility::Collapsed; })
                     .Text(FText::FromString(TEXT("規則や設定を変えました。もう一度計算すると反映されます")))] +
-           SVerticalBox::Slot().FillHeight(1).Padding(0, 4, 0, 6)[SNew(SScrollBox) + SScrollBox::Slot().Padding(0, 0, 6, 0)[Cards]] +
+           SVerticalBox::Slot().FillHeight(1).Padding(0, 4, 0, 6)
+               [SNew(SScrollBox) + SScrollBox::Slot().Padding(0, 0, 6, 0)[SNew(SVerticalBox) + SVerticalBox::Slot().AutoHeight()[Cards] + SVerticalBox::Slot().AutoHeight().Padding(0, 6, 0, 0)[ArrangeTastePanel(C)]]] +
            SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 6)
                [Check(TEXT("照明も提案する"), [C]() { return C.IsValid() && C->bArrangeLights; }, [C](bool V) { if (C.IsValid()) C->SetArrangeLights(V); })] +
            SVerticalBox::Slot().AutoHeight()
@@ -1087,6 +1126,7 @@ TSharedRef<SWidget> ArrangeSetupView(TWeakObjectPtr<ARoomController> C)
                [Check(TEXT("照明も提案する"), [C]() { return C.IsValid() && C->bArrangeLights; }, [C](bool V) { if (C.IsValid()) C->SetArrangeLights(V); })] +
            SVerticalBox::Slot().AutoHeight().Padding(28, 0, 0, 0)
                [Text(TEXT("色温度を使い方に合わせ、ペンダントをテーブルの真上へ、壁を照らす灯りを足します"), 10)] +
+           SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)[ArrangeTastePanel(C)] +
            SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)
                [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Danger).AutoWrapText(true)
                     .Visibility_Lambda([C]() { return C.IsValid() && !C->ArrangeSettingsError.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
