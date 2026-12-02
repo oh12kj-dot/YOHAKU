@@ -22,6 +22,10 @@ struct FArrangementRuleInfo
 // All rules of ADR-044 section 2.1, in the order of its table.
 YOHAKUCORE_API const TArray<FArrangementRuleInfo> &ArrangementRuleInfos();
 YOHAKUCORE_API const FArrangementRuleInfo *FindArrangementRule(const FString &Key);
+// ADR-044 section 13: the rules that only the "家具も選ぶ" mode scores (they depend on which furniture the room holds, not on where it stands).
+YOHAKUCORE_API bool ArrangementRuleIsSetRule(const FString &Key);
+// Scored by the "家具も選ぶ" mode: the set rules and every rule that the "今ある家具" mode scores.
+YOHAKUCORE_API bool ArrangementRuleUsedInSelect(const FString &Key);
 
 struct YOHAKUCORE_API FArrangementSettings
 {

@@ -28,6 +28,11 @@ struct FArrangeLook
     bool bFrontPositiveY = true;
     bool bHasProfile = false;
 };
+enum class EArrangeMode : uint8
+{
+    Existing, // 今ある家具
+    Select    // 家具も選ぶ (ADR-044 section 13)
+};
 enum class EArrangeStage : uint8
 {
     Closed,
@@ -339,6 +344,21 @@ class YOHAKU_API ARoomController : public APlayerController
     bool bArrangeLightsShown = false;        // the 3D view shows the lights of a plan (so the document's lights must be put back)
     FString ArrangeRuleFocus;
     int32 ArrangeScrollPending = 0;
+    // ---- ADR-044 section 13: "家具も選ぶ"
+    EArrangeMode ArrangeMode = EArrangeMode::Existing;
+    bool bArrangeUseGiven = false;           // false: the use of the room is guessed from its furniture
+    Yohaku::ERoomUse ArrangeUse = Yohaku::ERoomUse::Living;      // the use the user chose (when bArrangeUseGiven)
+    Yohaku::ERoomUse ArrangeInferredUse = Yohaku::ERoomUse::Living;
+    Yohaku::FUseChoices ArrangeChoices;      // 必ず使う / 使わない of the open layout
+    TOptional<TArray<Yohaku::FAsset>> ArrangeLibraryOverride; // smoke tests: the models that may be added
+    TSharedPtr<Yohaku::FFurnitureProfiles> ArrangeProfilesOverride; // smoke tests: the furniture information to use instead of furniture-profiles.json
+    void SetArrangeMode(EArrangeMode Mode);
+    void SetArrangeUse(bool bGiven, Yohaku::ERoomUse Use);
+    Yohaku::ERoomUse EffectiveArrangeUse() const { return bArrangeUseGiven ? ArrangeUse : ArrangeInferredUse; }
+    void CycleArrangeItemChoice(const FGuid &Item);
+    void CycleArrangeModelChoice(const FString &Model);
+    TArray<Yohaku::FAsset> ArrangeLibraryModels() const; // the library (photo models and text models) the plans may add from
+    FString ArrangeChoicesPath() const;
     void OpenArrangement();
     void CloseArrangement(bool bRestoreView = true);
     // Esc: closes the innermost part (rules, breakdown, plans) first.
@@ -401,6 +421,13 @@ class YOHAKU_API ARoomController : public APlayerController
     FString ArrangeBaseJson;
     bool bApplyingArrangement = false;
     void LoadArrangeSettings();
+    void LoadArrangeChoices();
+    void SaveArrangeChoices();
+    void RefreshArrangeInference();
+    FString ArrangeLayoutKey() const;
+    bool bArrangeSceneShown = false; // the 3D view shows a whole plan's scene (furniture added and taken out), put back by RestoreArrangeView
+    void ShowArrangeScene(const Yohaku::FArrangePlan &Plan);
+    void RunArrangementSelectShot(const FString &Directory);
     FString ArrangeSettingsPath() const;
     void RestoreArrangeView();
     void ShowArrangeLights(const Yohaku::FArrangePlan *Plan); // nullptr: the document's own lights

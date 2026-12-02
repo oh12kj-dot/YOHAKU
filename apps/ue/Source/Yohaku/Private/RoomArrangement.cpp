@@ -7,6 +7,8 @@
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "ArrangementChoices.h"
+#include "LayoutStorage.h"
 #include "LocalModels.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -51,13 +53,11 @@ bool ProfilerPython(FString &Python)
 
 // Models of the room that have no (current) furniture information and can have one: the profiler reads photo models from
 // <Models>/<id>/manifest.json and text models from <TextModels>/<id>.json.
-TArray<FString> ModelsWithoutProfile(const Yohaku::FScene &Scene, const FGuid &Room, const Yohaku::FFurnitureProfiles &Profiles)
+TArray<FString> ModelsWithoutProfile(const TArray<const Yohaku::FAsset *> &Assets, const Yohaku::FFurnitureProfiles &Profiles)
 {
     TArray<FString> Out;
-    for (const Yohaku::FItem &Item : Scene.Items)
+    for (const Yohaku::FAsset *Asset : Assets)
     {
-        if (Item.RoomId != Room) continue;
-        const Yohaku::FAsset *Asset = Scene.Asset(Item.AssetId);
         if (!Asset || Profiles.Find(Asset->Id, Asset->ManifestHash) || Out.Contains(Asset->Id)) continue;
         const bool bText = Asset->Id.StartsWith(TEXT("text-v2-"));
         const bool bPhoto = Asset->Id.StartsWith(TEXT("study-")) && !Asset->Id.StartsWith(TEXT("study-psf-"));
@@ -66,6 +66,13 @@ TArray<FString> ModelsWithoutProfile(const Yohaku::FScene &Scene, const FGuid &R
             Out.Add(Asset->Id);
     }
     return Out;
+}
+TArray<FString> ModelsWithoutProfile(const Yohaku::FScene &Scene, const FGuid &Room, const Yohaku::FFurnitureProfiles &Profiles)
+{
+    TArray<const Yohaku::FAsset *> Assets;
+    for (const Yohaku::FItem &Item : Scene.Items)
+        if (Item.RoomId == Room) Assets.Add(Scene.Asset(Item.AssetId));
+    return ModelsWithoutProfile(Assets, Profiles);
 }
 
 // furniture_profile.py --no-ai --only <id>: no GPU, a few seconds. Returns false on any failure (the arrangement goes on without).
@@ -95,8 +102,13 @@ bool RunProfiler(const FString &Python, const FString &ModelId)
     return Code == 0;
 }
 
-bool LoadProfiles(Yohaku::FFurnitureProfiles &Profiles)
+bool LoadProfiles(Yohaku::FFurnitureProfiles &Profiles, const Yohaku::FFurnitureProfiles *Override = nullptr)
 {
+    if (Override)
+    {
+        Profiles = *Override;
+        return true;
+    }
     FString Json, Error;
     return FFileHelper::LoadFileToString(Json, *ProfilesFile()) && Profiles.Parse(Json, Error);
 }
@@ -184,7 +196,9 @@ void ARoomController::OpenArrangement()
         return;
     }
     LoadArrangeSettings();
+    LoadArrangeChoices();
     ArrangeRoomId = DefaultArrangeRoom();
+    RefreshArrangeInference();
     ArrangeMessage.Reset();
     ArrangeResult.Reset();
     ArrangeScene.Reset();
@@ -200,6 +214,7 @@ void ARoomController::ChooseArrangeRoom(const FGuid &Room)
     if (ArrangeStage != EArrangeStage::Setup && ArrangeStage != EArrangeStage::Failed && ArrangeStage != EArrangeStage::Plans) return;
     if (ArrangeStage == EArrangeStage::Plans) RestoreArrangeView();
     ArrangeRoomId = Room;
+    RefreshArrangeInference();
     ArrangeStage = EArrangeStage::Setup;
     ArrangeResult.Reset();
     ArrangeScene.Reset();
@@ -224,6 +239,13 @@ void ARoomController::ShowArrangeLights(const Yohaku::FArrangePlan *Plan)
 void ARoomController::RestoreArrangeView()
 {
     if (!Projection) return;
+    if (bArrangeSceneShown)
+    {
+        // a whole plan was shown (furniture added or taken out): the scene is rebuilt from the document
+        Projection->Reconcile(Document.Get(), Selected);
+        bArrangeSceneShown = false;
+        bArrangeLightsShown = false;
+    }
     ShowArrangeLights(nullptr);
     for (const Yohaku::FItem &Item : Document.Get().Items)
         if (Item.RoomId == ArrangeRoomId) Projection->PreviewPose(Item);
@@ -273,12 +295,28 @@ void ARoomController::RunArrangement()
     ArrangeStage = EArrangeStage::Working;
     TSharedPtr<FArrangeJob> Job = MakeShared<FArrangeJob>();
     ArrangeJob = Job;
-    Job->Future = Async(EAsyncExecution::ThreadPool, [Job, Scene = Document.Get(), Room = ArrangeRoomId, Settings = ArrangeSettings, Seed = ArrangeSeed, bLights = bArrangeLights]() {
+    Yohaku::FSelectOptions SelectOptions; // section 13 ("家具も選ぶ"); unused in the other mode
+    const bool bSelect = ArrangeMode == EArrangeMode::Select;
+    if (bSelect)
+    {
+        SelectOptions.bUseGiven = bArrangeUseGiven;
+        SelectOptions.Use = ArrangeUse;
+        SelectOptions.Choices = ArrangeChoices;
+        SelectOptions.Library = ArrangeLibraryModels();
+    }
+    Job->Future = Async(EAsyncExecution::ThreadPool, [Job, Scene = Document.Get(), Room = ArrangeRoomId, Settings = ArrangeSettings, Seed = ArrangeSeed, bLights = bArrangeLights, bSelect, SelectOptions, ProfilesOverride = ArrangeProfilesOverride ? *ArrangeProfilesOverride : Yohaku::FFurnitureProfiles(), bOverride = ArrangeProfilesOverride.IsValid()]() mutable {
         // 1. Furniture information for models that have none yet (no AI, no GPU). A failure only means less information.
         Yohaku::FFurnitureProfiles Profiles;
-        bool bHave = LoadProfiles(Profiles);
+        bool bHave = LoadProfiles(Profiles, bOverride ? &ProfilesOverride : nullptr);
         FString Python;
-        const TArray<FString> Missing = ModelsWithoutProfile(Scene, Room, Profiles);
+        TArray<FString> Missing = ModelsWithoutProfile(Scene, Room, Profiles);
+        if (bSelect)
+        {
+            // the models that may be added need their furniture information too (section 13)
+            TArray<const Yohaku::FAsset *> Library;
+            for (const Yohaku::FAsset &Asset : SelectOptions.Library) Library.Add(&Asset);
+            for (const FString &Id : ModelsWithoutProfile(Library, Profiles)) Missing.AddUnique(Id);
+        }
         if (!Missing.IsEmpty() && ProfilerPython(Python))
         {
             for (const FString &Id : Missing)
@@ -287,16 +325,29 @@ void ARoomController::RunArrangement()
                 else Job->ProfilesFailed.Add(Id);
             }
             Profiles = Yohaku::FFurnitureProfiles();
-            bHave = LoadProfiles(Profiles);
+            bHave = LoadProfiles(Profiles, bOverride ? &ProfilesOverride : nullptr);
         }
         // 2. The planner (not thread-safe by itself, so exactly one runs at a time, on this copy of the scene).
         Yohaku::FArrangeOptions Options;
         Options.Seed = Seed;
         Options.bLights = bLights;
-        Job->Result = Yohaku::ArrangeRoom(Scene, Room, bHave ? &Profiles : nullptr, Settings, Options);
+        if (bSelect)
+        {
+            SelectOptions.Arrange = Options;
+            Job->Result = Yohaku::SelectAndArrange(Scene, Room, bHave ? &Profiles : nullptr, Settings, SelectOptions);
+        }
+        else
+            Job->Result = Yohaku::ArrangeRoom(Scene, Room, bHave ? &Profiles : nullptr, Settings, Options);
         for (const Yohaku::FItem &Item : Scene.Items)
             if (Item.RoomId == Room)
                 if (const Yohaku::FAsset *Asset = Scene.Asset(Item.AssetId)) Job->Looks.Add(Item.Id, LookOf(*Asset, bHave ? &Profiles : nullptr));
+        for (const Yohaku::FArrangePlan &Plan : Job->Result.Plans) // the pieces a plan adds
+            for (const Yohaku::FItem &Added : Plan.AddedItems)
+            {
+                const Yohaku::FAsset *Asset = Plan.AddedAssets.FindByPredicate([&](const Yohaku::FAsset &A) { return A.Id == Added.AssetId; });
+                if (!Asset) Asset = Scene.Asset(Added.AssetId);
+                if (Asset) Job->Looks.Add(Added.Id, LookOf(*Asset, bHave ? &Profiles : nullptr));
+            }
         Job->bDone = true;
     });
 }
@@ -344,8 +395,13 @@ void ARoomController::PreviewArrangement(int32 PlanIndex)
     ArrangePreview = -1;
     if (ArrangeResult->Plans.IsValidIndex(PlanIndex))
     {
-        ShowArrangeLights(&ArrangeResult->Plans[PlanIndex]);
-        for (const Yohaku::FItem &Pose : ArrangeResult->Plans[PlanIndex].Poses) Projection->PreviewPose(Pose);
+        const Yohaku::FArrangePlan &Plan = ArrangeResult->Plans[PlanIndex];
+        if (Plan.bSelect) ShowArrangeScene(Plan);
+        else
+        {
+            ShowArrangeLights(&Plan);
+            for (const Yohaku::FItem &Pose : Plan.Poses) Projection->PreviewPose(Pose);
+        }
         ArrangePreview = PlanIndex;
     }
 }
@@ -420,6 +476,95 @@ void ARoomController::ResetArrangeRules()
     bArrangeRulesChanged = ArrangeStage == EArrangeStage::Plans;
 }
 
+// ---- ADR-044 section 13 ("家具も選ぶ")
+FString ARoomController::ArrangeChoicesPath() const
+{
+    FString Root;
+    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuPreferencesRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("arrangement-choices.json");
+    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("Preferences/arrangement-choices.json");
+    return Yohaku::FArrangementChoiceStore::DefaultPath();
+}
+FString ARoomController::ArrangeLayoutKey() const { return EditedLayoutId().IsEmpty() ? FString(TEXT("current")) : EditedLayoutId(); }
+
+void ARoomController::LoadArrangeChoices()
+{
+    Yohaku::FArrangementChoiceStore Store;
+    FString Error;
+    Store.Load(ArrangeChoicesPath(), Error); // a broken file is ignored (and left as it is until the next change)
+    ArrangeChoices = Store.Get(ArrangeLayoutKey());
+}
+void ARoomController::SaveArrangeChoices()
+{
+    Yohaku::FArrangementChoiceStore Store;
+    FString Error;
+    Store.Load(ArrangeChoicesPath(), Error);
+    TSet<FGuid> Known;
+    for (const Yohaku::FItem &Item : Document.Get().Items) Known.Add(Item.Id);
+    FString Name;
+    for (const Yohaku::FLayoutSave &Save : Yohaku::FLayoutStorage::List())
+        if (Save.Id == ArrangeLayoutKey()) Name = Save.Name;
+    Store.Set(ArrangeLayoutKey(), Name, ArrangeChoices, &Known);
+    if (!Store.Save(ArrangeChoicesPath(), Error)) Notice = TEXT("使う・使わないの指定を保存できませんでした");
+}
+void ARoomController::RefreshArrangeInference()
+{
+    Yohaku::FFurnitureProfiles Profiles;
+    ArrangeInferredUse = Yohaku::InferRoomUse(Document.Get(), ArrangeRoomId, LoadProfiles(Profiles, ArrangeProfilesOverride.Get()) ? &Profiles : nullptr);
+}
+void ARoomController::SetArrangeMode(EArrangeMode Mode)
+{
+    if (ArrangeStage != EArrangeStage::Setup && ArrangeStage != EArrangeStage::Failed) return;
+    ArrangeMode = Mode;
+    if (Mode == EArrangeMode::Select) RefreshArrangeInference();
+    ArrangeStage = EArrangeStage::Setup;
+    ArrangeMessage.Reset();
+}
+void ARoomController::SetArrangeUse(bool bGiven, Yohaku::ERoomUse Use)
+{
+    bArrangeUseGiven = bGiven;
+    ArrangeUse = Use;
+    bArrangeRulesChanged = ArrangeStage == EArrangeStage::Plans;
+}
+void ARoomController::CycleArrangeItemChoice(const FGuid &Item)
+{
+    const Yohaku::FItem *Found = Document.Get().Items.FindByPredicate([&](const Yohaku::FItem &I) { return I.Id == Item; });
+    if (!Found || Found->bPositionLocked) return; // a locked piece stays whatever is chosen
+    const Yohaku::EUseChoice Now = ArrangeChoices.OfItem(Item);
+    ArrangeChoices.Items.Add(Item, Now == Yohaku::EUseChoice::Auto ? Yohaku::EUseChoice::Must : Now == Yohaku::EUseChoice::Must ? Yohaku::EUseChoice::Never : Yohaku::EUseChoice::Auto);
+    SaveArrangeChoices();
+    bArrangeRulesChanged = ArrangeStage == EArrangeStage::Plans;
+}
+void ARoomController::CycleArrangeModelChoice(const FString &Model)
+{
+    const Yohaku::EUseChoice Now = ArrangeChoices.OfModel(Model);
+    ArrangeChoices.Models.Add(Model, Now == Yohaku::EUseChoice::Auto ? Yohaku::EUseChoice::Must : Now == Yohaku::EUseChoice::Must ? Yohaku::EUseChoice::Never : Yohaku::EUseChoice::Auto);
+    SaveArrangeChoices();
+    bArrangeRulesChanged = ArrangeStage == EArrangeStage::Plans;
+}
+TArray<Yohaku::FAsset> ARoomController::ArrangeLibraryModels() const
+{
+    if (ArrangeLibraryOverride.IsSet()) return ArrangeLibraryOverride.GetValue();
+    TArray<Yohaku::FAsset> Out = ModelLibrary;
+    for (const Yohaku::FAsset &Text : FTextModels::List())
+        if (!Out.ContainsByPredicate([&](const Yohaku::FAsset &A) { return A.Id == Text.Id; })) Out.Add(Text);
+    return Out;
+}
+void ARoomController::ShowArrangeScene(const Yohaku::FArrangePlan &Plan)
+{
+    if (!Projection) return;
+    Yohaku::FScene Shown;
+    FString Error;
+    if (!Yohaku::Apply(Document.Get(), Yohaku::ArrangementEdit(Plan), Shown, Error))
+    {
+        Notice = TEXT("この案を仮に表示できません");
+        return;
+    }
+    // the plan applied to a copy of the document: its added and removed furniture, poses and lights (the document itself is not touched)
+    Projection->Reconcile(Shown, Selected);
+    bArrangeSceneShown = true;
+    bArrangeLightsShown = !Plan.ChangedLights.IsEmpty() || !Plan.AddedLights.IsEmpty();
+}
+
 // Called by Refresh(). A changed layout makes finished plans stale; an unchanged one only needs the 3D preview put back
 // (reconciling the scene resets every piece to the document).
 void ARoomController::OnArrangementRefresh(bool bDocumentChanged)
@@ -437,8 +582,15 @@ void ARoomController::OnArrangementRefresh(bool bDocumentChanged)
     }
     if (ArrangeResult && ArrangeResult->Plans.IsValidIndex(ArrangePreview))
     {
-        ShowArrangeLights(&ArrangeResult->Plans[ArrangePreview]); // Refresh() has just put the document's lights back
-        for (const Yohaku::FItem &Pose : ArrangeResult->Plans[ArrangePreview].Poses) Projection->PreviewPose(Pose);
+        const Yohaku::FArrangePlan &Plan = ArrangeResult->Plans[ArrangePreview];
+        bArrangeSceneShown = false; // Refresh() has just rebuilt the view from the document
+        bArrangeLightsShown = false;
+        if (Plan.bSelect) ShowArrangeScene(Plan);
+        else
+        {
+            ShowArrangeLights(&Plan); // Refresh() has just put the document's lights back
+            for (const Yohaku::FItem &Pose : Plan.Poses) Projection->PreviewPose(Pose);
+        }
     }
 }
 
@@ -490,5 +642,71 @@ void ARoomController::RunArrangementShot(const FString &Directory)
                 }), 2, false);
             }), 3, false);
         }), 3, false);
+    }), 6, false);
+}
+
+// -YohakuArrangeShot=<folder> -YohakuArrangeSelect: the "家具も選ぶ" mode on the layout it was started with (give isolated copies of the layouts, models and
+// text models): a picture of the setup, the calculation (timed), a picture of the plans with one previewed, then the first plan is applied and undone once
+// (the library models are verified and attached by Execute, as for a user), and a report with what each plan adds and takes out.
+void ARoomController::RunArrangementSelectShot(const FString &Directory)
+{
+    FTimerHandle Run;
+    GetWorldTimerManager().SetTimer(Run, FTimerDelegate::CreateWeakLambda(this, [this, Directory]() {
+        View(0);
+        OpenArrangement();
+        SetArrangeMode(EArrangeMode::Select);
+        FString RoomSelect;
+        if (FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeRoom="), RoomSelect))
+            for (const FGuid &Id : ArrangeRoomChoices())
+                if (Id.ToString().StartsWith(RoomSelect)) ChooseArrangeRoom(Id), SetArrangeMode(EArrangeMode::Select);
+        FTimerHandle Setup;
+        GetWorldTimerManager().SetTimer(Setup, FTimerDelegate::CreateWeakLambda(this, [this, Directory]() {
+            FScreenshotRequest::RequestScreenshot(Directory / TEXT("arrange-select-setup.png"), true, false);
+            FTimerHandle Go;
+            GetWorldTimerManager().SetTimer(Go, FTimerDelegate::CreateWeakLambda(this, [this, Directory]() {
+                const double Started = FPlatformTime::Seconds();
+                RunArrangement();
+                const bool bOk = WaitForArrangement(120);
+                const double Seconds = FPlatformTime::Seconds() - Started;
+                FString Report = FString::Printf(TEXT("ok=%d message=%s seconds=%.2f use=%s inferred=%d plans=%d current=%.1f\n"), bOk, *ArrangeMessage, Seconds,
+                                                 ArrangeResult ? *Yohaku::RoomUseName(ArrangeResult->Use) : TEXT(""), ArrangeResult ? ArrangeResult->bUseInferred : 0,
+                                                 ArrangeResult ? ArrangeResult->Plans.Num() : 0, ArrangeResult ? ArrangeResult->Current.Total : 0.0);
+                if (ArrangeResult)
+                {
+                    Report += TEXT("diagnostics: ") + ArrangeResult->Diagnostics + TEXT("\n");
+                    for (const FString &N : ArrangeResult->SlotNotes) Report += TEXT("slot note: ") + N + TEXT("\n");
+                    for (const FString &N : ArrangeResult->UnfitMust) Report += TEXT("unfit: ") + N + TEXT("\n");
+                    for (int32 I = 0; I < ArrangeResult->Plans.Num(); ++I)
+                    {
+                        const Yohaku::FArrangePlan &Plan = ArrangeResult->Plans[I];
+                        Report += FString::Printf(TEXT("plan %d type=%s total=%.1f added=%d removed=%d moved=%d lights=%d+%d\n"), I + 1, *Plan.TypeName, Plan.Total, Plan.AddedItems.Num(), Plan.Removed.Num(), Plan.Poses.Num(),
+                                                  Plan.ChangedLights.Num(), Plan.AddedLights.Num());
+                        for (const FString &Name : Plan.AddedNames) Report += TEXT("  + ") + Name + TEXT("\n");
+                        for (const Yohaku::FRemovedItem &R : Plan.Removed) Report += TEXT("  - ") + R.Name + TEXT(" : ") + R.Reason + TEXT("\n");
+                        Report += TEXT("  reason: ") + Plan.Reason + TEXT("\n");
+                    }
+                }
+                FFileHelper::SaveStringToFile(Report, *(Directory / TEXT("arrange-select.txt")));
+                PreviewArrangement(0);
+                FTimerHandle Shot;
+                GetWorldTimerManager().SetTimer(Shot, FTimerDelegate::CreateWeakLambda(this, [this, Directory, Report]() {
+                    FScreenshotRequest::RequestScreenshot(Directory / TEXT("arrange-select.png"), true, false);
+                    FTimerHandle Apply;
+                    GetWorldTimerManager().SetTimer(Apply, FTimerDelegate::CreateWeakLambda(this, [this, Directory, Report]() {
+                        FString Tail;
+                        const Yohaku::FScene Before = Document.Get();
+                        const int32 History = Document.UndoCount();
+                        const bool bApplied = ApplyArrangement(0);
+                        Tail += FString::Printf(TEXT("apply: ok=%d notice=%s history %d -> %d items %d -> %d assets %d -> %d\n"), bApplied, *Notice, History, Document.UndoCount(),
+                                                Before.Items.Num(), Document.Get().Items.Num(), Before.Assets.Num(), Document.Get().Assets.Num());
+                        Undo();
+                        Tail += FString::Printf(TEXT("undo: restored=%d history=%d\n"), Document.Get() == Before, Document.UndoCount());
+                        FFileHelper::SaveStringToFile(Report + Tail, *(Directory / TEXT("arrange-select.txt")));
+                        FTimerHandle Quit;
+                        GetWorldTimerManager().SetTimer(Quit, FTimerDelegate::CreateWeakLambda(this, []() { FPlatformMisc::RequestExit(false); }), 1, false);
+                    }), 2, false);
+                }), 3, false);
+            }), 1, false);
+        }), 2, false);
     }), 6, false);
 }

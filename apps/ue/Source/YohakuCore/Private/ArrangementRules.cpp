@@ -63,6 +63,20 @@ const FArrangementRuleInfo *FindArrangementRule(const FString &Key)
     return nullptr;
 }
 
+bool ArrangementRuleIsSetRule(const FString &Key)
+{
+    static const TCHAR *Keys[] = {TEXT("hue_harmony"), TEXT("one_off"), TEXT("colour_ratio"), TEXT("wood_tones"), TEXT("colour_material_limits"), TEXT("floor_third"),
+                                  TEXT("legs_preferred"), TEXT("round_furniture"), TEXT("plants"), TEXT("height_align"), TEXT("height_variety")};
+    for (const TCHAR *K : Keys)
+        if (Key == K) return true;
+    return false;
+}
+bool ArrangementRuleUsedInSelect(const FString &Key)
+{
+    const FArrangementRuleInfo *Info = FindArrangementRule(Key);
+    return Info && (Info->bUsedInStage2 || ArrangementRuleIsSetRule(Key));
+}
+
 FArrangementSettings::FArrangementSettings()
 {
     for (const FArrangementRuleInfo &Info : Build())

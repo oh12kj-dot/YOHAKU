@@ -328,6 +328,11 @@ struct FEdit
     TArray<FIntPoint> Cells;
     TArray<FItem> FurniturePoses;
     TArray<FLight> LightPoses;
+    // ADR-044 section 13 (ArrangeFurniture only): furniture put into the room (AddedAssets holds the assets that the layout does not have yet)
+    // and furniture taken out of it (never a locked one). Removing a piece also removes nothing else: whatever stands on it must be listed too.
+    TArray<FItem> AddedItems;
+    TArray<FAsset> AddedAssets;
+    TArray<FGuid> RemovedItems;
 };
 struct FWarning
 {

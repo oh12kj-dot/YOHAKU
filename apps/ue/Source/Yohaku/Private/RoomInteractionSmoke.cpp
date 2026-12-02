@@ -1,4 +1,5 @@
 ﻿#include "RoomController.h"
+#include "ArrangementChoices.h"
 #include "Engine/Light.h"
 #include "Components/LightComponent.h"
 #include "Camera/CameraActor.h"
@@ -873,6 +874,145 @@ void ARoomController::RunInteractionSmokeTest()
         CloseArrangement();
         Document = SavedForLights;
         ActiveRoomId = SavedLightsRoom;
+        ClearSelection();
+        Refresh();
+    }
+    {
+        // ADR-044 section 13: 家具も選ぶ. Furniture information for the two built-in models is given in memory (the brown one is a sofa, the blue-gray
+        // one an armchair), and the library the plans may add from is those two models.
+        const FDocument SavedForSelect = Document;
+        const FGuid SavedSelectRoom = ActiveRoomId;
+        Document = FDocument();
+        ActiveRoomId = Document.Get().Rooms[0].Id;
+        ClearSelection();
+        const FVector2D Spots[] = {{1200, 1200}, {3000, 1000}, {1400, 2600}, {3200, 2800}};
+        TArray<FGuid> Ids;
+        for (int32 I = 0; I < 4; ++I)
+        {
+            StartPlacement(I % 2 ? EVariant::BlueGray : EVariant::Brown);
+            Preview.X = Spots[I].X;
+            Preview.Z = Spots[I].Y;
+            Preview.Yaw = I * 0.9;
+            DropFurniture();
+            Ids.Add(Selected);
+        }
+        Cancel();
+        Selected = Ids[0];
+        ToggleSelectedPositionLock();
+        ClearSelection();
+        const Yohaku::FScene Placed = Document.Get();
+        const int32 PlacedHistory = Document.UndoCount();
+        const FAsset *Brown = Placed.Asset(VariantId(EVariant::Brown)), *Blue = Placed.Asset(VariantId(EVariant::BlueGray));
+        Check(Placed.Items.Num() == 4 && Brown && Blue, TEXT("Select fixture: four pieces, a locked brown sofa"));
+        if (Placed.Items.Num() == 4 && Brown && Blue)
+        {
+            // furniture information for the two built-in models (their version hash is not a file digest, so it cannot come from furniture-profiles.json)
+            const auto Profile = [](const FAsset &A, EFurnitureCategory Category, double L, double Aa, double B) {
+                FFurnitureProfile P;
+                P.ModelId = A.Id;
+                P.VersionHash = A.ManifestHash;
+                P.Category = Category;
+                P.SizeMm = A.Size;
+                P.bHasLegs = true;
+                P.Colours.Add({L, Aa, B, TEXT("#808080"), 1.0, false});
+                P.Materials.Add(TEXT("fabric"));
+                return P;
+            };
+            ArrangeProfilesOverride = MakeShared<FFurnitureProfiles>();
+            ArrangeProfilesOverride->Add(Profile(*Brown, EFurnitureCategory::Sofa, 46, 10, 22));
+            ArrangeProfilesOverride->Add(Profile(*Blue, EFurnitureCategory::Armchair, 52, -3, -18));
+            ArrangeLibraryOverride = TArray<FAsset>{*Brown, *Blue};
+            ArrangeSeed = 1;
+            ArrangeMode = EArrangeMode::Existing;
+            OpenArrangement();
+            Check(ArrangeStage == EArrangeStage::Setup && ArrangeMode == EArrangeMode::Existing, TEXT("The panel opens in the mode of today's furniture"));
+            SetArrangeMode(EArrangeMode::Select);
+            Check(ArrangeMode == EArrangeMode::Select && ArrangeInferredUse == ERoomUse::Living && !bArrangeUseGiven, TEXT("\"家具も選ぶ\" can be pressed and guesses a living room (a sofa, no bed)"));
+            SetArrangeUse(true, ERoomUse::Dining);
+            Check(EffectiveArrangeUse() == ERoomUse::Dining, TEXT("The use of the room can be chosen"));
+            SetArrangeUse(false, ERoomUse::Living);
+            // 使わない on both pieces of the room that are armchairs (an item choice), 必ず使う on the armchair model: one has to come from the library
+            CycleArrangeItemChoice(Ids[1]);
+            CycleArrangeItemChoice(Ids[1]);
+            CycleArrangeItemChoice(Ids[3]);
+            CycleArrangeItemChoice(Ids[3]);
+            CycleArrangeItemChoice(Ids[0]); // locked: ignored
+            CycleArrangeModelChoice(Blue->Id);
+            Check(ArrangeChoices.OfItem(Ids[1]) == EUseChoice::Never && ArrangeChoices.OfItem(Ids[3]) == EUseChoice::Never && ArrangeChoices.OfItem(Ids[0]) == EUseChoice::Auto &&
+                      ArrangeChoices.OfModel(Blue->Id) == EUseChoice::Must,
+                  TEXT("Each press cycles おまかせ -> 必ず使う -> 使わない; a locked piece cannot be marked"));
+            const FString ChoicesPath = ArrangeChoicesPath();
+            FString Saved;
+            Check(FFileHelper::LoadFileToString(Saved, *ChoicesPath) && Saved.Contains(TEXT("never")) && Saved.Contains(TEXT("must")) && ChoicesPath != FArrangementChoiceStore::DefaultPath(),
+                  TEXT("The choices are saved beside the isolated layouts, not in the user's Preferences"));
+            Check(Document.Get() == Placed && Document.UndoCount() == PlacedHistory, TEXT("Choosing does not change the layout"));
+            RunArrangement();
+            Check(WaitForArrangement(60) && ArrangeResult.IsValid() && ArrangeResult->bSelect && !ArrangeResult->Plans.IsEmpty(), TEXT("The select calculation gives plans"));
+            if (ArrangeResult.IsValid() && !ArrangeResult->Plans.IsEmpty())
+            {
+                for (const FArrangePlan &Plan : ArrangeResult->Plans)
+                {
+                    Check(Plan.bSelect && !Plan.TypeName.IsEmpty() && !Plan.RemovedItemIds.Contains(Ids[0]) && !Plan.Poses.ContainsByPredicate([&](const FItem &I) { return I.Id == Ids[0]; }),
+                          TEXT("Every plan has a type and leaves the locked sofa alone"));
+                    Check(Plan.RemovedItemIds.Contains(Ids[1]) && Plan.RemovedItemIds.Contains(Ids[3]) && Plan.Removed.ContainsByPredicate([&](const FRemovedItem &R) { return R.ItemId == Ids[1] && !R.Reason.IsEmpty(); }),
+                          TEXT("使わない pieces are taken out, with a reason"));
+                    Check(Plan.AddedItems.ContainsByPredicate([&](const FItem &I) { return I.AssetId == Blue->Id; }) && Plan.AddedItems.Num() == Plan.AddedNames.Num(), TEXT("The 必ず使う model is added from the library"));
+                }
+                const FArrangePlan Plan0 = ArrangeResult->Plans[0];
+                const FGuid AddedId = Plan0.AddedItems.IsEmpty() ? FGuid() : Plan0.AddedItems[0].Id;
+                PreviewArrangement(0);
+                Check(ArrangePreview == 0 && Projection->Find(AddedId) && !Projection->Find(Ids[1]) && Projection->Find(Ids[0]) && Document.Get() == Placed,
+                      TEXT("A card shows the whole plan in 3D: added pieces appear, taken-out pieces go, the layout is untouched"));
+                Key(EKeys::Escape);
+                Check(ArrangeStage == EArrangeStage::Closed && !Projection->Find(AddedId) && Projection->Find(Ids[1]) && Projection->Find(Ids[3]) && Document.Get() == Placed,
+                      TEXT("Esc puts the 3D view back to the layout"));
+                // decide: one edit, one undo
+                OpenArrangement();
+                Check(ArrangeMode == EArrangeMode::Select && ArrangeChoices.OfItem(Ids[1]) == EUseChoice::Never, TEXT("The mode and the choices of the layout are still there when the panel is opened again"));
+                RunArrangement();
+                if (WaitForArrangement(60) && ArrangeResult.IsValid() && !ArrangeResult->Plans.IsEmpty())
+                {
+                    const FArrangePlan Chosen = ArrangeResult->Plans[0];
+                    const FGuid ChosenAdded = Chosen.AddedItems.IsEmpty() ? FGuid() : Chosen.AddedItems[0].Id;
+                    PreviewArrangement(0);
+                    const bool bApplied = ApplyArrangement(0);
+                    const Yohaku::FScene Now = Document.Get();
+                    Check(bApplied && Document.UndoCount() == PlacedHistory + 1 && ArrangeStage == EArrangeStage::Closed &&
+                              Chosen.AddedItems.Num() > 0 && Now.Items.ContainsByPredicate([&](const FItem &I) { return I.Id == ChosenAdded; }) && !Now.Items.ContainsByPredicate([&](const FItem &I) { return I.Id == Ids[1]; }) &&
+                              Projection->Find(ChosenAdded) && !Projection->Find(Ids[1]),
+                          TEXT("Deciding applies the additions and removals as exactly one edit, and the 3D view shows them"));
+                    Undo();
+                    Check(Document.Get() == Placed && Document.UndoCount() == PlacedHistory && !Projection->Find(ChosenAdded) && Projection->Find(Ids[1]),
+                          TEXT("One undo returns the removed and the added pieces"));
+                }
+            }
+            // 必ず使う that cannot all be in the room: no plan, the name is shown
+            OpenArrangement();
+            ArrangeChoices = FUseChoices();
+            CycleArrangeItemChoice(Ids[2]); // the unlocked brown sofa: a living room holds one sofa and the locked one is it
+            Check(ArrangeChoices.OfItem(Ids[2]) == EUseChoice::Must, TEXT("A piece is marked 必ず使う"));
+            RunArrangement();
+            WaitForArrangement(60);
+            Check(ArrangeStage == EArrangeStage::Failed && ArrangeResult.IsValid() && !ArrangeResult->UnfitMust.IsEmpty() && ArrangeMessage.Contains(ArrangeResult->UnfitMust[0]),
+                  TEXT("Furniture that cannot all fit is named and no plan is made"));
+            CloseArrangement();
+            // back to the first mode: the plans of today's furniture are unchanged by the new mode
+            ArrangeChoices = FUseChoices();
+            ArrangeMode = EArrangeMode::Existing;
+            OpenArrangement();
+            RunArrangement();
+            Check(WaitForArrangement(60) && ArrangeResult.IsValid() && !ArrangeResult->bSelect && ArrangeResult->Plans.Num() > 0 && ArrangeResult->Plans[0].AddedItems.IsEmpty() && ArrangeResult->Plans[0].RemovedItemIds.IsEmpty(),
+                  TEXT("The mode of today's furniture neither adds nor takes out furniture"));
+            CloseArrangement();
+            IFileManager::Get().Delete(*ArrangeChoicesPath(), false, true, true);
+        }
+        ArrangeLibraryOverride.Reset();
+        ArrangeProfilesOverride.Reset();
+        ArrangeChoices = FUseChoices();
+        ArrangeMode = EArrangeMode::Existing;
+        bArrangeUseGiven = false;
+        Document = SavedForSelect;
+        ActiveRoomId = SavedSelectRoom;
         ClearSelection();
         Refresh();
     }

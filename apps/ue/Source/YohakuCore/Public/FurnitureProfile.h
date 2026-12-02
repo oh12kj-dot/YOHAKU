@@ -54,6 +54,8 @@ public:
     // Null unless the id exists and its versionHash equals VersionHash (a changed model has no profile until rebuilt).
     const FFurnitureProfile *Find(const FString &ModelId, const FString &VersionHash) const;
     int32 Num() const { return Profiles.Num(); }
+    // For tests that need information about models whose version hash is not a file digest (the built-in models). Replaces an entry of the same model.
+    void Add(const FFurnitureProfile &Profile) { Profiles.Add(Profile.ModelId, Profile); }
 
 private:
     TMap<FString, FFurnitureProfile> Profiles;

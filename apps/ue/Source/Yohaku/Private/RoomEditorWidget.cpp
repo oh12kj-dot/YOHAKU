@@ -643,21 +643,14 @@ class SArrangeDiagram : public SLeafWidget
                                          Opening.Kind == Yohaku::EOpeningKind::Door ? Color(TEXT("D9822B")) : Color(TEXT("5BA8E8")), true, 4.f);
         }
         // furniture; pieces standing on another piece are left out so the picture stays readable
-        for (const Yohaku::FItem &Original : Scene.Items)
-        {
-            if (Original.RoomId != Room->Id || Original.BaseHeight > 0) continue;
-            const Yohaku::FAsset *Asset = Scene.Asset(Original.AssetId);
-            if (!Asset) continue;
-            Yohaku::FItem Item = Original;
-            if (Plan)
-                if (const Yohaku::FItem *Moved = Plan->Poses.FindByPredicate([&](const Yohaku::FItem &P) { return P.Id == Original.Id; })) Item = *Moved;
+        const auto DrawPiece = [&](const Yohaku::FItem &Original, const Yohaku::FItem &Item, const Yohaku::FAsset &Asset, bool bAdded) {
             const FArrangeLook *Look = C->ArrangeLooks.Find(Original.Id);
             FLinearColor Fill = Look ? Look->Colour : FArrangeLook().Colour;
             if (Original.bPositionLocked) Fill = FMath::Lerp(Fill, FLinearColor(.5f, .52f, .56f, 1.f), .55f);
-            const TArray<FVector2D> Corners = Yohaku::Footprint(Item, *Asset);
+            const TArray<FVector2D> Corners = Yohaku::Footprint(Item, Asset);
             Quad(Corners, Fill, Layer + 5);
-            Outline(Corners, Original.bPositionLocked ? Ink : FLinearColor(.13f, .19f, .29f, .75f), Original.bPositionLocked ? 2.f : 1.f, Layer + 6);
-            if (Corners.Num() != 4) continue;
+            Outline(Corners, bAdded ? Accent : Original.bPositionLocked ? Ink : FLinearColor(.13f, .19f, .29f, .75f), bAdded ? 2.5f : Original.bPositionLocked ? 2.f : 1.f, Layer + 6);
+            if (Corners.Num() != 4) return;
             const FVector2D Centre = (Corners[0] + Corners[2]) / 2;
             const FVector2D Front = Yohaku::FurnitureFront(Item, Look ? Look->bFrontPositiveY : true);
             const double Depth = FVector2D::Distance(Corners[0], Corners[3]) / 2, HalfWidth = FVector2D::Distance(Corners[0], Corners[1]) / 2;
@@ -674,7 +667,35 @@ class SArrangeDiagram : public SLeafWidget
                 FSlateDrawElement::MakeLines(Elements, Layer + 7, Geometry.ToPaintGeometry(), D1, ESlateDrawEffect::None, FLinearColor(.13f, .19f, .29f, .85f), true, 1.5f);
                 FSlateDrawElement::MakeLines(Elements, Layer + 7, Geometry.ToPaintGeometry(), D2, ESlateDrawEffect::None, FLinearColor(.13f, .19f, .29f, .85f), true, 1.5f);
             }
+            if (bAdded)
+            {
+                // a plus sign in the middle: this piece comes from the library (ADR-044 section 13)
+                const float Arm = 5.f;
+                const FVector2f At = ToLocal(Centre);
+                TArray<FVector2f> H = {At - FVector2f(Arm, 0), At + FVector2f(Arm, 0)}, V = {At - FVector2f(0, Arm), At + FVector2f(0, Arm)};
+                FSlateDrawElement::MakeLines(Elements, Layer + 8, Geometry.ToPaintGeometry(), H, ESlateDrawEffect::None, Accent, true, 2.f);
+                FSlateDrawElement::MakeLines(Elements, Layer + 8, Geometry.ToPaintGeometry(), V, ESlateDrawEffect::None, Accent, true, 2.f);
+            }
+        };
+        for (const Yohaku::FItem &Original : Scene.Items)
+        {
+            if (Original.RoomId != Room->Id || Original.BaseHeight > 0) continue;
+            if (Plan && Plan->RemovedItemIds.Contains(Original.Id)) continue; // taken out by this plan
+            const Yohaku::FAsset *Asset = Scene.Asset(Original.AssetId);
+            if (!Asset) continue;
+            Yohaku::FItem Item = Original;
+            if (Plan)
+                if (const Yohaku::FItem *Moved = Plan->Poses.FindByPredicate([&](const Yohaku::FItem &P) { return P.Id == Original.Id; })) Item = *Moved;
+            DrawPiece(Original, Item, *Asset, false);
         }
+        if (Plan)
+            for (const Yohaku::FItem &Added : Plan->AddedItems)
+            {
+                if (Added.BaseHeight > 0) continue;
+                const Yohaku::FAsset *Asset = Plan->AddedAssets.FindByPredicate([&](const Yohaku::FAsset &A) { return A.Id == Added.AssetId; });
+                if (!Asset) Asset = Scene.Asset(Added.AssetId);
+                if (Asset) DrawPiece(Added, Added, *Asset, true);
+            }
         // ADR-044 section 12: the lights of the room as this plan leaves them, with their colour temperature; a light the plan adds has a ring
         {
             const Yohaku::FArrangePlan *LightPlan = Plan ? Plan : (C->ArrangeResult.IsValid() ? &C->ArrangeResult->Current : nullptr);
@@ -743,7 +764,10 @@ TSharedRef<SWidget> ArrangeCard(TWeakObjectPtr<ARoomController> C, int32 I)
                  [SNew(SVerticalBox) +
                   SVerticalBox::Slot().AutoHeight()
                       [SNew(SHorizontalBox) +
-                       SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[SNew(STextBlock).Font(Font(13, true)).ColorAndOpacity(Ink).Text(FText::FromString(FString::Printf(TEXT("案%d"), I + 1)))] +
+                       SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[SNew(STextBlock).Font(Font(13, true)).ColorAndOpacity(Ink).Text_Lambda([Plan, I]() {
+                           const auto *P = Plan();
+                           return FText::FromString(P && P->bSelect ? FString::Printf(TEXT("案%d・%s"), I + 1, *P->TypeName) : FString::Printf(TEXT("案%d"), I + 1));
+                       })] +
                        SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[SNew(STextBlock).Font(Font(13, true)).ColorAndOpacity(Accent).Text_Lambda([Plan]() { return FText::FromString(ScoreText(Plan())); })]] +
                   SVerticalBox::Slot().AutoHeight().Padding(0, 1, 0, 0)
                       [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Muted).Text_Lambda([C, Plan]() {
@@ -756,7 +780,18 @@ TSharedRef<SWidget> ArrangeCard(TWeakObjectPtr<ARoomController> C, int32 I)
                       [SNew(SVerticalBox) +
                        SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Ink).AutoWrapText(true).Text_Lambda([Plan]() { return FText::FromString(Plan() ? Plan()->Reason : FString()); })] +
                        SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
-                           [SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).AutoWrapText(true).Text_Lambda([Plan]() { return FText::FromString(Plan() ? Plan()->LightSummary : FString()); })]] +
+                           [SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).AutoWrapText(true).Text_Lambda([Plan]() { return FText::FromString(Plan() ? Plan()->LightSummary : FString()); })] +
+                       SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
+                           [SNew(STextBlock).Font(Font(9, true)).ColorAndOpacity(Accent).AutoWrapText(true)
+                                .Visibility_Lambda([Plan]() { return Plan() && Plan()->bSelect ? EVisibility::Visible : EVisibility::Collapsed; })
+                                .Text_Lambda([Plan]() {
+                                    const auto *P = Plan();
+                                    if (!P || !P->bSelect) return FText();
+                                    FString Out = FString::Printf(TEXT("＋ 加える %d点　－ 外す %d点"), P->AddedItems.Num(), P->Removed.Num());
+                                    for (int32 K = 0; K < P->AddedNames.Num() && K < 3; ++K) Out += TEXT("\n＋ ") + P->AddedNames[K];
+                                    if (P->AddedNames.Num() > 3) Out += FString::Printf(TEXT("\n　ほか%d点"), P->AddedNames.Num() - 3);
+                                    return FText::FromString(Out);
+                                })]] +
                   SVerticalBox::Slot().AutoHeight()
                       [SNew(SHorizontalBox) +
                        SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("内訳"), [C, I]() { if (C.IsValid()) C->ShowArrangeBreakdown(I); }, nullptr, TEXT("規則ごとの点数を見ます"))] +
@@ -819,7 +854,25 @@ TSharedRef<SWidget> ArrangeBreakdownView(TWeakObjectPtr<ARoomController> C)
                 SHorizontalBox::Slot().AutoWidth()[SmallButton(TEXT("案の一覧へ"), [C]() { if (C.IsValid()) C->ArrangeBreakdown = -2; })]] +
            SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 6)
                [Text(TEXT("点数は規則ごとの合計です。オフの規則は入りません。「設定」から規則を切り替えられます"), 10)] +
-           SVerticalBox::Slot().FillHeight(1)[SNew(SScrollBox) + SScrollBox::Slot().Padding(0, 0, 6, 0)[Rows]];
+           SVerticalBox::Slot().FillHeight(1)
+               [SNew(SScrollBox) +
+                SScrollBox::Slot().Padding(0, 0, 6, 0)
+                    [SNew(SVerticalBox) +
+                     SVerticalBox::Slot().AutoHeight()[Rows] +
+                     SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 2)
+                         [SNew(STextBlock).Font(Font(12, true)).ColorAndOpacity(Ink)
+                              .Visibility_Lambda([C]() { const auto *P = C.IsValid() ? ArrangePlanOf(C.Get(), C->ArrangeBreakdown) : nullptr; return P && P->bSelect && C->ArrangeBreakdown >= 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+                              .Text(FText::FromString(TEXT("外した家具と理由（ライブラリには残ります）")))] +
+                     SVerticalBox::Slot().AutoHeight()
+                         [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Ink).AutoWrapText(true)
+                              .Visibility_Lambda([C]() { const auto *P = C.IsValid() ? ArrangePlanOf(C.Get(), C->ArrangeBreakdown) : nullptr; return P && P->bSelect && C->ArrangeBreakdown >= 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+                              .Text_Lambda([C]() {
+                                  const auto *P = C.IsValid() ? ArrangePlanOf(C.Get(), C->ArrangeBreakdown) : nullptr;
+                                  FString Out;
+                                  if (P && P->bSelect)
+                                      for (const Yohaku::FRemovedItem &R : P->Removed) Out += (Out.IsEmpty() ? TEXT("") : TEXT("\n")) + FString(TEXT("－ ")) + R.Name + TEXT("　") + R.Reason;
+                                  return FText::FromString(Out.IsEmpty() ? FString(TEXT("外す家具はありません")) : Out);
+                              })]]];
 }
 
 TSharedRef<SWidget> ArrangePlansView(TWeakObjectPtr<ARoomController> C)
@@ -856,6 +909,17 @@ TSharedRef<SWidget> ArrangePlansView(TWeakObjectPtr<ARoomController> C)
                         return FText::FromString(Out);
                     })] +
            SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+               [SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Danger).AutoWrapText(true)
+                    .Visibility_Lambda([C]() { return C.IsValid() && C->ArrangeResult.IsValid() && !C->ArrangeResult->SlotNotes.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
+                    .Text_Lambda([C]() { return FText::FromString(C.IsValid() && C->ArrangeResult.IsValid() ? FString::Join(C->ArrangeResult->SlotNotes, TEXT("\n")) : FString()); })] +
+           SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+               [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Muted).AutoWrapText(true)
+                    .Visibility_Lambda([C]() { return C.IsValid() && C->ArrangeResult.IsValid() && C->ArrangeResult->bSelect ? EVisibility::Visible : EVisibility::Collapsed; })
+                    .Text_Lambda([C]() {
+                        if (!C.IsValid() || !C->ArrangeResult.IsValid()) return FText();
+                        return FText::FromString(TEXT("部屋の用途：") + Yohaku::RoomUseName(C->ArrangeResult->Use) + (C->ArrangeResult->bUseInferred ? TEXT("（家具から推定）") : TEXT("")));
+                    })] +
+           SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
                [SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Color(TEXT("D9822B"))).AutoWrapText(true)
                     .Visibility_Lambda([C]() { return C.IsValid() && C->bArrangeRulesChanged ? EVisibility::Visible : EVisibility::Collapsed; })
                     .Text(FText::FromString(TEXT("規則や設定を変えました。もう一度計算すると反映されます")))] +
@@ -870,10 +934,112 @@ TSharedRef<SWidget> ArrangePlansView(TWeakObjectPtr<ARoomController> C)
                 SHorizontalBox::Slot().AutoWidth()[SmallButton(TEXT("やめる"), [C]() { if (C.IsValid()) C->CloseArrangement(); }, nullptr, TEXT("3D表示を元に戻して閉じます（Esc）"))]];
 }
 
+// ADR-044 section 13: the furniture of the room and the library models, each with its "おまかせ / 必ず使う / 使わない" button. The rows are
+// rebuilt when the room, its furniture or the library changes.
+class SArrangeChoiceList : public SCompoundWidget
+{
+  public:
+    SLATE_BEGIN_ARGS(SArrangeChoiceList) {}
+    SLATE_ARGUMENT(TWeakObjectPtr<ARoomController>, Controller)
+    SLATE_END_ARGS()
+    void Construct(const FArguments &Args)
+    {
+        Controller = Args._Controller;
+        Rebuild();
+    }
+    virtual void Tick(const FGeometry &Geometry, const double Now, const float Delta) override
+    {
+        SCompoundWidget::Tick(Geometry, Now, Delta);
+        if (Signature() != Last) Rebuild();
+    }
+
+  private:
+    TWeakObjectPtr<ARoomController> Controller;
+    FString Last;
+    FString Signature() const
+    {
+        const auto C = Controller;
+        if (!C.IsValid()) return FString();
+        int32 Count = 0;
+        for (const Yohaku::FItem &I : C->Document.Get().Items) Count += I.RoomId == C->ArrangeRoomId && I.BaseHeight == 0;
+        return FString::Printf(TEXT("%s|%d|%d|%d|%d|%d"), *C->ArrangeRoomId.ToString(), Count, C->ModelLibrary.Num(), int32(C->ArrangeStage), int32(C->ArrangeMode),
+                               C->ArrangeLibraryOverride.IsSet() ? C->ArrangeLibraryOverride->Num() : -1);
+    }
+    static TSharedRef<SWidget> Row(const FString &Name, const FString &Sub, bool bLocked, TFunction<Yohaku::EUseChoice()> Get, TFunction<void()> Cycle)
+    {
+        return SNew(SHorizontalBox) +
+               SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center).Padding(0, 2, 6, 2)
+                   [SNew(SVerticalBox) +
+                    SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Ink).Text(FText::FromString(Name))] +
+                    SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).Text(FText::FromString(Sub))]] +
+               SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+                   [SNew(SBox).MinDesiredWidth(84)
+                        [SNew(SButton).ButtonStyle(&EditorButtonStyle()).IsFocusable(false).ContentPadding(FMargin(8, 3)).HAlign(HAlign_Center).IsEnabled(!bLocked)
+                             .ToolTipText(FText::FromString(bLocked ? TEXT("ロックした家具は、動かさず、外しません") : TEXT("押すたびに おまかせ → 必ず使う → 使わない と切り替わります")))
+                             .OnClicked_Lambda([Cycle]() { Cycle(); return FReply::Handled(); })
+                             [SNew(STextBlock).Font(Font(10, true))
+                                  .ColorAndOpacity_Lambda([Get, bLocked]() {
+                                      if (bLocked) return FSlateColor(Muted);
+                                      const Yohaku::EUseChoice V = Get();
+                                      return FSlateColor(V == Yohaku::EUseChoice::Must ? Confirm : V == Yohaku::EUseChoice::Never ? Danger : Ink);
+                                  })
+                                  .Text_Lambda([Get, bLocked]() {
+                                      if (bLocked) return FText::FromString(TEXT("ロック中"));
+                                      const Yohaku::EUseChoice V = Get();
+                                      return FText::FromString(V == Yohaku::EUseChoice::Must ? TEXT("必ず使う") : V == Yohaku::EUseChoice::Never ? TEXT("使わない") : TEXT("おまかせ"));
+                                  })]]];
+    }
+    void Rebuild()
+    {
+        const auto C = Controller;
+        Last = Signature();
+        auto List = SNew(SVerticalBox);
+        if (C.IsValid())
+        {
+            List->AddSlot().AutoHeight().Padding(0, 0, 0, 2)[SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Muted).Text(FText::FromString(TEXT("この部屋の家具")))];
+            const Yohaku::FScene &Scene = C->Document.Get();
+            int32 Rows = 0;
+            for (const Yohaku::FItem &Item : Scene.Items)
+            {
+                if (Item.RoomId != C->ArrangeRoomId || Item.BaseHeight > 0) continue;
+                const Yohaku::FAsset *Asset = Scene.Asset(Item.AssetId);
+                const FGuid Id = Item.Id;
+                ++Rows;
+                List->AddSlot().AutoHeight()[Row(Asset ? (Asset->Name.IsEmpty() ? Asset->Id : Asset->Name) : FString(TEXT("家具")), Item.bPositionLocked ? TEXT("ロックした家具（動かさず、外しません）") : TEXT(""),
+                                                  Item.bPositionLocked, [C, Id]() { return C.IsValid() ? C->ArrangeChoices.OfItem(Id) : Yohaku::EUseChoice::Auto; },
+                                                  [C, Id]() { if (C.IsValid()) C->CycleArrangeItemChoice(Id); })];
+            }
+            if (Rows == 0) List->AddSlot().AutoHeight()[Text(TEXT("家具がありません"), 10)];
+            List->AddSlot().AutoHeight().Padding(0, 8, 0, 2)[SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Muted).Text(FText::FromString(TEXT("ライブラリの家具（加えてよい家具）")))];
+            TArray<Yohaku::FAsset> Library = C->ArrangeLibraryModels();
+            Library.Sort([](const Yohaku::FAsset &A, const Yohaku::FAsset &B) { return A.Name == B.Name ? A.Id < B.Id : A.Name < B.Name; });
+            for (const Yohaku::FAsset &Asset : Library)
+            {
+                const FString Id = Asset.Id;
+                List->AddSlot().AutoHeight()[Row(Asset.Name.IsEmpty() ? Asset.Id : Asset.Name,
+                                                  FString::Printf(TEXT("%.0f × %.0f × %.0f cm"), Asset.Size.X / 10, Asset.Size.Y / 10, Asset.Size.Z / 10), false,
+                                                  [C, Id]() { return C.IsValid() ? C->ArrangeChoices.OfModel(Id) : Yohaku::EUseChoice::Auto; },
+                                                  [C, Id]() { if (C.IsValid()) C->CycleArrangeModelChoice(Id); })];
+            }
+            if (Library.IsEmpty()) List->AddSlot().AutoHeight()[Text(TEXT("ライブラリに家具がありません"), 10)];
+        }
+        ChildSlot[SNew(SBox).MaxDesiredHeight(220)[SNew(SScrollBox) + SScrollBox::Slot().Padding(0, 0, 8, 0)[List]]];
+    }
+};
+
 TSharedRef<SWidget> ArrangeSetupView(TWeakObjectPtr<ARoomController> C)
 {
+    // The choices scroll; the buttons stay at the bottom of the panel.
     return SNew(SVerticalBox) +
-           SVerticalBox::Slot().AutoHeight().Padding(0, 4)[Text(TEXT("今ある家具の位置と向きを変えた案を、3つ出します。ロックした家具は動かしません"), 11)] +
+           SVerticalBox::Slot().FillHeight(1)
+               [SNew(SScrollBox) + SScrollBox::Slot().Padding(0, 0, 6, 0)
+                [SNew(SVerticalBox) +
+           SVerticalBox::Slot().AutoHeight().Padding(0, 4)
+               [SNew(STextBlock).Font(Font(11)).ColorAndOpacity(Muted).AutoWrapText(true).Text_Lambda([C]() {
+                   return FText::FromString(C.IsValid() && C->ArrangeMode == EArrangeMode::Select
+                                                ? TEXT("部屋の用途に合わせて、何を置くか（何を置かないか）も選んだ案を3つ出します。ロックした家具は動かさず、外しません。外した家具はライブラリに残ります")
+                                                : TEXT("今ある家具の位置と向きを変えた案を、3つ出します。ロックした家具は動かしません"));
+               })] +
            SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 2)[Text(TEXT("部屋"), 10)] +
            SVerticalBox::Slot().AutoHeight()
                [Menu([C]() { return C.IsValid() ? RoomLabel(C->Document.Get(), C->ArrangeRoomId) : FString(); },
@@ -893,10 +1059,30 @@ TSharedRef<SWidget> ArrangeSetupView(TWeakObjectPtr<ARoomController> C)
            SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 2)[Text(TEXT("モード"), 10)] +
            SVerticalBox::Slot().AutoHeight()
                [SNew(SHorizontalBox) +
-                SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SubTab(TEXT("今ある家具"), []() { return true; }, []() {})] +
-                SHorizontalBox::Slot().AutoWidth()[SNew(SButton).ButtonStyle(&EditorButtonStyle()).IsFocusable(false).IsEnabled(false).ContentPadding(FMargin(14, 6))
-                    .ToolTipText(FText::FromString(TEXT("家具を足したり減らしたりする案は、準備中です")))
-                    [SNew(STextBlock).Font(YohakuUI::Font(11, true)).ColorAndOpacity(Muted).Text(FText::FromString(TEXT("家具も選ぶ（準備中）")))]]] +
+                SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SubTab(TEXT("今ある家具"), [C]() { return C.IsValid() && C->ArrangeMode == EArrangeMode::Existing; },
+                                                                              [C]() { if (C.IsValid()) C->SetArrangeMode(EArrangeMode::Existing); })] +
+                SHorizontalBox::Slot().AutoWidth()[SubTab(TEXT("家具も選ぶ"), [C]() { return C.IsValid() && C->ArrangeMode == EArrangeMode::Select; },
+                                                           [C]() { if (C.IsValid()) C->SetArrangeMode(EArrangeMode::Select); })]] +
+           SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)
+               [SNew(SVerticalBox)
+                    .Visibility_Lambda([C]() { return C.IsValid() && C->ArrangeMode == EArrangeMode::Select ? EVisibility::Visible : EVisibility::Collapsed; }) +
+                SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 2)[Text(TEXT("部屋の用途"), 10)] +
+                SVerticalBox::Slot().AutoHeight()
+                    [SNew(SWrapBox).UseAllottedSize(true).InnerSlotPadding(FVector2D(6, 4)) +
+                     SWrapBox::Slot()[SubTab(TEXT("おまかせ"), [C]() { return C.IsValid() && !C->bArrangeUseGiven; }, [C]() { if (C.IsValid()) C->SetArrangeUse(false, C->ArrangeUse); })] +
+                     SWrapBox::Slot()[SubTab(TEXT("リビング"), [C]() { return C.IsValid() && C->bArrangeUseGiven && C->ArrangeUse == Yohaku::ERoomUse::Living; }, [C]() { if (C.IsValid()) C->SetArrangeUse(true, Yohaku::ERoomUse::Living); })] +
+                     SWrapBox::Slot()[SubTab(TEXT("寝室"), [C]() { return C.IsValid() && C->bArrangeUseGiven && C->ArrangeUse == Yohaku::ERoomUse::Bedroom; }, [C]() { if (C.IsValid()) C->SetArrangeUse(true, Yohaku::ERoomUse::Bedroom); })] +
+                     SWrapBox::Slot()[SubTab(TEXT("仕事部屋"), [C]() { return C.IsValid() && C->bArrangeUseGiven && C->ArrangeUse == Yohaku::ERoomUse::Work; }, [C]() { if (C.IsValid()) C->SetArrangeUse(true, Yohaku::ERoomUse::Work); })] +
+                     SWrapBox::Slot()[SubTab(TEXT("リビングダイニング"), [C]() { return C.IsValid() && C->bArrangeUseGiven && C->ArrangeUse == Yohaku::ERoomUse::LivingDining; }, [C]() { if (C.IsValid()) C->SetArrangeUse(true, Yohaku::ERoomUse::LivingDining); })] +
+                     SWrapBox::Slot()[SubTab(TEXT("ダイニング"), [C]() { return C.IsValid() && C->bArrangeUseGiven && C->ArrangeUse == Yohaku::ERoomUse::Dining; }, [C]() { if (C.IsValid()) C->SetArrangeUse(true, Yohaku::ERoomUse::Dining); })]] +
+                SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+                    [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Muted).AutoWrapText(true).Text_Lambda([C]() {
+                        if (!C.IsValid()) return FText();
+                        return FText::FromString(C->bArrangeUseGiven ? TEXT("「") + Yohaku::RoomUseName(C->ArrangeUse) + TEXT("」として考えます")
+                                                                     : TEXT("部屋の家具から「") + Yohaku::RoomUseName(C->ArrangeInferredUse) + TEXT("」と推定しています"));
+                    })] +
+                SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 2)[Text(TEXT("使う・使わない（家具ごと）"), 10)] +
+                SVerticalBox::Slot().AutoHeight()[SNew(SArrangeChoiceList).Controller(C)]] +
            SVerticalBox::Slot().AutoHeight().Padding(0, 12, 0, 0)
                [Check(TEXT("照明も提案する"), [C]() { return C.IsValid() && C->bArrangeLights; }, [C](bool V) { if (C.IsValid()) C->SetArrangeLights(V); })] +
            SVerticalBox::Slot().AutoHeight().Padding(28, 0, 0, 0)
@@ -904,8 +1090,8 @@ TSharedRef<SWidget> ArrangeSetupView(TWeakObjectPtr<ARoomController> C)
            SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)
                [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Danger).AutoWrapText(true)
                     .Visibility_Lambda([C]() { return C.IsValid() && !C->ArrangeSettingsError.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
-                    .Text(FText::FromString(TEXT("規則の設定ファイルを読めなかったので、初期設定を使います")))] +
-           SVerticalBox::Slot().AutoHeight().Padding(0, 14, 0, 0)
+                    .Text(FText::FromString(TEXT("規則の設定ファイルを読めなかったので、初期設定を使います")))]]] +
+           SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 0)
                [SNew(SHorizontalBox) +
                 SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("規則の設定"), [C]() { if (C.IsValid()) C->OpenArrangeRules(FString()); })] +
                 SHorizontalBox::Slot().FillWidth(1)[SNew(SButton).ButtonStyle(&PrimaryButtonStyle()).IsFocusable(false).ContentPadding(FMargin(14, 8)).HAlign(HAlign_Center)
@@ -938,6 +1124,7 @@ TSharedRef<SWidget> ArrangePanel(TWeakObjectPtr<ARoomController> C)
                     SVerticalBox::Slot().AutoHeight().Padding(0, 6)
                         [SNew(SHorizontalBox) +
                          SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("もう一度計算"), [C]() { if (C.IsValid()) C->RunArrangement(); }, &PrimaryButtonStyle())] +
+                         SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("設定に戻る"), [C]() { if (C.IsValid()) C->ChooseArrangeRoom(C->ArrangeRoomId); }, nullptr, TEXT("部屋・モード・使う／使わないの指定を変えます"))] +
                          SHorizontalBox::Slot().AutoWidth()[SmallButton(TEXT("やめる"), [C]() { if (C.IsValid()) C->CloseArrangement(); })]]];
     return SNew(SBorder).BorderImage(CardBrush()).BorderBackgroundColor(FLinearColor(1, 1, 1, .97f)).Padding(FMargin(16, 12, 12, 14))
         [SNew(SVerticalBox) +
@@ -969,7 +1156,7 @@ TSharedRef<SWidget> ArrangeRulesPanel(TWeakObjectPtr<ARoomController> C, TShared
              SVerticalBox::Slot().AutoHeight().Padding(28, 2, 0, 0)[SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Muted).AutoWrapText(true).Text(FText::FromString(Info.Description))] +
              SVerticalBox::Slot().AutoHeight().Padding(28, 2, 0, 0)
                  [SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Color(TEXT("D9822B"))).Visibility(Info.bUsedInStage2 ? EVisibility::Collapsed : EVisibility::Visible)
-                      .Text(FText::FromString(TEXT("この段階では使いません")))]];
+                      .Text(FText::FromString(Yohaku::ArrangementRuleUsedInSelect(Key) ? TEXT("「家具も選ぶ」モードで使います") : TEXT("この段階では使いません")))]];
         OutRows.Add(Key, Row);
         List->AddSlot().AutoHeight().Padding(0, 2)[Row];
     }

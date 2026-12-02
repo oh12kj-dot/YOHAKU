@@ -599,8 +599,26 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
     case EEditType::ArrangeFurniture: {
         // One edit for a whole recommended arrangement (ADR-044 section 11, 2-1). Position, facing and room change; the
         // height an item stands at does not (a stacked item moves together with its base, so its support is kept).
-        if (E.FurniturePoses.IsEmpty() || E.FurniturePoses.Num() > After.Items.Num())
+        if ((E.FurniturePoses.IsEmpty() && E.AddedItems.IsEmpty() && E.RemovedItems.IsEmpty()) || E.FurniturePoses.Num() > After.Items.Num())
             return Fail(TEXT("配置する家具を1点以上指定してください"));
+        // Section 13: take out, then bring in. A removal must name a piece of the layout that is not locked.
+        {
+            TSet<FGuid> Gone;
+            for (const FGuid &Id : E.RemovedItems)
+            {
+                const FItem *Old = After.Items.FindByPredicate([&](const FItem &I) { return I.Id == Id; });
+                if (!Old || Gone.Contains(Id)) return Fail(TEXT("外す家具が見つかりません"));
+                if (Old->bPositionLocked) return Fail(TEXT("ロックした家具は外せません"));
+                Gone.Add(Id);
+            }
+            After.Items.RemoveAll([&](const FItem &I) { return Gone.Contains(I.Id); });
+            for (const FAsset &Asset : E.AddedAssets)
+            {
+                const FAsset *Have = After.Asset(Asset.Id);
+                if (Have && Have->ManifestHash != Asset.ManifestHash) return Fail(TEXT("同じ家具の別の版が登録されています"));
+                if (!Have) After.Assets.Add(Asset);
+            }
+        }
         TSet<FGuid> Seen;
         for (const FItem &Pose : E.FurniturePoses)
         {
@@ -622,6 +640,26 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             Seen.Add(Pose.Id);
             *Item = Moved;
         }
+        for (const FItem &New : E.AddedItems)
+        {
+            const FRoom *Room = After.Room(New.RoomId);
+            const FAsset *Asset = After.Asset(New.AssetId);
+            if (!Room || !Asset || !New.Id.IsValid() || Seen.Contains(New.Id) || After.Items.ContainsByPredicate([&](const FItem &I) { return I.Id == New.Id; }))
+                return Fail(TEXT("加える家具または部屋が見つかりません"));
+            if (!FMath::IsFinite(New.X) || !FMath::IsFinite(New.Z) || !FMath::IsFinite(New.Yaw) || New.bPositionLocked)
+                return Fail(TEXT("配置の値が不正です"));
+            FItem Placed = New;
+            Placed.X = Normalize(New.X);
+            Placed.Z = Normalize(New.Z);
+            Placed.Yaw = Angle(New.Yaw);
+            if (!ContainsFootprint(*Room, Footprint(Placed, *Asset)))
+                return Fail(TEXT("加える家具が部屋に収まる位置を選んでください"));
+            Seen.Add(New.Id);
+            After.Items.Add(Placed);
+        }
+        for (const FItem &New : E.AddedItems) // what stands on something has to stand on something (after every piece is in place)
+            if (New.BaseHeight > 0 && !After.Items.ContainsByPredicate([&](const FItem &Under) { return FurnitureSupports(After, Under, New, *After.Asset(New.AssetId)); }))
+                return Fail(TEXT("加える家具を載せる台がありません"));
         // Section 12: lights. An existing light may only change position, colour temperature and pendant length; at most one
         // new (non-switch) light may be added. Ranges and the room are checked by Validate() below.
         int32 Added = 0;

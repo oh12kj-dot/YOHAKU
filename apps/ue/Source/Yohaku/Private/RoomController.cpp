@@ -245,7 +245,10 @@ void ARoomController::BeginPlay()
     }
     FString ArrangeShotDir;
     if (FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeShot="), ArrangeShotDir) && !Document.Get().Rooms.IsEmpty())
-        RunArrangementShot(ArrangeShotDir);
+    {
+        if (FParse::Param(FCommandLine::Get(), TEXT("YohakuArrangeSelect"))) RunArrangementSelectShot(ArrangeShotDir); // section 13: "家具も選ぶ"
+        else RunArrangementShot(ArrangeShotDir);
+    }
     FString FixtureShotDir;
     if (FParse::Value(FCommandLine::Get(), TEXT("YohakuFixtureShot="), FixtureShotDir))
     {
@@ -821,23 +824,36 @@ bool ARoomController::Execute(const Yohaku::FEdit &E)
                                       E.Type == Yohaku::EEditType::Variant)
                                        ? Document.Get().Asset(E.Item.AssetId)
                                        : nullptr;
+    const auto VerifyAsset = [&](const Yohaku::FAsset &Wanted, Yohaku::FAsset &Verified) {
+        return Wanted.Id.StartsWith(TEXT("text-v2-"))
+                   ? Yohaku::FTextModels::Resolve(Wanted.Id, Wanted.ManifestHash, Verified, Error)
+                   : Wanted.Id.StartsWith(TEXT("text-"))
+                   ? Yohaku::ResolveTextFurniture(Wanted.Id, Wanted.ManifestHash, Verified, Error)
+                   : Wanted.bGeneratedStudy
+                   ? Yohaku::FLocalModels::Resolve(Wanted.Id, Wanted.ManifestHash, Verified, Error)
+                   : Projection->ResolveBuiltin(Wanted.Id, Wanted.ManifestHash, Verified, Error);
+    };
     if (Needed)
     {
         Yohaku::FAsset Verified;
-        const bool Valid = Needed->Id.StartsWith(TEXT("text-v2-"))
-                               ? Yohaku::FTextModels::Resolve(Needed->Id, Needed->ManifestHash, Verified, Error)
-                               : Needed->Id.StartsWith(TEXT("text-"))
-                               ? Yohaku::ResolveTextFurniture(Needed->Id, Needed->ManifestHash, Verified, Error)
-                               : Needed->bGeneratedStudy
-                               ? Yohaku::FLocalModels::Resolve(Needed->Id, Needed->ManifestHash, Verified, Error)
-                               : Projection->ResolveBuiltin(Needed->Id, Needed->ManifestHash, Verified, Error);
-        if (!Valid)
+        if (!VerifyAsset(*Needed, Verified))
         {
             Notice = Error;
             return false;
         }
         if (Attaching)
             Effective.Asset = MoveTemp(Verified);
+    }
+    // ADR-044 section 13: the library models that a recommended arrangement brings into the layout are checked the same way
+    for (Yohaku::FAsset &Wanted : Effective.AddedAssets)
+    {
+        Yohaku::FAsset Verified;
+        if (E.Type != Yohaku::EEditType::ArrangeFurniture || !VerifyAsset(Wanted, Verified))
+        {
+            Notice = Error.IsEmpty() ? FString(TEXT("加える家具を確認できません")) : Error;
+            return false;
+        }
+        Wanted = MoveTemp(Verified);
     }
     if (!Document.Commit(Effective, Error))
     {

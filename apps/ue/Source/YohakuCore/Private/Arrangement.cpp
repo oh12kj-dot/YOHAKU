@@ -172,6 +172,7 @@ bool IsSeat(EFurnitureCategory C) { return C == EFurnitureCategory::Sofa || C ==
 bool IsLightingRule(const FString &Key) { return Key == TEXT("pendant_over_table") || Key == TEXT("light_colour_temp") || Key == TEXT("light_wall_wash"); }
 bool IsStorage(EFurnitureCategory C) { return C == EFurnitureCategory::Cabinet || C == EFurnitureCategory::Wardrobe || C == EFurnitureCategory::TvBoard; }
 bool IsWalkTarget(EFurnitureCategory C) { return IsSeat(C) || C == EFurnitureCategory::Bed || C == EFurnitureCategory::Desk; }
+FString ReasonFrom(const FArrangePlan &Plan);
 
 // ---------------------------------------------------------------- 2. the model
 struct FPose
@@ -232,7 +233,8 @@ class FPlanner
 {
   public:
     FPlanner(const FScene &S, const FRoom &R, const FFurnitureProfiles *P, const FArrangementSettings &St) : Scene(S), Room(R), Profiles(P), Settings(St) {}
-    bool Init(FString &Why);
+    bool Init(FString &Why, bool bAllowNoMovable = false);
+    void Describe(TArray<FArrangeGroupInfo> &Out) const;
     FArrangeResult Run(const FArrangeOptions &O);
 
   private:
@@ -353,7 +355,7 @@ FMember FPlanner::MakeMember(int32 ItemIndex, FString *NoteOut) const
     return M;
 }
 
-bool FPlanner::Init(FString &Why)
+bool FPlanner::Init(FString &Why, bool bAllowNoMovable)
 {
     // --- room outline
     const int32 N = Room.Polygon.Num();
@@ -509,7 +511,7 @@ bool FPlanner::Init(FString &Why)
         if (Groups[G].bMovable) MovableGroups.Add(G);
         else FixedCount += Groups[G].M.Num();
     }
-    if (MovableGroups.IsEmpty())
+    if (MovableGroups.IsEmpty() && !bAllowNoMovable)
     {
         Why = TEXT("動かせる家具がありません");
         return false;
@@ -615,6 +617,17 @@ bool FPlanner::Init(FString &Why)
     return true;
 }
 
+void FPlanner::Describe(TArray<FArrangeGroupInfo> &Out) const
+{
+    for (const FGroup &G : Groups)
+    {
+        FArrangeGroupInfo Info;
+        Info.bMovable = G.bMovable;
+        for (const FMember &M : G.M) Info.MemberIds.Add(Scene.Items[M.ItemIndex].Id);
+        Info.BaseId = Info.MemberIds[0];
+        Out.Add(Info);
+    }
+}
 void FPlanner::Place(const FGroup &G, const FPose &P, int32 GroupIndex, TArray<FW> &Out) const
 {
     const FMember &Base = G.M[0];
@@ -1418,7 +1431,8 @@ void FPlanner::MakePoses(const TArray<FPose> &Poses, FArrangePlan &Plan) const
 }
 
 // The one-sentence reason: the two rules that earned the most points, each with a fixed phrase.
-FString FPlanner::ReasonOf(const FArrangePlan &Plan) const
+FString FPlanner::ReasonOf(const FArrangePlan &Plan) const { return ReasonFrom(Plan); }
+FString ReasonFrom(const FArrangePlan &Plan)
 {
     struct FPhrase { const TCHAR *Key, *Text; };
     static const FPhrase Phrases[] = {
@@ -1439,6 +1453,17 @@ FString FPlanner::ReasonOf(const FArrangePlan &Plan) const
         {TEXT("pendant_over_table"), TEXT("ペンダントがテーブルの真上にあります")},
         {TEXT("light_colour_temp"), TEXT("照明の色温度が使い方に合っています")},
         {TEXT("light_wall_wash"), TEXT("壁を照らす光があります")},
+        {TEXT("hue_harmony"), TEXT("家具の色相がそろい、明るさに差があります")},
+        {TEXT("one_off"), TEXT("主役の1点だけ色を外しています")},
+        {TEXT("colour_ratio"), TEXT("色の割合が60:30:10に近いです")},
+        {TEXT("wood_tones"), TEXT("木の色が2〜3種類に収まっています")},
+        {TEXT("colour_material_limits"), TEXT("色と素材の数が多すぎません")},
+        {TEXT("floor_third"), TEXT("家具が床の1/3以内に収まっています")},
+        {TEXT("legs_preferred"), TEXT("脚のある家具が多く、床が見えます")},
+        {TEXT("height_align"), TEXT("家具の高さがそろっています")},
+        {TEXT("height_variety"), TEXT("家具の高さに変化があります")},
+        {TEXT("round_furniture"), TEXT("丸い家具が1つあります")},
+        {TEXT("plants"), TEXT("観葉植物があります")},
     };
     TArray<const FRuleScore *> Top;
     for (const FRuleScore &S : Plan.Breakdown)
@@ -2010,6 +2035,7 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
     }
 
     const int32 N = MovableGroups.Num();
+    const int32 MaxPlans = FMath::Clamp(Opt.Plans, 1, 3);
     const int32 MinRounds = Opt.Restarts > 0 ? Opt.Restarts : 6;
     const int32 MaxRounds = MinRounds + 10;
     const int32 Iterations = Opt.Iterations > 0 ? Opt.Iterations : FMath::Clamp(1100 * N, 2500, 14000);
@@ -2073,7 +2099,7 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
     auto TakeFromPool = [&]() {
         PoolSeen += Pool.Num();
         Pool.Sort([](const FCandidate &A, const FCandidate &B) { return A.Soft > B.Soft; });
-        for (int32 I = 0; I < Pool.Num() && Taken.Num() < 3; ++I)
+        for (int32 I = 0; I < Pool.Num() && Taken.Num() < MaxPlans; ++I)
         {
             bool bFar = true;
             for (const TArray<FPose> &T : Taken) bFar &= PlanDistance(Pool[I].Poses, T) >= PlanDistanceMm;
@@ -2101,7 +2127,7 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
         if (Round >= MinRounds - 1)
         {
             TakeFromPool();
-            if (Taken.Num() >= 3) break;
+            if (Taken.Num() >= MaxPlans) break;
         }
     }
     for (const TArray<FPose> &P : Taken)
@@ -2116,7 +2142,7 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
     Result.Plans.Sort([](const FArrangePlan &A, const FArrangePlan &B) { return A.Total > B.Total; });
     Result.bOk = true;
     if (Result.Plans.IsEmpty()) Result.Message = TEXT("必ず守る条件を満たす配置が見つかりませんでした");
-    else if (Result.Plans.Num() < 3) Result.Message = TEXT("互いに違う案が3つ見つかりませんでした");
+    else if (Result.Plans.Num() < MaxPlans) Result.Message = TEXT("互いに違う案が3つ見つかりませんでした");
     Result.Evaluations = Evaluations;
     FString Least;
     if (Result.Plans.IsEmpty() && !LeastPoses.IsEmpty())
@@ -2150,10 +2176,27 @@ FArrangeResult ArrangeRoom(const FScene &Scene, const FGuid &RoomId, const FFurn
     return Planner.Run(Options);
 }
 
+FString ArrangementReason(const FArrangePlan &Plan) { return ReasonFrom(Plan); }
+
+bool InspectArrangeGroups(const FScene &Scene, const FGuid &RoomId, const FFurnitureProfiles *Profiles, const FArrangementSettings &Settings,
+                          TArray<FArrangeGroupInfo> &Out, FString &Why)
+{
+    Out.Reset();
+    const FRoom *Room = Scene.Room(RoomId);
+    if (!Room) { Why = TEXT("部屋が見つかりません"); return false; }
+    FPlanner Planner(Scene, *Room, Profiles, Settings);
+    if (!Planner.Init(Why, true)) return false;
+    Planner.Describe(Out);
+    return true;
+}
+
 FEdit ArrangementEdit(const FArrangePlan &Plan)
 {
     FEdit E;
     E.Type = EEditType::ArrangeFurniture;
+    E.AddedItems = Plan.AddedItems;
+    E.AddedAssets = Plan.AddedAssets;
+    E.RemovedItems = Plan.RemovedItemIds;
     E.FurniturePoses = Plan.Poses;
     E.LightPoses = Plan.ChangedLights;
     E.LightPoses.Append(Plan.AddedLights);

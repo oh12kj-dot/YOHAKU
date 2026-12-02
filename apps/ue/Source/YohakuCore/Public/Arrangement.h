@@ -21,6 +21,26 @@ struct FRuleScore
     ERuleState State = ERuleState::Off;
     double Points = 0; // 0 unless Scored; the Points of all rules add up to the plan's Total
 };
+// ADR-044 section 13 ("家具も選ぶ"): the use of a room, the user's choice per piece of furniture / per model, and the three kinds of set.
+enum class EUseChoice : uint8 { Auto, Must, Never }; // おまかせ, 必ず使う, 使わない
+enum class ERoomUse : uint8 { Living, Bedroom, Work, Dining, LivingDining }; // LivingDining: リビングダイニング (the slots of both, the shared storage slot once)
+enum class ESetType : uint8 { None, Align, OneOff, Mix }; // 型なし, 揃える, 1点外し, ミックス
+YOHAKUCORE_API FString RoomUseName(ERoomUse Use);
+YOHAKUCORE_API FString SetTypeName(ESetType Type);
+struct FUseChoices
+{
+    TMap<FGuid, EUseChoice> Items;    // furniture of the layout (by item id)
+    TMap<FString, EUseChoice> Models; // library models (by asset id)
+    EUseChoice OfItem(const FGuid &Id) const { const EUseChoice *C = Items.Find(Id); return C ? *C : EUseChoice::Auto; }
+    EUseChoice OfModel(const FString &Id) const { const EUseChoice *C = Models.Find(Id); return C ? *C : EUseChoice::Auto; }
+};
+struct FRemovedItem
+{
+    FGuid ItemId;
+    FString Name;
+    FString Reason; // one of the reasons of section 13: 枠を超える / 役割が重なる / 色が合わない / 床の1/3を超える / 通路や窓をふさぐ / 載っている台を外す
+};
+
 struct FArrangePlan
 {
     // Every moved item (the unlocked furniture and the items stacked on it) with its new X, Z, Yaw. RoomId is the room's.
@@ -36,6 +56,16 @@ struct FArrangePlan
     // The room's lights as the plan leaves them (for the picture of the plan and for the breakdown of the lighting rules).
     TArray<FLight> RoomLights;
     FString LightSummary; // e.g. "照明: ペンダントをテーブルの真上へ、色温度を2灯変更"; empty when nothing changes
+    // ADR-044 section 13 ("家具も選ぶ" mode; empty in the other mode): furniture the plan adds from the library (with its place), the assets of
+    // those that the layout does not hold yet, and the furniture it takes out of the room (it stays in the library).
+    TArray<FItem> AddedItems;
+    TArray<FString> AddedNames; // parallel to AddedItems
+    TArray<FAsset> AddedAssets;
+    TArray<FGuid> RemovedItemIds;
+    TArray<FRemovedItem> Removed; // the removed pieces that were chosen (not the ones that go with a removed base), with the reason
+    ESetType Type = ESetType::None;
+    FString TypeName;
+    bool bSelect = false;
 };
 struct FArrangeOptions
 {
@@ -45,6 +75,7 @@ struct FArrangeOptions
     // Section 12 ("照明も提案する"): also propose the lights of the room (colour temperature by use, the pendant over the dining table,
     // a light that washes a wall) and score the three lighting rules. false: furniture only, exactly the result of stage 2.
     bool bLights = false;
+    int32 Plans = 3; // how many different plans to look for (section 13 asks for one per candidate set)
 };
 struct FArrangeResult
 {
@@ -58,6 +89,12 @@ struct FArrangeResult
     TArray<FString> Notes;
     int32 Evaluations = 0;
     FString Diagnostics; // for logs and tests: how many valid candidates were found and why candidates were refused
+    // Section 13: set in the "家具も選ぶ" mode.
+    bool bSelect = false;
+    ERoomUse Use = ERoomUse::Living;
+    bool bUseInferred = false;       // the use was guessed from the furniture
+    TArray<FString> UnfitMust;       // names of "必ず使う" furniture that cannot all fit: no plan is made
+    TArray<FString> SlotNotes;       // e.g. "ベッドの候補がありません"
 };
 
 // Direction (unit, in scene X/Z) the front of an item faces: the item's local +Y (photo models) or -Y (text models) mapped through Yaw
@@ -69,6 +106,32 @@ YOHAKUCORE_API FArrangeResult ArrangeRoom(const FScene &Scene, const FGuid &Room
 YOHAKUCORE_API FEdit ArrangementEdit(const FArrangePlan &Plan);
 // The scene with the plan's light changes (not the furniture poses) applied: what the 3D preview shows for the lights.
 YOHAKUCORE_API void ApplyArrangementLights(FScene &Scene, const FArrangePlan &Plan);
+// Section 13. The unlocked furniture of a room as the planner sees it: each base piece with what stands on it.
+struct FArrangeGroupInfo
+{
+    FGuid BaseId;
+    TArray<FGuid> MemberIds; // BaseId first, then the pieces standing on it
+    bool bMovable = false;   // false: locked (or not known to be supported) and kept as it is
+};
+YOHAKUCORE_API bool InspectArrangeGroups(const FScene &Scene, const FGuid &RoomId, const FFurnitureProfiles *Profiles, const FArrangementSettings &Settings,
+                                         TArray<FArrangeGroupInfo> &Out, FString &Why);
+// The one-sentence reason made from the top rows of a breakdown (shared by both modes).
+YOHAKUCORE_API FString ArrangementReason(const FArrangePlan &Plan);
+// Section 13: what the room is for. Guessed from its furniture: a bed -> Bedroom, a desk and nothing to relax on -> Work, a dining table and no sofa -> Dining, a sofa or armchair together with a dining table -> LivingDining, else Living.
+YOHAKUCORE_API ERoomUse InferRoomUse(const FScene &Scene, const FGuid &RoomId, const FFurnitureProfiles *Profiles);
+struct FSelectOptions
+{
+    FArrangeOptions Arrange;
+    bool bUseGiven = false; // false: the use is guessed (InferRoomUse)
+    ERoomUse Use = ERoomUse::Living;
+    FUseChoices Choices;
+    TArray<FAsset> Library; // the models that may be added (all of the library the layout may use)
+    double TimeBudgetSeconds = 9.0; // the whole calculation is kept inside this (section 13: 10 seconds)
+};
+// ADR-044 section 13: the "家具も選ぶ" mode. Chooses what the room holds (keeping locked furniture and the ones marked 必ず使う, never using the ones
+// marked 使わない), arranges each candidate set with ArrangeRoom, and returns up to three plans (one per type 揃える / 1点外し / ミックス where one fits).
+YOHAKUCORE_API FArrangeResult SelectAndArrange(const FScene &Scene, const FGuid &RoomId, const FFurnitureProfiles *Profiles, const FArrangementSettings &Settings,
+                                               const FSelectOptions &Options);
 // The wall-washing light of section 12 is "within 600mm of a wall": distance from a point of the room to the nearest wall face (mm).
 constexpr double ArrangeWallLightReachMm = 600.0;
 } // namespace Yohaku
