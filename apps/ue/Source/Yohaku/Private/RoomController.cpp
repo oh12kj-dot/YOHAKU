@@ -1,4 +1,5 @@
 ﻿#include "RoomController.h"
+#include "SettingsConfig.h"
 #include "UnrealClient.h"
 #include "UObject/UObjectIterator.h"
 #include "Engine/Light.h"
@@ -56,21 +57,17 @@ void ARoomController::BeginPlay()
         double Saved = 0, Min = 0, Max = 0;
         DoorWidthRange(Type, Min, Max);
         const FString Key = Type == Yohaku::EDoorType::Hinged ? FString(TEXT("WidthMm")) : TEXT("WidthMm_") + Yohaku::DoorTypeKey(Type);
-        if (GConfig && GConfig->GetDouble(TEXT("Yohaku.Door"), *Key, Saved, GGameUserSettingsIni) && FMath::IsFinite(Saved) &&
-            Saved >= Min && Saved <= Max) DoorWidths[uint8(Type)] = Saved;
+        if (YohakuSettings::SavedRangedDouble(TEXT("Yohaku.Door"), *Key, Saved, Min, Max)) DoorWidths[uint8(Type)] = Saved;
     }
     DoorWidth = DoorWidths[0];
     double SavedEntrance = 0;
-    if (GConfig && GConfig->GetDouble(TEXT("Yohaku.Door"), TEXT("EntranceHeightMm"), SavedEntrance, GGameUserSettingsIni) &&
-        FMath::IsFinite(SavedEntrance) && SavedEntrance >= 2000 && SavedEntrance <= 2400) EntranceHeight = SavedEntrance;
+    if (YohakuSettings::SavedRangedDouble(TEXT("Yohaku.Door"), TEXT("EntranceHeightMm"), SavedEntrance, 2000, 2400)) EntranceHeight = SavedEntrance;
     double SavedHeight = 170;
-    if (GConfig && GConfig->GetDouble(TEXT("Yohaku.Walk"), TEXT("HeightCm"), SavedHeight, GGameUserSettingsIni) &&
-        FMath::IsFinite(SavedHeight) && SavedHeight >= 80 && SavedHeight <= 220) PersonHeightCm = SavedHeight;
+    if (YohakuSettings::SavedRangedDouble(TEXT("Yohaku.Walk"), TEXT("HeightCm"), SavedHeight, 80, 220)) PersonHeightCm = SavedHeight;
     double SavedSensitivity = .15;
     if (GConfig)
     {
-        if (GConfig->GetDouble(TEXT("Yohaku.Walk"), TEXT("MouseSensitivity"), SavedSensitivity, GGameUserSettingsIni) &&
-            FMath::IsFinite(SavedSensitivity) && SavedSensitivity >= .01 && SavedSensitivity <= 2) MouseSensitivity = SavedSensitivity;
+        if (YohakuSettings::SavedRangedDouble(TEXT("Yohaku.Walk"), TEXT("MouseSensitivity"), SavedSensitivity, .01, 2)) MouseSensitivity = SavedSensitivity;
         GConfig->GetBool(TEXT("Yohaku.Walk"), TEXT("InvertX"), bInvertMouseX, GGameUserSettingsIni);
         GConfig->GetBool(TEXT("Yohaku.Walk"), TEXT("InvertY"), bInvertMouseY, GGameUserSettingsIni);
     }
@@ -864,15 +861,24 @@ bool ARoomController::Execute(const Yohaku::FEdit &E)
     Refresh();
     return true;
 }
-void ARoomController::StartPlacement(Yohaku::EVariant V)
+void ARoomController::BeginPlacement(const FString &AssetId, const Yohaku::FAsset *PendingAsset, double Yaw,
+                                     const FString &NoticeText, bool bFocusViewport)
 {
     Cancel();
     Tool = ERoomTool::Place;
     Preview = Yohaku::FItem();
-    Preview.AssetId = Yohaku::VariantId(V);
+    Preview.AssetId = AssetId;
     Preview.RoomId = ActiveRoomId;
-    Preview.Yaw = PI;
-    Notice = TEXT("左クリックで配置 / 右クリックで回転 / Escで中止");
+    Preview.Yaw = Yaw;
+    if (PendingAsset && !Document.Get().Asset(AssetId))
+        PendingPlacementAsset = *PendingAsset;
+    Notice = NoticeText;
+    if (bFocusViewport)
+        FSlateApplication::Get().SetAllUserFocusToGameViewport();
+}
+void ARoomController::StartPlacement(Yohaku::EVariant V)
+{
+    BeginPlacement(Yohaku::VariantId(V), nullptr, PI, TEXT("左クリックで配置 / 右クリックで回転 / Escで中止"));
 }
 void ARoomController::SetTool(ERoomTool T)
 {
@@ -2045,13 +2051,7 @@ void ARoomController::StartPlacementAsset(const FString &Id)
         Notice = TEXT("配置する家具版がありません");
         return;
     }
-    Cancel();
-    Tool = ERoomTool::Place;
-    Preview = Yohaku::FItem();
-    Preview.AssetId = Id;
-    Preview.RoomId = ActiveRoomId;
-    Preview.Yaw = PI;
-    Notice = TEXT("床をクリックして試作を配置 / 掲載寸法に合わせた形状・素材と背面は未検証");
+    BeginPlacement(Id, nullptr, PI, TEXT("床をクリックして試作を配置 / 掲載寸法に合わせた形状・素材と背面は未検証"));
 }
 void ARoomController::ReloadModelLibrary(bool RebuildCatalog)
 {
@@ -2316,13 +2316,13 @@ void ARoomController::SetDaylight(bool bOn, int32 Month, double Hour, double Nor
     NorthDeg = FMath::Fmod(FMath::Fmod(North, 360.) + 360., 360.);
     if (Projection)
         Projection->SetDaylight(bDaylight, DaylightMonth, DaylightHour, NorthDeg);
-    if (GConfig && !FApp::IsUnattended())
+    if (YohakuSettings::ConfigWritable())
     {
         GConfig->SetBool(TEXT("Yohaku.Daylight"), TEXT("On"), bDaylight, GGameUserSettingsIni);
         GConfig->SetInt(TEXT("Yohaku.Daylight"), TEXT("Month"), DaylightMonth, GGameUserSettingsIni);
         GConfig->SetDouble(TEXT("Yohaku.Daylight"), TEXT("Hour"), DaylightHour, GGameUserSettingsIni);
         GConfig->SetDouble(TEXT("Yohaku.Daylight"), TEXT("NorthDeg"), NorthDeg, GGameUserSettingsIni);
-        GConfig->Flush(false, GGameUserSettingsIni);
+        YohakuSettings::FlushConfig();
     }
 }
 void ARoomController::DoorWidthRange(Yohaku::EDoorType Type, double &Min, double &Max)
@@ -2344,11 +2344,9 @@ void ARoomController::SetDoorWidth(double Mm)
     DoorWidth = DoorWidths[uint8(DraftDoorType)] = Mm;
     if (Tool == ERoomTool::PlaceDoor)
         OpeningWidth = Mm; // the held preview follows on the next pointer move
-    if (GConfig && !FApp::IsUnattended())
     {
         const FString Key = DraftDoorType == Yohaku::EDoorType::Hinged ? FString(TEXT("WidthMm")) : TEXT("WidthMm_") + Yohaku::DoorTypeKey(DraftDoorType);
-        GConfig->SetDouble(TEXT("Yohaku.Door"), *Key, Mm, GGameUserSettingsIni);
-        GConfig->Flush(false, GGameUserSettingsIni);
+        YohakuSettings::StoreDouble(TEXT("Yohaku.Door"), *Key, Mm);
     }
 }
 void ARoomController::SetEntranceHeight(double Mm)
@@ -2358,11 +2356,7 @@ void ARoomController::SetEntranceHeight(double Mm)
     EntranceHeight = Mm;
     if (Tool == ERoomTool::PlaceDoor && DraftDoorType == Yohaku::EDoorType::Entrance)
         OpeningHeight = Mm;
-    if (GConfig && !FApp::IsUnattended())
-    {
-        GConfig->SetDouble(TEXT("Yohaku.Door"), TEXT("EntranceHeightMm"), Mm, GGameUserSettingsIni);
-        GConfig->Flush(false, GGameUserSettingsIni);
-    }
+    YohakuSettings::StoreDouble(TEXT("Yohaku.Door"), TEXT("EntranceHeightMm"), Mm);
 }
 void ARoomController::SetWindowWidth(double Mm)
 {
@@ -2498,16 +2492,8 @@ void ARoomController::PlaceStudyAsset(const Yohaku::FAsset &A)
         Notice = Error;
         return;
     }
-    Cancel();
-    Tool = ERoomTool::Place;
-    Preview = Yohaku::FItem();
-    Preview.AssetId = Verified.Id;
-    Preview.RoomId = ActiveRoomId;
-    Preview.Yaw = PI;
-    if (!Document.Get().Asset(Verified.Id))
-        PendingPlacementAsset = Verified;
+    BeginPlacement(Verified.Id, &Verified, PI, TEXT("左クリックで配置 / 右クリックで回転 / Escで中止"));
     bShowResearch = false;
-    Notice = TEXT("左クリックで配置 / 右クリックで回転 / Escで中止");
 }
 void ARoomController::OpenProduct()
 {
@@ -2525,13 +2511,5 @@ void ARoomController::StartReferencePlacement(Yohaku::EVariant V)
         Notice = Error;
         return;
     }
-    Cancel();
-    Tool = ERoomTool::Place;
-    Preview = Yohaku::FItem();
-    Preview.AssetId = A.Id;
-    Preview.RoomId = ActiveRoomId;
-    Preview.Yaw = PI;
-    if (!Document.Get().Asset(A.Id))
-        PendingPlacementAsset = A;
-    Notice = TEXT("左クリックで配置 / 右クリックで回転 / Escで取消");
+    BeginPlacement(A.Id, &A, PI, TEXT("左クリックで配置 / 右クリックで回転 / Escで取消"));
 }

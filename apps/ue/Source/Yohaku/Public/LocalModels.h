@@ -40,6 +40,9 @@ class FLocalModels
     static bool SetLibraryHidden(const TArray<FString> &Ids, bool Hidden, FString &Error);
     static bool ReadHidden(TSet<FString> &Ids, FString &Error);
 };
+// Mesh fast-path readers, exposed for the automation tests (formerly file-local).
+bool FastMesh(const TArray<uint8> &Bytes, const FAsset &A, FGeneratedMesh &Out);
+bool ReadMeshGeneral(const FAsset &A, FGeneratedMesh &Out, FString &Error);
 class FLocalGeneration
 {
   public:

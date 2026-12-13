@@ -5,6 +5,8 @@
 #include "Styling/SlateTypes.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SBorder.h"
+#include "Widgets/Input/SButton.h"
+#include "Widgets/Text/STextBlock.h"
 #include "Misc/Paths.h"
 // Light "build mode" theme: bright floating panels over the 3D room, blue selection, round tool buttons.
 namespace YohakuUI
@@ -162,5 +164,77 @@ inline const FEditableTextBoxStyle &EditorTextBoxStyle()
 inline TSharedRef<SWidget> MenuSurface(TSharedRef<SWidget> Content)
 {
     return SNew(SBorder).BorderImage(CardBrush()).BorderBackgroundColor(FLinearColor::White).Padding(8)[Content];
+}
+// Shared label/button factories. The three editor-adjacent widgets previously each
+// carried private Text/Button variants with different padding, fonts and enabled
+// support, which is why call sites fell back to hand-rolled SNew(STextBlock) chains.
+// ColorArg=nullptr: Ink, or Muted at sizes <= 10 (the editor's Text() rule).
+inline TSharedRef<STextBlock> Label(const FString &Text, int32 Size = 12, const FLinearColor *ColorArg = nullptr,
+                                    bool bStrong = false, bool bWrap = false, float WrapWidth = 0.f)
+{
+    auto Block = SNew(STextBlock)
+                     .Font(Font(Size, bStrong))
+                     .ColorAndOpacity(ColorArg ? *ColorArg : (Size <= 10 ? Muted : Ink))
+                     .Text(FText::FromString(Text));
+    if (WrapWidth > 0.f)
+        Block->SetWrapTextAt(WrapWidth);
+    else if (bWrap)
+        Block->SetAutoWrapText(true);
+    return Block;
+}
+// Getter returns the plain string; callers previously wrote
+// .Text_Lambda([]() { return FText::FromString(X); }) by hand at every site.
+inline TSharedRef<STextBlock> LabelLambda(TFunction<FString()> Getter, int32 Size = 12,
+                                          const FLinearColor *ColorArg = nullptr, bool bStrong = false,
+                                          bool bWrap = false, float WrapWidth = 0.f)
+{
+    auto Block = SNew(STextBlock)
+                     .Font(Font(Size, bStrong))
+                     .ColorAndOpacity(ColorArg ? *ColorArg : (Size <= 10 ? Muted : Ink))
+                     .Text_Lambda([Getter]() { return FText::FromString(Getter()); });
+    if (WrapWidth > 0.f)
+        Block->SetWrapTextAt(WrapWidth);
+    else if (bWrap)
+        Block->SetAutoWrapText(true);
+    return Block;
+}
+// Value-color overloads for call sites whose color is a computed temporary.
+inline TSharedRef<STextBlock> Label(const FString &Text, int32 Size, FLinearColor ColorValue, bool bStrong = false,
+                                    bool bWrap = false, float WrapWidth = 0.f)
+{
+    return Label(Text, Size, &ColorValue, bStrong, bWrap, WrapWidth);
+}
+inline TSharedRef<STextBlock> LabelLambda(TFunction<FString()> Getter, int32 Size, FLinearColor ColorValue,
+                                          bool bStrong = false, bool bWrap = false, float WrapWidth = 0.f)
+{
+    return LabelLambda(Getter, Size, &ColorValue, bStrong, bWrap, WrapWidth);
+}
+struct FUiButtonOptions
+{
+    const FButtonStyle *Style = nullptr; // nullptr: EditorButtonStyle
+    TFunction<bool()> Enabled;           // empty: always enabled
+    FString Hint;
+    FMargin Padding = FMargin(12, 8);
+    int32 FontSize = 11;
+    bool bStrongText = true;
+    const FLinearColor *TextColor = nullptr; // nullptr: the button style's foreground
+};
+inline TSharedRef<SButton> UiButton(const FString &LabelText, TFunction<void()> Action,
+                                    const FUiButtonOptions &Opt = FUiButtonOptions())
+{
+    auto TextBlock = SNew(STextBlock)
+                         .Font(Font(Opt.FontSize, Opt.bStrongText))
+                         .ColorAndOpacity(Opt.TextColor ? FSlateColor(*Opt.TextColor) : FSlateColor::UseForeground())
+                         .Text(FText::FromString(LabelText));
+    return SNew(SButton)
+        .ButtonStyle(Opt.Style ? Opt.Style : &EditorButtonStyle())
+        .IsFocusable(false)
+        .ContentPadding(Opt.Padding)
+        .ToolTipText(FText::FromString(Opt.Hint))
+        .IsEnabled_Lambda([Enabled = Opt.Enabled]() { return !Enabled || Enabled(); })
+        .OnClicked_Lambda([Action]() {
+            Action();
+            return FReply::Handled();
+        })[TextBlock];
 }
 } // namespace YohakuUI

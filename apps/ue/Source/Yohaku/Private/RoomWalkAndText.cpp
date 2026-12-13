@@ -1,4 +1,5 @@
 ﻿#include "RoomController.h"
+#include "SettingsConfig.h"
 #include "WalkNavigation.h"
 #include "TextFurniture.h"
 #include "SceneProjection.h"
@@ -20,11 +21,7 @@ void ARoomController::PlaceTextAsset(const Yohaku::FAsset &Source)
 {
     Yohaku::FAsset A; FString Error;
     if (!Yohaku::FTextModels::Resolve(Source.Id, Source.ManifestHash, A, Error)) { Notice = Error; return; }
-    Cancel(); Tool = ERoomTool::Place;
-    Preview = Yohaku::FItem(); Preview.AssetId = A.Id; Preview.RoomId = ActiveRoomId;
-    if (!Document.Get().Asset(A.Id)) PendingPlacementAsset = A;
-    Notice = A.QualitySummary + TEXT(" 左クリックで配置・Escで取消");
-    FSlateApplication::Get().SetAllUserFocusToGameViewport();
+    BeginPlacement(A.Id, &A, 0, A.QualitySummary + TEXT(" 左クリックで配置・Escで取消"), true);
 }
 
 void ARoomController::SetPersonHeight(double Cm)
@@ -40,11 +37,7 @@ void ARoomController::SetPersonHeight(double Cm)
         { Notice = TEXT("この座面ではその身長の目線が遮られます"); return; }
     }
     PersonHeightCm = Cm;
-    if (GConfig && !FApp::IsUnattended())
-    {
-        GConfig->SetDouble(TEXT("Yohaku.Walk"), TEXT("HeightCm"), Cm, GGameUserSettingsIni);
-        GConfig->Flush(false, GGameUserSettingsIni);
-    }
+    YohakuSettings::StoreDouble(TEXT("Yohaku.Walk"), TEXT("HeightCm"), Cm);
     if (bWalking) UpdateCamera();
 }
 void ARoomController::EnterWalk()
@@ -309,12 +302,7 @@ void ARoomController::PrepareLegacyTextFurniture()
 {
     Yohaku::FAsset A; FString Error;
     if (!Yohaku::ParseTextFurniture(FurniturePrompt, A, Error)) { Notice = Error; return; }
-    Cancel();
-    Tool = ERoomTool::Place;
-    Preview = Yohaku::FItem(); Preview.AssetId = A.Id; Preview.RoomId = ActiveRoomId;
-    if (!Document.Get().Asset(A.Id)) PendingPlacementAsset = A;
-    Notice = A.Name + TEXT(" / ") + A.QualitySummary + TEXT(" 左クリックで配置・Escで取消");
-    FSlateApplication::Get().SetAllUserFocusToGameViewport();
+    BeginPlacement(A.Id, &A, 0, A.Name + TEXT(" / ") + A.QualitySummary + TEXT(" 左クリックで配置・Escで取消"), true);
 }
 
 void ARoomController::ApplyWalkLook(double X, double Y)

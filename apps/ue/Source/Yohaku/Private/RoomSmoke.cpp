@@ -1,4 +1,5 @@
 ﻿#include "RoomController.h"
+#include "SmokeHarness.h"
 #include "SceneProjection.h"
 #include "LayoutStorage.h"
 #include "FurnitureDefinition.h"
@@ -21,12 +22,9 @@
 void ARoomController::RunSmokeTest()
 {
     using namespace Yohaku;
-    TArray<FString> Checks;
+    YohakuSmoke::FCheckLog Log;
     bool Ok = true;
-    auto Check = [&](bool Value, const TCHAR *Label) {
-        Checks.Add(FString(Value ? TEXT("PASS ") : TEXT("FAIL ")) + Label);
-        Ok &= Value;
-    };
+    auto Check = [&](bool Value, const TCHAR *Label) { Ok = Log.Check(Value, Label) && Ok; };
     FString TestRoot;
     Check(FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), TestRoot),
           TEXT("Explicit isolated test storage"));
@@ -190,15 +188,9 @@ void ARoomController::RunSmokeTest()
     Evidence->SetBoolField(TEXT("restart"), Reload);
     Evidence->SetStringField(TEXT("storage"), FLayoutStorage::Path());
     Evidence->SetStringField(TEXT("scene"), Encode(Document.Get()));
-    TArray<TSharedPtr<FJsonValue>> Rows;
-    for (auto &S : Checks)
-        Rows.Add(MakeShared<FJsonValueString>(S));
-    Evidence->SetArrayField(TEXT("checks"), Rows);
-    FString Text;
-    auto Writer = TJsonWriterFactory<>::Create(&Text);
-    FJsonSerializer::Serialize(Evidence, Writer);
+    Evidence->SetArrayField(TEXT("checks"), Log.RowsJson());
     const FString EvidencePath = TestRoot / (Reload ? TEXT("restart-evidence.json") : TEXT("runtime-evidence.json"));
-    FFileHelper::SaveStringToFile(Text, *EvidencePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    YohakuSmoke::WriteJsonFile(EvidencePath, Evidence);
     UE_LOG(LogTemp, Display, TEXT("YOHAKU_NATIVE_SMOKE %s %s"), Ok ? TEXT("PASS") : TEXT("FAIL"), *EvidencePath);
     FTimerHandle Shot;
     GetWorldTimerManager().SetTimer(

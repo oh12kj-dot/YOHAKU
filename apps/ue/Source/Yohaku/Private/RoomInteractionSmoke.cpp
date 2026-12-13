@@ -1,4 +1,5 @@
 ﻿#include "RoomController.h"
+#include "SmokeHarness.h"
 #include "ArrangementChoices.h"
 #include "ArrangementTaste.h"
 #include "IImageWrapper.h"
@@ -38,12 +39,8 @@ void ARoomController::RunInteractionSmokeTest()
     if (!FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), Root))
         return;
     using namespace Yohaku;
-    TArray<TSharedPtr<FJsonValue>> Checks;
-    bool Passed = true;
-    auto Check = [&](bool Ok, const TCHAR *Label) {
-        Passed &= Ok;
-        Checks.Add(MakeShared<FJsonValueString>(FString(Ok ? TEXT("PASS ") : TEXT("FAIL ")) + Label));
-    };
+    YohakuSmoke::FCheckLog Log;
+    auto Check = [&](bool Ok, const TCHAR *Label) { Log.Check(Ok, Label); };
     auto Key = [&](FKey K, EInputEvent Event = IE_Pressed) {
         InputKey(FInputKeyEventArgs::CreateSimulated(K, Event, 1.f));
     };
@@ -1279,7 +1276,7 @@ void ARoomController::RunInteractionSmokeTest()
                 Research->InspectGenerated(Asset);
                 DeleteModelFiles(Asset, true);
                 if (Exists())
-                    Checks.Add(MakeShared<FJsonValueString>(TEXT("Model deletion notice: ") + Notice));
+                    Log.AddRaw(TEXT("Model deletion notice: ") + Notice);
                 FString Saved;
                 Yohaku::FScene Scene;
                 Check(!Exists() && !Document.Dirty() && FLayoutStorage::Load(Saved, Error) &&
@@ -1297,11 +1294,9 @@ void ARoomController::RunInteractionSmokeTest()
         }
     }
     auto Result = MakeShared<FJsonObject>();
-    Result->SetBoolField(TEXT("passed"), Passed);
-    Result->SetArrayField(TEXT("checks"), Checks);
-    FString Output;
-    FJsonSerializer::Serialize(Result, TJsonWriterFactory<>::Create(&Output));
-    FFileHelper::SaveStringToFile(Output, *(Root / TEXT("interaction.json")));
+    Result->SetBoolField(TEXT("passed"), Log.bPassed);
+    Result->SetArrayField(TEXT("checks"), Log.RowsJson());
+    YohakuSmoke::WriteJsonFile(Root / TEXT("interaction.json"), Result);
     if (FParse::Param(FCommandLine::Get(), TEXT("YohakuBuildVisual")))
     {
         Document = FDocument();

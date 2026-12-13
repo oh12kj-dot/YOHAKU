@@ -1,4 +1,5 @@
 #include "RoomController.h"
+#include "SmokeHarness.h"
 #include "SceneProjection.h"
 #include "FurnitureSupport.h"
 #include "TextModels.h"
@@ -21,8 +22,8 @@ void ARoomController::RunSurfaceTextSmokeTest()
     FString Root, Fixture;
     if (!FParse::Value(FCommandLine::Get(),TEXT("YohakuLayoutRoot="),Root) ||
         !FParse::Value(FCommandLine::Get(),TEXT("YohakuTextFixtureRoot="),Fixture)) return;
-    bool Passed=true; TArray<TSharedPtr<FJsonValue>> Checks;
-    auto Check=[&](bool Ok,const TCHAR *Label) { Passed &= Ok; Checks.Add(MakeShared<FJsonValueString>(FString(Ok?TEXT("PASS "):TEXT("FAIL "))+Label)); };
+    YohakuSmoke::FCheckLog Log;
+    auto Check=[&](bool Ok,const TCHAR *Label) { Log.Check(Ok, Label); };
     const bool Reload=FParse::Param(FCommandLine::Get(),TEXT("YohakuSurfaceTextReload"));
     const bool V2=FParse::Param(FCommandLine::Get(),TEXT("YohakuSurfaceTextV2"));
     FString Error;
@@ -123,10 +124,9 @@ void ARoomController::RunSurfaceTextSmokeTest()
         Save(); Check(!Document.Dirty(),TEXT("V6 scene with text models and elevated TV saves"));
     }
     ClearSelection(); Refresh(); View(0);
-    auto Evidence=MakeShared<FJsonObject>(); Evidence->SetBoolField(TEXT("passed"),Passed); Evidence->SetArrayField(TEXT("checks"),Checks);
-    Evidence->SetStringField(TEXT("scene"),Encode(Document.Get())); FString Json;
-    FJsonSerializer::Serialize(Evidence,TJsonWriterFactory<>::Create(&Json));
-    FFileHelper::SaveStringToFile(Json,*(Root/(Reload?TEXT("reload.json"):TEXT("runtime.json"))));
+    auto Evidence=MakeShared<FJsonObject>(); Evidence->SetBoolField(TEXT("passed"),Log.bPassed); Evidence->SetArrayField(TEXT("checks"),Log.RowsJson());
+    Evidence->SetStringField(TEXT("scene"),Encode(Document.Get()));
+    YohakuSmoke::WriteJsonFile(Root/(Reload?TEXT("reload.json"):TEXT("runtime.json")), Evidence);
     FTimerHandle Shot; GetWorldTimerManager().SetTimer(Shot,FTimerDelegate::CreateWeakLambda(this,[this,Root]() {
         FScreenshotRequest::RequestScreenshot(Root/TEXT("models.png"),true,false);
         FTimerHandle Quit; GetWorldTimerManager().SetTimer(Quit,FTimerDelegate::CreateWeakLambda(this,[this]() {

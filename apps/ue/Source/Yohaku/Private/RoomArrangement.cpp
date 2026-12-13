@@ -142,15 +142,21 @@ FArrangeLook LookOf(const Yohaku::FAsset &Asset, const Yohaku::FFurnitureProfile
     }
     return Look;
 }
+// Preference-file resolution shared by the three arrange stores: an explicit
+// -YohakuPreferencesRoot wins, then the per-run layout root's Preferences folder
+// (automated runs must never touch the user's Preferences), then the store default.
+FString ArrangePreferencePath(const TCHAR *FileName, const FString &DefaultPath)
+{
+    FString Root;
+    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuPreferencesRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / FileName;
+    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("Preferences") / FileName;
+    return DefaultPath;
+}
 } // namespace
 
 FString ARoomController::ArrangeSettingsPath() const
 {
-    FString Root;
-    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuPreferencesRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("arrangement-rules.json");
-    // Every automated run isolates its layouts; its rule settings stay beside them and never reach the user's Preferences folder.
-    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("Preferences/arrangement-rules.json");
-    return Yohaku::FArrangementSettings::DefaultPath();
+    return ArrangePreferencePath(TEXT("arrangement-rules.json"), Yohaku::FArrangementSettings::DefaultPath());
 }
 
 void ARoomController::LoadArrangeSettings()
@@ -504,10 +510,7 @@ void ARoomController::ResetArrangeRules()
 // ---- ADR-044 section 13 ("家具も選ぶ")
 FString ARoomController::ArrangeChoicesPath() const
 {
-    FString Root;
-    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuPreferencesRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("arrangement-choices.json");
-    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("Preferences/arrangement-choices.json");
-    return Yohaku::FArrangementChoiceStore::DefaultPath();
+    return ArrangePreferencePath(TEXT("arrangement-choices.json"), Yohaku::FArrangementChoiceStore::DefaultPath());
 }
 FString ARoomController::ArrangeLayoutKey() const { return EditedLayoutId().IsEmpty() ? FString(TEXT("current")) : EditedLayoutId(); }
 
@@ -758,10 +761,7 @@ bool IsPhotoFile(const FString &Path)
 
 FString ARoomController::ArrangeTastePath() const
 {
-    FString Root;
-    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuPreferencesRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("arrangement-taste.json");
-    if (FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), Root)) return FPaths::ConvertRelativePathToFull(Root) / TEXT("Preferences/arrangement-taste.json");
-    return Yohaku::FArrangementTasteStore::DefaultPath();
+    return ArrangePreferencePath(TEXT("arrangement-taste.json"), Yohaku::FArrangementTasteStore::DefaultPath());
 }
 
 void ARoomController::LoadArrangeTaste()

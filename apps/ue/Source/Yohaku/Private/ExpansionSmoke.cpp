@@ -1,4 +1,5 @@
 #include "RoomController.h"
+#include "SmokeHarness.h"
 #include "LocalModels.h"
 #include "LayoutStorage.h"
 #include "SceneProjection.h"
@@ -18,11 +19,9 @@ void ARoomController::RunExpansionSmokeTest()
     FString Root, Models, Job;
     bool Ok = FParse::Value(FCommandLine::Get(), TEXT("YohakuLayoutRoot="), Root) &&
               FParse::Value(FCommandLine::Get(), TEXT("YohakuModelRoot="), Models);
-    TArray<FString> Checks;
-    auto Check = [&](bool Pass, const TCHAR *Label) {
-        Checks.Add(FString(Pass ? TEXT("PASS ") : TEXT("FAIL ")) + Label);
-        Ok &= Pass;
-    };
+    YohakuSmoke::FCheckLog Log;
+    Log.bPassed = Ok;
+    auto Check = [&](bool Pass, const TCHAR *Label) { Ok = Log.Check(Pass, Label) && Ok; };
     if (!Ok)
     {
         UE_LOG(LogTemp, Error, TEXT("EXPANSION_REQUIRES_ISOLATED_ROOTS"));
@@ -239,15 +238,8 @@ void ARoomController::RunExpansionSmokeTest()
     Evidence->SetBoolField(TEXT("passed"), Ok);
     Evidence->SetBoolField(TEXT("restart"), Reload);
     Evidence->SetStringField(TEXT("scene"), Encode(Document.Get()));
-    TArray<TSharedPtr<FJsonValue>> Rows;
-    for (auto S : Checks)
-        Rows.Add(MakeShared<FJsonValueString>(S));
-    Evidence->SetArrayField(TEXT("checks"), Rows);
-    FString Out;
-    FJsonSerializer::Serialize(Evidence, TJsonWriterFactory<>::Create(&Out));
-    FFileHelper::SaveStringToFile(Out,
-                                  *(Root / (Reload ? TEXT("expansion-restart.json") : TEXT("expansion-runtime.json"))),
-                                  FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    Evidence->SetArrayField(TEXT("checks"), Log.RowsJson());
+    YohakuSmoke::WriteJsonFile(Root / (Reload ? TEXT("expansion-restart.json") : TEXT("expansion-runtime.json")), Evidence);
     UE_LOG(LogTemp, Display, TEXT("YOHAKU_EXPANSION %s %s"), Ok ? TEXT("PASS") : TEXT("FAIL"), *Error);
     if (FParse::Param(FCommandLine::Get(),TEXT("YohakuQualityCloseup")))
     {

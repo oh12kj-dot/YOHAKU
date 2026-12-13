@@ -98,25 +98,18 @@ void SProductResearch::Construct(const FArguments &Args)
         else
             R->Start();
     };
+    // Shared factories (YohakuUI): Ink labels, strong at >= 16; buttons padded (16,11) at 12pt.
     auto Text = [](const FString &Value, int32 Size = 12) {
-        return SNew(STextBlock)
-            .Text(FText::FromString(Value))
-            .Font(YohakuUI::Font(Size, Size >= 16))
-            .ColorAndOpacity(YohakuUI::Ink);
+        return YohakuUI::Label(Value, Size, &YohakuUI::Ink, Size >= 16);
     };
-    auto Button = [Text](const FString &Label, TFunction<void()> Action, TFunction<bool()> Enabled,
-                         bool Primary = false) {
-        return SNew(SButton)
-            .ButtonStyle(Primary ? &YohakuUI::PrimaryButtonStyle() : &YohakuUI::EditorButtonStyle())
-            .ContentPadding(FMargin(16, 11))
-            .IsEnabled_Lambda([Enabled]() { return Enabled(); })
-            .OnClicked_Lambda([Action]() {
-                Action();
-                return FReply::Handled();
-            })[SNew(STextBlock)
-                   .Font(YohakuUI::Font(12, true))
-                   .ColorAndOpacity(FSlateColor::UseForeground())
-                   .Text(FText::FromString(Label))];
+    auto Button = [](const FString &Label, TFunction<void()> Action, TFunction<bool()> Enabled,
+                     bool Primary = false) {
+        YohakuUI::FUiButtonOptions Opt;
+        Opt.Style = Primary ? &YohakuUI::PrimaryButtonStyle() : &YohakuUI::EditorButtonStyle();
+        Opt.Enabled = Enabled;
+        Opt.Padding = FMargin(16, 11);
+        Opt.FontSize = 12;
+        return YohakuUI::UiButton(Label, Action, Opt);
     };
     auto Variants =
         SNew(SComboButton)
@@ -144,9 +137,8 @@ void SProductResearch::Construct(const FArguments &Args)
                                        R->GenerationVariantId = Id;
                                        FSlateApplication::Get().DismissAllMenus();
                                        return FReply::Handled();
-                                   })[SNew(STextBlock).Font(YohakuUI::Font()).ColorAndOpacity(YohakuUI::Ink).WrapTextAt(370)
-                                       .Text(FText::FromString(V.Name + (V.ImageUrl.IsEmpty()
-                                           ? TEXT("\n") + (V.ImageNote.IsEmpty() ? TEXT("対応する写真を特定できません") : V.ImageNote) : TEXT(""))))]];
+                                   })[YohakuUI::Label(V.Name + (V.ImageUrl.IsEmpty()
+                                           ? TEXT("\n") + (V.ImageNote.IsEmpty() ? TEXT("対応する写真を特定できません") : V.ImageNote) : TEXT("")), 12, &YohakuUI::Ink, false, false, 370.f)]];
                     }
                 return SNew(SBox).WidthOverride(390).MaxDesiredHeight(
                     330)[YohakuUI::MenuSurface(SNew(SScrollBox) + SScrollBox::Slot()[List])];
@@ -171,11 +163,7 @@ void SProductResearch::Construct(const FArguments &Args)
                                                                     R->OpenCandidate(Id);
                                                                     FSlateApplication::Get().DismissAllMenus();
                                                                     return FReply::Handled();
-                                                                })[SNew(STextBlock)
-                                                                       .Font(YohakuUI::Font())
-                                                                       .ColorAndOpacity(YohakuUI::Ink)
-                                                                       .WrapTextAt(360)
-                                                                       .Text(FText::FromString(Item.Source.Name))]];
+                                                                })[YohakuUI::Label(Item.Source.Name, 12, &YohakuUI::Ink, false, false, 360.f)]];
                 }
                 return SNew(SBox).WidthOverride(400).MaxDesiredHeight(
                     260)[YohakuUI::MenuSurface(SNew(SScrollBox) + SScrollBox::Slot()[List])];
@@ -222,8 +210,7 @@ void SProductResearch::Construct(const FArguments &Args)
         [GenerationBlock]() { return GenerationBlock().IsEmpty(); }, true)];
     Left->AddSlot().AutoHeight()[SNew(SBox).Padding(FMargin(0, 6, 0, 0))
         .Visibility_Lambda([GenerationBlock]() { return GenerationBlock().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
-        [SNew(STextBlock).Font(YohakuUI::Font(11)).ColorAndOpacity(YohakuUI::Ink).AutoWrapText(true)
-            .Text_Lambda([GenerationBlock]() { return FText::FromString(GenerationBlock()); })]];
+        [YohakuUI::LabelLambda([GenerationBlock]() { return GenerationBlock(); }, 11, &YohakuUI::Ink, false, true)]];
     Left->AddSlot().AutoHeight().Padding(0, 8)[Button(
         TEXT("4  部屋に配置する"), [Place]() { Place.ExecuteIfBound(); },
         [R]() { return !R->IsFetching() && R->DisplayedModel().IsSet(); }, true)];
@@ -238,11 +225,10 @@ void SProductResearch::Construct(const FArguments &Args)
             [R]() { return R->LocalGeneration.Available(); })]];
     auto Right = SNew(SVerticalBox);
     Right->AddSlot().AutoHeight()
-        [SNew(STextBlock).ColorAndOpacity(YohakuUI::Ink).WrapTextAt(340).Font(YohakuUI::Font(18)).Text_Lambda([R]() {
-            return FText::FromString(R->Result.IsSet()                   ? R->Result->Name
+        [YohakuUI::LabelLambda([R]() {
+            return R->Result.IsSet()                   ? R->Result->Name
                                      : R->DisplayedModel().IsSet() ? R->DisplayedModel()->Name
-                                                                         : TEXT("商品情報と作成状況"));
-        })];
+                                                                         : TEXT("商品情報と作成状況"); }, 18, &YohakuUI::Ink, false, false, 340.f)];
     Right->AddSlot().AutoHeight().Padding(0,8)[Button(TEXT("商品ページを開く"),[R]() {
         const auto Url=R->Result.IsSet()?R->Result->SourceUrl:R->DisplayedModel().IsSet()?R->DisplayedModel()->SourceUrl:FString();
         FString Error; if (!Yohaku::OpenProductPage(Url,Error)) R->Status=Error;
@@ -283,26 +269,21 @@ void SProductResearch::Construct(const FArguments &Args)
     })];
     Right->AddSlot().AutoHeight().Padding(
         0,
-        8)[SNew(STextBlock).Font(YohakuUI::Font()).ColorAndOpacity(YohakuUI::Muted).WrapTextAt(340).Text_Lambda([R]() {
-        return FText::FromString(R->Status);
-    })];
-    Right->AddSlot().AutoHeight().Padding(0, 8)[SNew(STextBlock).Font(YohakuUI::Font(10))
-        .ColorAndOpacity(YohakuUI::Muted).WrapTextAt(340).Text_Lambda([R]() {
-            return FText::FromString(R->Result.IsSet() && Yohaku::ProductGenerationBlock(*R->Result).IsEmpty()
-                ? R->Result->AlternateConfiguration : FString());
-        })];
+        8)[YohakuUI::LabelLambda([R]() {
+        return R->Status; }, 12, &YohakuUI::Muted, false, false, 340.f)];
+    Right->AddSlot().AutoHeight().Padding(0, 8)[YohakuUI::LabelLambda([R]() {
+            return R->Result.IsSet() && Yohaku::ProductGenerationBlock(*R->Result).IsEmpty()
+                ? R->Result->AlternateConfiguration : FString(); }, 10, &YohakuUI::Muted, false, false, 340.f)];
     Right->AddSlot().AutoHeight().Padding(
-        0, 8)[SNew(STextBlock).Font(YohakuUI::Font()).ColorAndOpacity(YohakuUI::Ink).WrapTextAt(340).Text_Lambda([R]() {
-        return FText::FromString(R->DisplayedGenerationStatus().IsEmpty()
+        0, 8)[YohakuUI::LabelLambda([R]() {
+        return R->DisplayedGenerationStatus().IsEmpty()
                                      ? (R->LocalGeneration.Available()
                                             ? TEXT("形は基準写真から作り、別角度の写真があれば輪郭を照合します。")
                                             : TEXT("ローカル生成の準備が必要です。"))
-                                     : R->DisplayedGenerationStatus());
-    })];
+                                     : R->DisplayedGenerationStatus(); }, 12, &YohakuUI::Ink, false, false, 340.f)];
     Right->AddSlot().AutoHeight().Padding(0, 8)
-        [SNew(STextBlock).Font(YohakuUI::Font()).ColorAndOpacity(YohakuUI::Muted).WrapTextAt(340).Text_Lambda([this]() {
-            return FText::FromString(ReferenceError);
-        })];
+        [YohakuUI::LabelLambda([this]() {
+            return ReferenceError; }, 12, &YohakuUI::Muted, false, false, 340.f)];
     Right->AddSlot().AutoHeight().Padding(0, 4)[SNew(STextBlock).Font(YohakuUI::Font(10))
         .ColorAndOpacity(YohakuUI::Muted).WrapTextAt(340).Text_Lambda([R]() {
             const auto A = R->DisplayedModel();
@@ -319,13 +300,11 @@ void SProductResearch::Construct(const FArguments &Args)
     Right->AddSlot().AutoHeight().Padding(
         0, 8)[Button(TEXT("商品を保存"), [R]() { R->SaveCandidate(); }, [R]() { return R->CanSaveCandidate(); })];
     Right->AddSlot().AutoHeight()
-        [SNew(STextBlock).Font(YohakuUI::Font()).ColorAndOpacity(YohakuUI::Muted).WrapTextAt(340).Text_Lambda([R]() {
-            return FText::FromString(R->CandidateStatus);
-        })];
+        [YohakuUI::LabelLambda([R]() {
+            return R->CandidateStatus; }, 12, &YohakuUI::Muted, false, false, 340.f)];
     Right->AddSlot().AutoHeight().Padding(0, 14)[Text(TEXT("生成予約・履歴"), 14)];
-    Right->AddSlot().AutoHeight()[SNew(STextBlock).Font(YohakuUI::Font(10)).ColorAndOpacity(YohakuUI::Ink)
-        .WrapTextAt(340).Text_Lambda([R]() { return FText::FromString(R->GenerationQueue().JournalNotice().IsEmpty()
-            ? R->QueueProgress() : R->GenerationQueue().JournalNotice()); })];
+    Right->AddSlot().AutoHeight()[YohakuUI::LabelLambda([R]() { return R->GenerationQueue().JournalNotice().IsEmpty()
+            ? R->QueueProgress() : R->GenerationQueue().JournalNotice(); }, 10, &YohakuUI::Ink, false, false, 340.f)];
     Right->AddSlot().AutoHeight()[SAssignNew(QueueRows, SVerticalBox)];
     Right->AddSlot().AutoHeight().Padding(0, 8)[Text(TEXT("生成は1件ずつ実行します。画面を閉じても続行します。\nアプリを終了すると、実行中・待機中の予約は取り消されます。"), 10)];
     Right->AddSlot().FillHeight(1).Padding(
@@ -335,9 +314,7 @@ void SProductResearch::Construct(const FArguments &Args)
                                                          .InitiallyCollapsed(true)
                                                          .HeaderContent()[Text(TEXT("出典・寸法と品質の詳細"))]
                                                          .BodyContent()[SNew(SVerticalBox) +
-                                                            SVerticalBox::Slot().AutoHeight()[SNew(STextBlock)
-                                                                .Font(YohakuUI::Font()).ColorAndOpacity(YohakuUI::Muted)
-                                                                .WrapTextAt(320).Text_Lambda([R]() { return FText::FromString(R->Summary()); })] +
+                                                            SVerticalBox::Slot().AutoHeight()[YohakuUI::LabelLambda([R]() { return R->Summary(); }, 12, &YohakuUI::Muted, false, false, 320.f)] +
                                                             SVerticalBox::Slot().AutoHeight()[SAssignNew(PhotoUseRows, SVerticalBox)]]]];
     Content->AddSlot().FillWidth(.44f).Padding(0, 0, 20, 0)[Left];
     Content->AddSlot().FillWidth(.56f)[SNew(SScrollBox) + SScrollBox::Slot()[Right]];
@@ -404,9 +381,8 @@ void SProductResearch::Tick(const FGeometry &Geometry, double Time, float Delta)
                 Job.State == EGenerationJobState::Succeeded ? TEXT("完了") :
                 Job.State == EGenerationJobState::Failed ? TEXT("失敗") : Interrupted ? TEXT("中断") : TEXT("取消済み");
             auto Row = SNew(SHorizontalBox);
-            Row->AddSlot().FillWidth(1)[SNew(STextBlock).Font(YohakuUI::Font(10)).ColorAndOpacity(YohakuUI::Ink)
-                .WrapTextAt(270).Text(FText::FromString(State + TEXT(" / ") + (Job.Kind == EGenerationJobKind::Text ? TEXT("文章 / ") + Job.Prompt : Job.Source.Name + TEXT(" / ") + Job.VariantName) +
-                    (Job.State == EGenerationJobState::Failed || Interrupted ? TEXT("\n") + Job.Status : FString())))];
+            Row->AddSlot().FillWidth(1)[YohakuUI::Label(State + TEXT(" / ") + (Job.Kind == EGenerationJobKind::Text ? TEXT("文章 / ") + Job.Prompt : Job.Source.Name + TEXT(" / ") + Job.VariantName) +
+                    (Job.State == EGenerationJobState::Failed || Interrupted ? TEXT("\n") + Job.Status : FString()), 10, &YohakuUI::Ink, false, false, 270.f)];
             if (Pending || Running || Interrupted || Job.Result.IsSet())
                 Row->AddSlot().AutoWidth()[SNew(SButton).ButtonStyle(&YohakuUI::EditorButtonStyle())
                     .OnClicked_Lambda([R=Research,Id,Pending,Running,Interrupted]() {
@@ -414,8 +390,7 @@ void SProductResearch::Tick(const FGeometry &Geometry, double Time, float Delta)
                         else if (Interrupted) R->RetryInterrupted(Id);
                         else R->SelectGenerated(Id);
                         return FReply::Handled();
-                    })[SNew(STextBlock).Font(YohakuUI::Font(10)).ColorAndOpacity(YohakuUI::Ink)
-                        .Text(FText::FromString(Pending ? TEXT("取消") : Running ? TEXT("中止") : Interrupted ? TEXT("再試行") : TEXT("確認")))]];
+                    })[YohakuUI::Label(Pending ? TEXT("取消") : Running ? TEXT("中止") : Interrupted ? TEXT("再試行") : TEXT("確認"), 10, &YohakuUI::Ink)]];
             if (Interrupted)
                 Row->AddSlot().AutoWidth()[SNew(SButton).Text(FText::FromString(TEXT("破棄")))
                     .OnClicked_Lambda([R=Research,Id]() { R->CancelGeneration(Id); return FReply::Handled(); })];
@@ -459,8 +434,7 @@ void SProductResearch::Tick(const FGeometry &Geometry, double Time, float Delta)
                         [SNew(SScaleBox).Stretch(EStretch::ScaleToFit)[SNew(SImage).Image(&Brush.Get())]]];
             }
             Row->AddSlot().FillWidth(1).VAlign(VAlign_Center)
-                [SNew(STextBlock).Font(YohakuUI::Font(10)).ColorAndOpacity(YohakuUI::Ink)
-                    .Text(FText::FromString(Photo.Label)).AutoWrapText(true)];
+                [YohakuUI::Label(Photo.Label, 10, &YohakuUI::Ink, false, true)];
             if (Asset.bSurfaceRebuildSupported && !Photo.PhotoId.IsEmpty() && Research->LocalGeneration.Available())
                 Row->AddSlot().AutoWidth()
                     [SNew(SButton).Text(FText::FromString(TEXT("この写真で表面を作り直す")))
@@ -475,10 +449,9 @@ void SProductResearch::Tick(const FGeometry &Geometry, double Time, float Delta)
             const auto Brush = MakePhotoBrush(Comparison);
             PhotoUseRows->AddSlot().AutoHeight().Padding(0, 3)
                 [SNew(SVerticalBox) +
-                    SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Font(YohakuUI::Font(10))
-                        .ColorAndOpacity(YohakuUI::Muted).Text(FText::FromString(Photo.PhotoId.IsEmpty() ? Photo.Label : Photo.bAligned
+                    SVerticalBox::Slot().AutoHeight()[YohakuUI::Label(Photo.PhotoId.IsEmpty() ? Photo.Label : Photo.bAligned
                             ? TEXT("左　元写真　　右　3D（照合した角度）")
-                            : TEXT("左　元写真　　右　3D（撮影角度を照合できませんでした）")))] +
+                            : TEXT("左　元写真　　右　3D（撮影角度を照合できませんでした）"), 10, &YohakuUI::Muted)] +
                     SVerticalBox::Slot().AutoHeight()[SNew(SBox).MaxDesiredWidth(340).MaxDesiredHeight(175)
                         [SNew(SScaleBox).Stretch(EStretch::ScaleToFit)[SNew(SImage).Image(&Brush.Get())]]]];
         }

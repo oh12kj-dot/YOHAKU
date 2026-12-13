@@ -226,6 +226,10 @@ class YOHAKU_API ARoomController : public APlayerController
     bool Execute(const Yohaku::FEdit &Edit);
     void StartReferencePlacement(Yohaku::EVariant Variant);
     void StartPlacement(Yohaku::EVariant Variant);
+    // Shared tail of every "begin placement" entry point (Cancel, Place tool, preview item,
+    // optional pending asset registration, notice, optional viewport focus).
+    void BeginPlacement(const FString &AssetId, const Yohaku::FAsset *PendingAsset, double Yaw,
+                        const FString &NoticeText, bool bFocusViewport = false);
     void SetTool(ERoomTool NewTool);
     void SetRoom(double W, double D, double H);
     void SetFinish(int32 Finish);

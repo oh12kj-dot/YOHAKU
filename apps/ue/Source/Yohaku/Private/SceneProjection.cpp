@@ -34,6 +34,33 @@ UMaterialInterface *Finish(bool Floor, int32 Index)
     const FString Name = Floor ? Floors[FMath::Clamp(Index, 0, 3)] : Walls[FMath::Clamp(Index, 0, 4)];
     return LoadObject<UMaterialInterface>(nullptr, *(TEXT("/Game/Finishes/M_") + Name + TEXT(".M_") + Name));
 }
+// Named finish material paths: the one spelling, instead of the literal repeated at
+// every Piece/Cube/Lathe call site. Loads go through a small cache (Cube is called
+// per component; LoadObject per call re-resolves the path every time).
+constexpr const TCHAR *kFinishChalk = TEXT("/Game/Finishes/M_Chalk.M_Chalk");
+constexpr const TCHAR *kFinishIvory = TEXT("/Game/Finishes/M_Ivory.M_Ivory");
+constexpr const TCHAR *kFinishSlate = TEXT("/Game/Finishes/M_Slate.M_Slate");
+constexpr const TCHAR *kFinishWhiteWood = TEXT("/Game/Finishes/M_WhiteWood.M_WhiteWood");
+constexpr const TCHAR *kFinishWalnut = TEXT("/Game/Finishes/M_Walnut.M_Walnut");
+constexpr const TCHAR *kFinishWhiteOak = TEXT("/Game/Finishes/M_WhiteOak.M_WhiteOak");
+constexpr const TCHAR *kFinishWindowGlass = TEXT("/Game/Finishes/M_WindowGlass.M_WindowGlass");
+constexpr const TCHAR *kFinishMatteSilver = TEXT("/Game/Finishes/M_MatteSilver.M_MatteSilver");
+constexpr const TCHAR *kFinishLightDiffuser = TEXT("/Game/Finishes/M_LightDiffuser.M_LightDiffuser");
+constexpr const TCHAR *kFinishEditorGrid = TEXT("/Game/Finishes/M_EditorGrid.M_EditorGrid");
+UMaterialInterface *LoadFinishMaterial(const TCHAR *Path)
+{
+    static TMap<FString, UMaterialInterface *> Cache;
+    if (auto *Found = Cache.Find(Path))
+        return *Found;
+    auto *Mat = LoadObject<UMaterialInterface>(nullptr, Path);
+    Cache.Add(Path, Mat);
+    return Mat;
+}
+FGuid PickFrom(const TMap<const UPrimitiveComponent *, FGuid> &Map, const UPrimitiveComponent *C)
+{
+    const auto *Id = Map.Find(C);
+    return Id ? *Id : FGuid();
+}
 TArray<int32> Triangulate(const TArray<FVector2D> &P)
 {
     TArray<int32> Remaining, Out;
@@ -172,7 +199,7 @@ bool AYFurnitureActor::BuildGenerated(const Yohaku::FAsset &A, UMaterialInterfac
     if (Glass.Num())
     {
         C->CreateMeshSection_LinearColor(1, V, Glass, N, UV, M.Colors, Tangents, false);
-        C->SetMaterial(1, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Finishes/M_WindowGlass.M_WindowGlass")));
+        C->SetMaterial(1, LoadFinishMaterial(kFinishWindowGlass));
     }
     C->SetMaterial(0, Material ? Material
                                : LoadObject<UMaterialInterface>(
@@ -207,10 +234,6 @@ bool AYSceneProjection::ResolveBuiltin(const FString &Id, const FString &Hash, Y
 {
     if (!Yohaku::BuiltinAsset(Id, Hash, A, Error))
         return false;
-    if (!Brown)
-        Brown = LoadObject<UFurnitureDefinition>(nullptr, TEXT("/Game/Catalog/PSFBrown.PSFBrown"));
-    if (!BlueGray)
-        BlueGray = LoadObject<UFurnitureDefinition>(nullptr, TEXT("/Game/Catalog/PSFBlueGray.PSFBlueGray"));
     auto *D = DefinitionForAsset(Id);
     if (!D)
     {
@@ -255,7 +278,7 @@ double LightEmitMm(const Yohaku::FLight &L, double Ceiling)
 }
 const TCHAR *DiffuserMaterial(bool Lit)
 {
-    return Lit ? TEXT("/Game/Finishes/M_LightDiffuser.M_LightDiffuser") : TEXT("/Game/Finishes/M_Chalk.M_Chalk");
+    return Lit ? kFinishLightDiffuser : kFinishChalk;
 }
 }
 UStaticMeshComponent *AYSceneProjection::Cube(const FVector &Position, const FVector &Size, double Yaw,
@@ -272,7 +295,7 @@ UStaticMeshComponent *AYSceneProjection::Cube(const FVector &Position, const FVe
     C->SetCollisionResponseToAllChannels(ECR_Ignore);
     C->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
     if (!Material.IsEmpty())
-        C->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, *Material));
+        C->SetMaterial(0, LoadFinishMaterial(*Material));
     C->RegisterComponent();
     Architecture.Add(C);
     RoomPicks.Add(C, Room);
@@ -362,7 +385,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
             // field) keeps sun and sky out of the roof in every view. No collision: clicks pass through.
             const FVector2D Lo = R.Min(), Hi = R.Max();
             auto *Roof = Cube({(Lo.X + Hi.X) / 20, (Lo.Y + Hi.Y) / 20, R.Height / 10 + 6}, {(Hi.X - Lo.X) / 10 + 20, (Hi.Y - Lo.Y) / 10 + 20, 10}, 0,
-                              TEXT("/Game/Finishes/M_Chalk.M_Chalk"), {}, {});
+                              kFinishChalk, {}, {});
             Roof->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Roof->SetCastHiddenShadow(true);
             Roof->bAffectIndirectLightingWhileHidden = true;
@@ -464,11 +487,11 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
         auto A = W->A + T * O.Offset, B = A + T * O.Width;
         double Yaw = FMath::RadiansToDegrees(FMath::Atan2(T.Y, T.X));
         // Doors are white painted wood (leaf and jamb), the entrance door dark wood; windows keep the light oak frame.
-        const FString WhiteWood = TEXT("/Game/Finishes/M_WhiteWood.M_WhiteWood");
-        const FString DarkWood = TEXT("/Game/Finishes/M_Walnut.M_Walnut");
+        const FString WhiteWood = kFinishWhiteWood;
+        const FString DarkWood = kFinishWalnut;
         const bool Entrance = O.Kind == Yohaku::EOpeningKind::Door && O.DoorType == Yohaku::EDoorType::Entrance;
         FString Frame = O.Kind == Yohaku::EOpeningKind::Door ? (Entrance ? DarkWood : WhiteWood)
-                                                             : TEXT("/Game/Finishes/M_WhiteOak.M_WhiteOak");
+                                                             : kFinishWhiteOak;
         for (auto P : {A, B})
             Cube({P.X / 10, P.Y / 10, (O.Sill + O.Height / 2) / 10}, {6, 12, O.Height / 10}, Yaw, Frame, W->Id,
                  W->RoomId);
@@ -477,7 +500,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
         if (O.Kind == Yohaku::EOpeningKind::Window)
         {
             Cube({Mid.X / 10, Mid.Y / 10, O.Sill / 10}, {O.Width / 10, 12, 6}, Yaw, Frame, W->Id, W->RoomId);
-            const FString Glass = TEXT("/Game/Finishes/M_WindowGlass.M_WindowGlass");
+            const FString Glass = kFinishWindowGlass;
             auto Piece = [&](double X, double Depth, double Z, double Width, double Thickness, double Height,
                              const FString &Material) {
                 const auto P = A + T * X + N * Depth;
@@ -498,12 +521,12 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
                 Sash(O.Width / 4, O.Width / 2 + 18, -18);
                 Sash(O.Width * .75, O.Width / 2 + 18, 18);
                 for (double X : {O.Width / 2 - 34, O.Width / 2 + 34})
-                    Piece(X, 38, O.Height / 2, 10, 12, 100, TEXT("/Game/Finishes/M_Slate.M_Slate"));
+                    Piece(X, 38, O.Height / 2, 10, 12, 100, kFinishSlate);
             }
             else if (O.WindowType == Yohaku::EWindowType::Casement)
             {
                 Sash(O.Width / 2, O.Width - 24, 0);
-                Piece(O.Width - 66, 28, O.Height / 2, 12, 12, 120, TEXT("/Game/Finishes/M_Slate.M_Slate"));
+                Piece(O.Width - 66, 28, O.Height / 2, 12, 12, 120, kFinishSlate);
                 for (double Z : {O.Height * .2, O.Height * .8})
                     Piece(32, 20, Z, 14, 22, 60, Frame);
             }
@@ -512,7 +535,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
         }
         else
         {
-            const FString Silver = TEXT("/Game/Finishes/M_MatteSilver.M_MatteSilver");
+            const FString Silver = kFinishMatteSilver;
             const auto Out = N * (O.SwingInward ? 1. : -1.);
             auto YawOf = [](FVector2D D) { return FMath::RadiansToDegrees(FMath::Atan2(D.Y, D.X)); };
             // Hardware: Local = (along from the leaf origin, out from the leaf centre plane, up), all mm.
@@ -538,7 +561,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
                 // The fixed leaves are set into an opaque recess. The seam and top reveal show its shadow.
                 const auto Back = (A + B) * .5 - Out * 32;
                 Cube({Back.X / 10, Back.Y / 10, O.Height / 20}, {O.Width / 10, 3, O.Height / 10}, YawOf(T),
-                     TEXT("/Game/Finishes/M_Slate.M_Slate"), W->Id, W->RoomId);
+                     kFinishSlate, W->Id, W->RoomId);
                 for (const bool AtEnd : {false, true})
                 {
                     const FVector2D Along = AtEnd ? -T : T;
@@ -658,9 +681,9 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
             const FVector Normal(FMath::Cos(L.Yaw), FMath::Sin(L.Yaw), 0);
             const double YawDeg = FMath::RadiansToDegrees(L.Yaw);
             const FVector Plate(L.X / 10, L.Z / 10, L.Height / 10);
-            auto *Base = Cube(Plate, {1, 7, 12}, YawDeg, TEXT("/Game/Finishes/M_Chalk.M_Chalk"), {}, L.RoomId);
+            auto *Base = Cube(Plate, {1, 7, 12}, YawDeg, kFinishChalk, {}, L.RoomId);
             auto *Rocker = Cube(Plate + Normal * .8 + FVector(0, 0, L.bOn ? 1.2 : -1.2), {.8, 4, 4}, YawDeg,
-                                L.bOn ? TEXT("/Game/Finishes/M_Ivory.M_Ivory") : TEXT("/Game/Finishes/M_Slate.M_Slate"), {}, L.RoomId);
+                                L.bOn ? kFinishIvory : kFinishSlate, {}, L.RoomId);
             LightPicks.Add(Base, L.Id);
             LightPicks.Add(Rocker, L.Id);
             LightFixtures.Add(L.Id, Base);
@@ -701,7 +724,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
         if (L.bCeiling)
         {
             const TCHAR *Glow = DiffuserMaterial(Lit);
-            const TCHAR *White = TEXT("/Game/Finishes/M_Chalk.M_Chalk");
+            const TCHAR *White = kFinishChalk;
             auto Register = [&](UMeshComponent *C) {
                 C->SetMobility(EComponentMobility::Movable);
                 C->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -750,7 +773,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
                 C->bUseComplexAsSimpleCollision = true;
                 // Collision so a click on a ceiling or pendant fixture selects it (it is the only pick target).
                 C->CreateMeshSection_LinearColor(0, V, T, N, UV, {}, {}, true);
-                C->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, Material));
+                C->SetMaterial(0, LoadFinishMaterial(Material));
                 return Register(C);
             };
             auto Arc = [](double Radius, double Depth, double FromDeg, double ToDeg, double Z0, int32 Steps) {
@@ -784,7 +807,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
                 const double Top = PendantTopMm(L, Ceiling);
                 // Ceiling canopy and a thin black cord down to the fixture.
                 Lathe({{0, 0}, {55, 0}, {55, -22}, {0, -22}}, Ceiling, White);
-                Lathe({{3.5, 0}, {3.5, -(Ceiling - 22 - Top)}}, Ceiling - 22, TEXT("/Game/Finishes/M_Slate.M_Slate"));
+                Lathe({{3.5, 0}, {3.5, -(Ceiling - 22 - Top)}}, Ceiling - 22, kFinishSlate);
                 auto Bulb = [&](double R) {
                     LightDiffusers.Add(L.Id, Lathe(Arc(R, R, 0, 180, 0, 16), LightEmitMm(L, Ceiling) + R, Glow));
                 };
@@ -799,7 +822,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
                 case Yohaku::EPendantStyle::Drum:
                     // Fabric drum shade, open top and bottom, with the bulb glowing inside.
                     Bulb(32);
-                    Fixture = Lathe({{220, 0}, {220, -Height}}, Top, TEXT("/Game/Finishes/M_Ivory.M_Ivory"), DiameterScale);
+                    Fixture = Lathe({{220, 0}, {220, -Height}}, Top, kFinishIvory, DiameterScale);
                     break;
                 case Yohaku::EPendantStyle::Dome:
                     // Shallow white dome shade open at the bottom; the bulb shows from below.
@@ -815,7 +838,7 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
             }
         }
         else
-            Fixture = Cube(Position + FVector(0, 0, 3), {12 * DiameterScale, 12 * DiameterScale, 3}, 0, TEXT("/Game/Finishes/M_Chalk.M_Chalk"), {}, L.RoomId);
+            Fixture = Cube(Position + FVector(0, 0, 3), {12 * DiameterScale, 12 * DiameterScale, 3}, 0, kFinishChalk, {}, L.RoomId);
         LightPicks.Add(Fixture, L.Id);
         LightFixtures.Add(L.Id, Fixture);
     }
@@ -857,8 +880,8 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
     Grid->SetCastShadow(false);
     // The translucent M_EditorGrid changed floor pixels by only ~5-20/255 on light wood (measured by diffing
     // grid on/off captures), so it read as "no grid". The opaque slate finish stays legible on every floor.
-    auto *GridMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Finishes/M_Slate.M_Slate"));
-    Grid->SetMaterial(0, GridMaterial ? GridMaterial : LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Finishes/M_EditorGrid.M_EditorGrid")));
+    auto *GridMaterial = LoadFinishMaterial(kFinishSlate);
+    Grid->SetMaterial(0, GridMaterial ? GridMaterial : LoadFinishMaterial(kFinishEditorGrid));
     Grid->RegisterComponent();
     Grid->SetVisibility(bBuildGridVisible);
     Architecture.Add(Grid);
@@ -873,10 +896,6 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
 void AYSceneProjection::Reconcile(const Yohaku::FScene &S, const FGuid &Selected)
 {
     RenderError.Reset();
-    if (!Brown)
-        Brown = LoadObject<UFurnitureDefinition>(nullptr, TEXT("/Game/Catalog/PSFBrown.PSFBrown"));
-    if (!BlueGray)
-        BlueGray = LoadObject<UFurnitureDefinition>(nullptr, TEXT("/Game/Catalog/PSFBlueGray.PSFBlueGray"));
     if (bTransientArchitecture || CachedRooms != S.Rooms || CachedOpenings != S.Openings ||
         CachedColumns != S.Columns || CachedLights != S.Lights || CachedStrokes != S.StrokeWalls ||
         CachedCells != S.FloorCells)
@@ -1065,7 +1084,7 @@ void AYSceneProjection::SetFirstPerson(bool Walking)
             if (const auto *Actor = CustomLightActors.Find(L.Id))
                 (*Actor)->GetLightComponent()->SetVisibility(Lit);
             if (const auto *Diffuser = LightDiffusers.Find(L.Id))
-                (*Diffuser)->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, DiffuserMaterial(Lit)));
+                (*Diffuser)->SetMaterial(0, LoadFinishMaterial(DiffuserMaterial(Lit)));
         }
     }
     bFirstPerson = Walking;
@@ -1092,27 +1111,11 @@ void AYSceneProjection::Cutaway(const FVector &C)
                                                                                    Visible ? ECR_Block : ECR_Ignore);
     }
 }
-FGuid AYSceneProjection::PickWall(const UPrimitiveComponent *C) const
-{
-    const auto *Id = WallPicks.Find(C);
-    return Id ? *Id : FGuid();
-}
-FGuid AYSceneProjection::PickRoom(const UPrimitiveComponent *C) const
-{
-    const auto *Id = RoomPicks.Find(C);
-    return Id ? *Id : FGuid();
-}
+FGuid AYSceneProjection::PickWall(const UPrimitiveComponent *C) const { return PickFrom(WallPicks, C); }
+FGuid AYSceneProjection::PickRoom(const UPrimitiveComponent *C) const { return PickFrom(RoomPicks, C); }
 
-FGuid AYSceneProjection::PickColumn(const UPrimitiveComponent *C) const
-{
-    const auto *Id = ColumnPicks.Find(C);
-    return Id ? *Id : FGuid();
-}
-FGuid AYSceneProjection::PickLight(const UPrimitiveComponent *C) const
-{
-    const auto *Id = LightPicks.Find(C);
-    return Id ? *Id : FGuid();
-}
+FGuid AYSceneProjection::PickColumn(const UPrimitiveComponent *C) const { return PickFrom(ColumnPicks, C); }
+FGuid AYSceneProjection::PickLight(const UPrimitiveComponent *C) const { return PickFrom(LightPicks, C); }
 
 void AYSceneProjection::PreviewColumn(const Yohaku::FColumn &C)
 {
@@ -1151,7 +1154,7 @@ void AYSceneProjection::PreviewLight(const Yohaku::FLight &L)
     {
         const FVector Size = L.bSwitch ? FVector(1, 7, 12) : FVector(12, 12, 3);
         auto *Mesh = Cube(Target, Size, 0,
-                          TEXT("/Game/Finishes/M_Chalk.M_Chalk"), {}, {});
+                          kFinishChalk, {}, {});
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         LightFixtures.Add(L.Id, Mesh);
         bTransientArchitecture = true;
@@ -1181,11 +1184,7 @@ void AYSceneProjection::PreviewLight(const Yohaku::FLight &L)
         Anchor->SetRelativeRotation(FRotator(0, Yaw, 0));
 }
 
-FGuid AYSceneProjection::PickOpening(const UPrimitiveComponent *C) const
-{
-    const auto *Id = OpeningPicks.Find(C);
-    return Id ? *Id : FGuid();
-}
+FGuid AYSceneProjection::PickOpening(const UPrimitiveComponent *C) const { return PickFrom(OpeningPicks, C); }
 
 UMaterialInterface *AYSceneProjection::GeneratedMaterial(const Yohaku::FAsset &A)
 {
@@ -1267,37 +1266,33 @@ void AYSceneProjection::ReleaseUnusedGeneratedMaterials()
     }
 }
 
-FGuid AYSceneProjection::PickFloor(const UPrimitiveComponent *C) const
-{
-    const auto *Id = FloorPicks.Find(C);
-    return Id ? *Id : FGuid();
-}
+FGuid AYSceneProjection::PickFloor(const UPrimitiveComponent *C) const { return PickFrom(FloorPicks, C); }
 
 UFurnitureDefinition *AYSceneProjection::DefinitionForAsset(const FString &Id)
 {
-    if (Id == TEXT("study-psf-v4-brown"))
+    struct FEntry
     {
-        if (!BrownV4)
-            BrownV4 = LoadObject<UFurnitureDefinition>(nullptr, TEXT("/Game/Catalog/PSFV4Brown.PSFV4Brown"));
-        return BrownV4;
-    }
-    if (Id == TEXT("study-psf-v4-blue-gray"))
+        FString Id;
+        const TCHAR *Path;
+        UFurnitureDefinition **Slot;
+    };
+    static const TArray<FEntry> Entries = {
+        {TEXT("study-psf-v4-brown"), TEXT("/Game/Catalog/PSFV4Brown.PSFV4Brown"), nullptr},
+        {TEXT("study-psf-v4-blue-gray"), TEXT("/Game/Catalog/PSFV4BlueGray.PSFV4BlueGray"), nullptr},
+        {Yohaku::VariantId(Yohaku::EVariant::Brown), TEXT("/Game/Catalog/PSFBrown.PSFBrown"), nullptr},
+        {Yohaku::VariantId(Yohaku::EVariant::BlueGray), TEXT("/Game/Catalog/PSFBlueGray.PSFBlueGray"), nullptr},
+    };
+    // Slots are bound on first use (member pointers cannot be in the static table above).
+    static TObjectPtr<UFurnitureDefinition> AYSceneProjection::*MemberSlots[] = {&AYSceneProjection::BrownV4, &AYSceneProjection::BlueGrayV4,
+                                                                     &AYSceneProjection::Brown, &AYSceneProjection::BlueGray};
+    for (int32 I = 0; I < Entries.Num(); ++I)
     {
-        if (!BlueGrayV4)
-            BlueGrayV4 = LoadObject<UFurnitureDefinition>(nullptr, TEXT("/Game/Catalog/PSFV4BlueGray.PSFV4BlueGray"));
-        return BlueGrayV4;
-    }
-    if (Id == Yohaku::VariantId(Yohaku::EVariant::Brown))
-    {
-        if (!Brown)
-            Brown = LoadObject<UFurnitureDefinition>(nullptr, TEXT("/Game/Catalog/PSFBrown.PSFBrown"));
-        return Brown;
-    }
-    if (Id == Yohaku::VariantId(Yohaku::EVariant::BlueGray))
-    {
-        if (!BlueGray)
-            BlueGray = LoadObject<UFurnitureDefinition>(nullptr, TEXT("/Game/Catalog/PSFBlueGray.PSFBlueGray"));
-        return BlueGray;
+        if (Id != Entries[I].Id)
+            continue;
+        TObjectPtr<UFurnitureDefinition> &Slot = this->*MemberSlots[I];
+        if (!Slot)
+            Slot = LoadObject<UFurnitureDefinition>(nullptr, Entries[I].Path);
+        return Slot;
     }
     return nullptr;
 }

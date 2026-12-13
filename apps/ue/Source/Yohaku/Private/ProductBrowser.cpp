@@ -21,17 +21,14 @@ const TCHAR *const UnicoHome = TEXT("https://www.unico-fan.co.jp/");
 TSharedRef<SWidget> BarButton(const FString &Label, TFunction<void()> Action, TFunction<bool()> Enabled, bool bPrimary = false,
                               const FString &Hint = FString())
 {
-    return SNew(SButton)
-        .ButtonStyle(bPrimary ? &YohakuUI::PrimaryButtonStyle() : &YohakuUI::EditorButtonStyle())
-        .IsFocusable(false)
-        .ContentPadding(FMargin(10, 6))
-        .ToolTipText(FText::FromString(Hint))
-        .IsEnabled_Lambda([Enabled]() { return Enabled(); })
-        .OnClicked_Lambda([Action]() {
-            Action();
-            return FReply::Handled();
-        })[SNew(STextBlock).Font(YohakuUI::Font(11, bPrimary)).ColorAndOpacity(bPrimary ? FSlateColor::UseForeground() : FSlateColor(YohakuUI::Ink))
-               .Text(FText::FromString(Label))];
+    YohakuUI::FUiButtonOptions Opt;
+    Opt.Style = bPrimary ? &YohakuUI::PrimaryButtonStyle() : &YohakuUI::EditorButtonStyle();
+    Opt.Enabled = Enabled;
+    Opt.Hint = Hint;
+    Opt.Padding = FMargin(10, 6);
+    Opt.bStrongText = bPrimary;
+    Opt.TextColor = bPrimary ? nullptr : &YohakuUI::Ink;
+    return YohakuUI::UiButton(Label, Action, Opt);
 }
 } // namespace
 
