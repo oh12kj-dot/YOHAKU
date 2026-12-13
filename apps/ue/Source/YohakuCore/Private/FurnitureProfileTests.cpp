@@ -10,7 +10,7 @@ FString Entry(const FString &Patch = FString(), const FString &With = FString())
     FString S = TEXT(R"({"versionHash":"@HASH@","category":"sofa","placement":"either","front":"+y","sizeMm":[1500.0,870.0,820.0],"hasLegs":false,)"
                      R"("colours":[{"lab":[48.2,3.1,-20.4],"hex":"#6a7f98","share":0.62,"metal":false},{"lab":[80.0,0.5,1.0],"hex":"#cfcfcb","share":0.38,"metal":true}],)"
                      R"("materials":["fabric","wood"],"tastes":[{"name":"scandinavian","confidence":0.8}],)"
-                     R"("sources":{"category":"name","tastes":"ai","colours":"texture"},"user":{"category":"armchair"}})");
+                     R"("sources":{"category":"name","tastes":"ai","colours":"texture"},"user":{"note":"hand"}})");
     S = S.Replace(TEXT("@HASH@"), *Hash, ESearchCase::CaseSensitive);
     return Patch.IsEmpty() ? S : S.Replace(*Patch, *With, ESearchCase::CaseSensitive);
 }
@@ -57,7 +57,34 @@ bool FYohakuFurnitureProfile::RunTest(const FString &)
     TestTrue(TEXT("Materials and tastes"), P->Materials == TArray<FString>({TEXT("fabric"), TEXT("wood")}) && P->Tastes.Num() == 1 &&
                                                P->Tastes[0].Name == TEXT("scandinavian") && FMath::IsNearlyEqual(P->Tastes[0].Confidence, 0.8));
     TestTrue(TEXT("Sources and user"), P->CategorySource == TEXT("name") && P->TastesSource == TEXT("ai") && P->ColoursSource == TEXT("texture") &&
-                                           P->User.IsValid() && P->User->GetStringField(TEXT("category")) == TEXT("armchair"));
+                                           P->User.IsValid() && P->User->GetStringField(TEXT("note")) == TEXT("hand"));
+    TestTrue(TEXT("No user override and no rules version"), !P->bUserCategory && !P->bUserFront && P->RulesVersion == 0 && !Good.IsCurrent(TEXT("study-mv-a"), Hash));
+    // 2026-12-13 review, item 4: the user's category and front win over the profiler's; the placement follows the user's category; an unknown
+    // user value is ignored (the entry stays); the rules version says whether the profiler has to rebuild the entry.
+    {
+        struct FCase { const TCHAR *User; EFurnitureCategory Cat; EFurniturePlacement Place; bool bFront; bool bUserCat; bool bUserFront; };
+        const FCase Cases[] = {
+            {TEXT("{\"category\":\"armchair\"}"), EFurnitureCategory::Armchair, EFurniturePlacement::Either, true, true, false},
+            {TEXT("{\"category\":\"cabinet\"}"), EFurnitureCategory::Cabinet, EFurniturePlacement::Wall, true, true, false},
+            {TEXT("{\"category\":\"cabinet\",\"placement\":\"free\"}"), EFurnitureCategory::Cabinet, EFurniturePlacement::Free, true, true, false},
+            {TEXT("{\"front\":\"-y\"}"), EFurnitureCategory::Sofa, EFurniturePlacement::Either, false, false, true},
+            {TEXT("{\"category\":\"throne\",\"front\":\"left\"}"), EFurnitureCategory::Sofa, EFurniturePlacement::Either, true, false, false}};
+        for (const FCase &K : Cases)
+        {
+            FFurnitureProfiles One;
+            Rejected.Reset();
+            const FString Json = File({{TEXT("study-mv-a"), Entry(TEXT("\"user\":{\"note\":\"hand\"}"), FString(TEXT("\"user\":")) + K.User)}});
+            const FFurnitureProfile *Q = One.Parse(Json, Error, &Rejected) ? One.Find(TEXT("study-mv-a"), Hash) : nullptr;
+            TestTrue(*FString::Printf(TEXT("User values %s"), K.User), Q && Rejected.Num() == 0 && Q->Category == K.Cat && Q->Placement == K.Place &&
+                                                                         Q->bFrontPositiveY == K.bFront && Q->bUserCategory == K.bUserCat && Q->bUserFront == K.bUserFront &&
+                                                                         (Q->CategorySource == TEXT("user")) == K.bUserCat);
+        }
+        FFurnitureProfiles Fresh;
+        const FString Json = File({{TEXT("study-mv-a"), Entry(TEXT("\"hasLegs\":false,"), FString::Printf(TEXT("\"hasLegs\":false,\"rulesVersion\":%d,"), FurnitureProfileRulesVersion))}});
+        TestTrue(TEXT("Rules version read and current"), Fresh.Parse(Json, Error) && Fresh.Find(TEXT("study-mv-a"), Hash) &&
+                                                          Fresh.Find(TEXT("study-mv-a"), Hash)->RulesVersion == FurnitureProfileRulesVersion && Fresh.IsCurrent(TEXT("study-mv-a"), Hash));
+        TestFalse(TEXT("Not current for another hash"), Fresh.IsCurrent(TEXT("study-mv-a"), Hash.Replace(TEXT("0123"), TEXT("ffff"))));
+    }
     TestEqual(TEXT("Category name"), FurnitureCategoryName(P->Category), FString(TEXT("sofa")));
     TestNull(TEXT("A changed model (other hash) has no profile"), Good.Find(TEXT("study-mv-a"), Hash.Replace(TEXT("0123"), TEXT("ffff"))));
     TestNull(TEXT("Unknown id"), Good.Find(TEXT("study-mv-b"), Hash));
@@ -73,7 +100,9 @@ bool FYohakuFurnitureProfile::RunTest(const FString &)
         {TEXT("#6a7f98"), TEXT("#6A7F9")},                                            // hex
         {TEXT("\"confidence\":0.8"), TEXT("\"confidence\":2")},                       // range
         {TEXT("\"hasLegs\":false"), TEXT("\"hasLegs\":0")},                           // type
-        {TEXT("\"user\":{\"category\":\"armchair\"}"), TEXT("\"user\":[]")},          // type
+        {TEXT("\"user\":{\"note\":\"hand\"}"), TEXT("\"user\":[]")},                // type
+        {TEXT("\"hasLegs\":false,"), TEXT("\"hasLegs\":false,\"rulesVersion\":\"2\",")},     // rulesVersion type
+        {TEXT("\"hasLegs\":false,"), TEXT("\"hasLegs\":false,\"rulesVersion\":1.5,")},       // rulesVersion not whole
         {TEXT("\"colours\":[{\"lab\":[48.2,3.1,-20.4],\"hex\":\"#6a7f98\",\"share\":0.62,\"metal\":false},{\"lab\":[80.0,0.5,1.0],\"hex\":\"#cfcfcb\",\"share\":0.38,\"metal\":true}]"),
          TEXT("\"colours\":[]")},                                                      // empty
         {TEXT("\"hasLegs\":false,"), TEXT("\"hasLegs\":false,\"surprise\":1,")},      // unknown key

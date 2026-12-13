@@ -41,6 +41,16 @@ class Names(unittest.TestCase):
             self.assertEqual(FP.classify_name(name),expected,name)
     def test_unknown_is_none_and_bed_does_not_match_inside_a_word(self):
         self.assertIsNone(FP.classify_name('mystery object'));self.assertIsNone(FP.classify_name('embedded thing'))
+    def test_names_that_were_misread_before_rules_version_2(self):
+        # each of these was read wrongly by the version 1 rules (2026-12-13 review, item 2)
+        for name,expected in [('デスクライト','lamp'),('LEDデスクライト ホワイト','lamp'),('テーブルランプ','lamp'),('ベッドサイドランプ','lamp'),
+            ('フロアランプ','lamp'),('ペンダントライト','lamp'),('Table lamp','lamp'),('Desk lamp','lamp'),
+            ('キッチンボード','cabinet'),('キッチンカウンター','cabinet'),('食器棚','cabinet'),('レンジ台','cabinet'),('下駄箱','cabinet'),('シューズボックス','cabinet'),
+            ('ハンガーラック','wardrobe'),('TVスタンド','tv_board'),('テレビスタンド WALL','tv_board'),
+            ('ラグ ライトベージュ','rug'),('冷蔵庫 ライトグレー','appliance'),('フロアクッション ライトグレー',None),('ソファ ライトグレー','sofa'),
+            ('Rug light grey','rug'),('ダイニングベンチ','stool'),('ちゃぶ台','coffee_table'),('座卓','coffee_table'),('ドレッサー','desk'),
+            ('キッチンワゴン','side_table'),('スタンドライト','lamp'),('ライト','lamp'),('ベッドサイドテーブル','side_table'),('ベッド','bed'),('学習机','desk')]:
+            self.assertEqual(FP.classify_name(name),expected,name)
     def test_bare_table_is_split_by_size(self):
         self.assertEqual(FP.classify_name('HALF ROUND TABLE',[1000,800,720]),'dining_table')
         self.assertEqual(FP.classify_name('Round table',[800,800,400]),'coffee_table')
@@ -181,6 +191,14 @@ class Driver(unittest.TestCase):
         m=json.loads((self.models/'study-mv-a/manifest.json').read_text());m['sizeMm']=[1600,870,820];(self.models/'study-mv-a/manifest.json').write_text(json.dumps(m))
         r=FP.run(self.models,self.text,use_ai=False);self.assertEqual(r['profiled'],['study-mv-a']);p=self.load()['profiles']['study-mv-a']
         self.assertEqual(p['user'],{'category':'armchair'});self.assertEqual(p['sizeMm'][0],1600.)
+    def test_profiles_of_older_name_rules_are_rebuilt_and_keep_user_values(self):
+        FP.run(self.models,self.text,use_ai=False);doc=self.load()
+        self.assertEqual({p['rulesVersion'] for p in doc['profiles'].values()},{FP.RULES_VERSION})
+        old=doc['profiles']['study-mv-a'];del old['rulesVersion'];old['category']='lamp';old['user']={'front':'-y'}   # as written by the version 1 rules
+        (self.models/FP.OUTPUT_NAME).write_text(json.dumps(doc))
+        r=FP.run(self.models,self.text,use_ai=False);self.assertEqual(r['profiled'],['study-mv-a'])
+        p=self.load()['profiles']['study-mv-a'];self.assertEqual((p['category'],p['rulesVersion'],p['user']),('sofa',FP.RULES_VERSION,{'front':'-y'}))
+        self.assertEqual(FP.run(self.models,self.text,use_ai=False)['profiled'],[])
     def test_only_touches_one_model(self):
         FP.run(self.models,self.text,use_ai=False);m=json.loads((self.models/'study-mv-b/manifest.json').read_text());m['sizeMm']=[1300,600,720];(self.models/'study-mv-b/manifest.json').write_text(json.dumps(m))
         r=FP.run(self.models,self.text,use_ai=False,only='study-mv-a');self.assertEqual(r['profiled'],[]);self.assertEqual(self.load()['profiles']['study-mv-b']['sizeMm'][0],1200.)

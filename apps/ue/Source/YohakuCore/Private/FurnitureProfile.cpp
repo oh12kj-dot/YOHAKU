@@ -37,6 +37,23 @@ const TCHAR *const MaterialNames[] = {TEXT("wood"), TEXT("fabric"), TEXT("leathe
 const TCHAR *const TasteNames[] = {TEXT("natural"), TEXT("scandinavian"), TEXT("modern"), TEXT("minimal"), TEXT("industrial"),
                                     TEXT("vintage"), TEXT("japanese"), TEXT("midcentury"), TEXT("classic")};
 
+// furniture_profile.py PLACEMENT: the placement that goes with a category (keep the two equal).
+EFurniturePlacement DefaultPlacement(EFurnitureCategory C)
+{
+    switch (C)
+    {
+    case EFurnitureCategory::TvBoard:
+    case EFurnitureCategory::OpenShelf:
+    case EFurnitureCategory::Cabinet:
+    case EFurnitureCategory::Wardrobe:
+    case EFurnitureCategory::Bed: return EFurniturePlacement::Wall;
+    case EFurnitureCategory::CoffeeTable:
+    case EFurnitureCategory::DiningTable:
+    case EFurnitureCategory::Chair:
+    case EFurnitureCategory::Stool: return EFurniturePlacement::Free;
+    default: return EFurniturePlacement::Either;
+    }
+}
 template <int32 N> bool OneOf(const FString &S, const TCHAR *const (&List)[N])
 {
     for (const TCHAR *Name : List)
@@ -94,7 +111,7 @@ bool ReadEntry(const FString &Id, const FJsonObject &O, FFurnitureProfile &P, FS
     auto Fail = [&](const TCHAR *Reason) { Why = Reason; return false; };
     FString Unknown;
     if (!OnlyKeys(O, {TEXT("versionHash"), TEXT("category"), TEXT("placement"), TEXT("front"), TEXT("sizeMm"), TEXT("hasLegs"), TEXT("colours"),
-                      TEXT("materials"), TEXT("materialParts"), TEXT("tastes"), TEXT("sources"), TEXT("user")}, &Unknown))
+                      TEXT("materials"), TEXT("materialParts"), TEXT("tastes"), TEXT("sources"), TEXT("user"), TEXT("rulesVersion")}, &Unknown))
     {
         Why = TEXT("unknown key ") + Unknown;
         return false;
@@ -182,6 +199,30 @@ bool ReadEntry(const FString &Id, const FJsonObject &O, FFurnitureProfile &P, FS
     if (!P.MaterialParts.IsEmpty() && P.MaterialsSource != TEXT("page")) return Fail(TEXT("materialParts without page source"));
     P.User = ObjectOf(O.TryGetField(TEXT("user")));
     if (!P.User) return Fail(TEXT("user"));
+    if (O.HasField(TEXT("rulesVersion")))
+    {
+        double Version = 0;
+        if (!Number(O, TEXT("rulesVersion"), 1, 1000, Version) || Version != FMath::FloorToDouble(Version)) return Fail(TEXT("rulesVersion"));
+        P.RulesVersion = int32(Version);
+    }
+    // Hand-edited values win over the profiler's (2026-12-13 review, item 4). A value the reader does not know is ignored, not an error, so a
+    // typo in the user values never throws away the whole entry.
+    FString UserCategory, UserFront, UserPlacement;
+    if (Text(*P.User, TEXT("category"), UserCategory) && OneOf(UserCategory, CategoryNames))
+    {
+        for (int32 I = 0; I < UE_ARRAY_COUNT(CategoryNames); ++I)
+            if (UserCategory == CategoryNames[I]) P.Category = static_cast<EFurnitureCategory>(I);
+        P.Placement = DefaultPlacement(P.Category); // the profiler's placement belonged to its category
+        P.CategorySource = TEXT("user");
+        P.bUserCategory = true;
+    }
+    if (Text(*P.User, TEXT("placement"), UserPlacement) && (UserPlacement == TEXT("wall") || UserPlacement == TEXT("free") || UserPlacement == TEXT("either")))
+        P.Placement = UserPlacement == TEXT("wall") ? EFurniturePlacement::Wall : UserPlacement == TEXT("free") ? EFurniturePlacement::Free : EFurniturePlacement::Either;
+    if (Text(*P.User, TEXT("front"), UserFront) && (UserFront == TEXT("+y") || UserFront == TEXT("-y")))
+    {
+        P.bFrontPositiveY = UserFront == TEXT("+y");
+        P.bUserFront = true;
+    }
     return true;
 }
 }

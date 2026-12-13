@@ -23,34 +23,51 @@ OUTPUT_NAME='furniture-profiles.json'
 def _word(*words):
     """ASCII words must stand alone (so `bed` does not match `bedside`); Japanese words match anywhere."""
     return '|'.join((r'(?<![a-z])'+re.escape(w)+r'(?![a-z])') if w.isascii() else re.escape(w) for w in words)
+# The version of the name rules below. A profile written with older rules is rebuilt (its `user` values survive), so a fix of the rules
+# reaches models that did not change. Version 2 (2026-12-13): lighting words first, colour words removed, kitchen storage, more names.
+RULES_VERSION=2
 # Order matters: the first matching rule wins (specific before generic).
 CATEGORY_RULES=[
+    # lighting compounds first: デスクライト is a lamp, not a desk; テーブルランプ is a lamp, not a table; ベッドサイドランプ is not a bed
+    ('lamp',_word('デスクライト','デスクランプ','テーブルランプ','テーブルライト','ベッドサイドランプ','ベッドサイドライト','フロアランプ','フロアライト',
+        'スタンドライト','スタンドランプ','ペンダントライト','ペンダントランプ','シーリングライト','ブラケットライト','間接照明','フロアスタンド',
+        'desk lamp','desk light','table lamp','table light','bedside lamp','floor lamp','floor light','pendant lamp','pendant light','ceiling light','standing lamp')),
     ('side_table',_word('サイドテーブル','ナイトテーブル','ベッドサイドテーブル','side table','bedside table','nightstand','end table')),
-    ('coffee_table',_word('ローテーブル','センターテーブル','コーヒーテーブル','リビングテーブル','ソファテーブル','coffee table','center table','centre table','low table','sofa table')),
+    ('coffee_table',_word('ローテーブル','センターテーブル','コーヒーテーブル','リビングテーブル','ソファテーブル','ちゃぶ台','座卓','こたつ','コタツ',
+        'coffee table','center table','centre table','low table','sofa table')),
     ('dining_table',_word('ダイニングテーブル','食卓','dining table')),
-    ('tv_board',_word('TVボード','テレビボード','テレビ台','TV台','AVボード','AV台','AVラック','tv board','tv stand','tv unit','tv cabinet','av board','av stand')),
+    ('tv_board',_word('TVボード','テレビボード','テレビ台','TV台','AVボード','AV台','AVラック','TVスタンド','テレビスタンド','tv board','tv stand','tv unit','tv cabinet','av board','av stand')),
     ('chair',_word('デスクチェア','オフィスチェア','ワークチェア','desk chair','office chair')),
-    ('desk',_word('デスク','書斎机','パソコン机','机','desk')),
+    # kitchen and other closed storage before the generic shelf / kitchen words (食器棚 is not an open shelf, キッチンボード is not an appliance)
+    ('cabinet',_word('食器棚','キッチンボード','キッチンカウンター','キッチン収納','レンジボード','レンジ台','カップボード','下駄箱','シューズボックス','靴箱',
+        'kitchen board','kitchen counter','cupboard','shoe cabinet')),
+    ('wardrobe',_word('ハンガーラック','コートラック','洋服ラック','衣類ラック','clothes rack','coat rack','garment rack')),
+    ('side_table',_word('ワゴン','キッチンワゴン','wagon','trolley')),
+    ('desk',_word('デスク','書斎机','パソコン机','机','ドレッサー','鏡台','desk','vanity')),
     ('sofa',_word('ソファ','カウチ','ラブシート','sofa','couch','loveseat')),
     ('armchair',_word('アームチェア','パーソナルチェア','ラウンジチェア','アームソファ','安楽椅子','armchair','lounge chair','easy chair')),
-    ('stool',_word('スツール','オットマン','stool','ottoman','pouf')),
+    ('stool',_word('スツール','オットマン','ベンチ','stool','ottoman','pouf','bench')),
     ('chair',_word('チェア','椅子','イス','chair')),
     ('bed',_word('ベッド','bed','mattress')),
     ('wardrobe',_word('ワードローブ','クローゼット','衣類収納','洋服ダンス','wardrobe','closet','armoire')),
     ('open_shelf',_word('オープンシェルフ','シェルフ','ラック','本棚','ブックシェルフ','棚','shelf','shelving','rack','bookcase','bookshelf')),
-    ('cabinet',_word('キャビネット','食器棚','カップボード','サイドボード','ダイニングボード','チェスト','タンス','収納','引き出し','cabinet','sideboard','side board','cupboard','dresser','chest','dining board','drawer','storage')),
+    ('cabinet',_word('キャビネット','サイドボード','ダイニングボード','チェスト','タンス','収納','引き出し','cabinet','sideboard','side board','dresser','chest','dining board','drawer','storage')),
     ('dining_table',_word('テーブル','table')),   # generic table; refined by size in classify_name
-    ('lamp',_word('ランプ','ライト','照明','スタンドライト','lamp','light')),
+    ('lamp',_word('ランプ','ライト','照明','lamp','light')),
     ('plant',_word('観葉','植物','フェイクグリーン','plant')),
     ('rug',_word('ラグ','カーペット','絨毯','rug','carpet')),
     ('tv',_word('テレビ','液晶テレビ','有機ELテレビ','television','tv')),   # after tv_board: 'テレビボード' is a board
     ('appliance',_word('冷蔵庫','洗濯機','電子レンジ','エアコン','キッチン','便器','トイレ','洗面','refrigerator','fridge','washing machine','washer','microwave','kitchen','toilet','oven')),
 ]
+# Colour names that contain a category word (ライトグレー holds ライト, "light grey" holds light) are removed before the rules are tried.
+COLOUR_WORDS=re.compile(r'ライト(?:グレー|グレイ|ベージュ|ブラウン|ブルー|グリーン|ピンク|ナチュラル|オーク|イエロー|パープル|カラー|色)'
+    r'|(?<![a-z])light[ -]?(?:grey|gray|beige|brown|blue|green|pink|natural|oak|wood|yellow|purple|colou?r)(?![a-z])',re.I)
 COMPILED=[(c,re.compile(p,re.I)) for c,p in CATEGORY_RULES]
 GENERIC_TABLE=next(p for c,p in COMPILED if c=='dining_table' and p.pattern==_word('テーブル','table'))
 
 def classify_name(text,size_mm=None):
     """Category from product-name keywords, or None. A bare 'table' is split by size: low -> coffee, small -> side, else dining."""
+    text=COLOUR_WORDS.sub(' ',text)
     for category,pattern in COMPILED:
         if pattern.search(text):
             if pattern is GENERIC_TABLE and size_mm:
@@ -303,7 +320,7 @@ def build_photo(folder,ask=None,candidates=None):
     else:materials,material_source=guess_materials(category,colours),'colour'
     entry=dict(category=category,placement=PLACEMENT.get(category,'either'),front=FRONT_PHOTO,sizeMm=size,hasLegs=photo_has_legs(parts,size),
         colours=colours,materials=materials,tastes=tastes_from_ai(answer) if answer else [],
-        sources=dict(category=category_source,tastes='ai' if answer else 'none',colours='texture',materials=material_source),user={})
+        sources=dict(category=category_source,tastes='ai' if answer else 'none',colours='texture',materials=material_source),user={},rulesVersion=RULES_VERSION)
     if page:entry['materialParts']=page_parts
     return entry
 
@@ -325,7 +342,7 @@ def build_text(path,ask=None,candidates=None):
     materials=sorted({TEXT_MATERIAL[p['material']] for p in parts},key=lambda m:-sum(math.prod(p['size']) for p in parts if TEXT_MATERIAL[p['material']]==m))
     return dict(category=category,placement=PLACEMENT.get(category,'either'),front=FRONT_TEXT,sizeMm=size,
         hasLegs=any('leg' in str(p.get('role','')).lower() for p in parts),colours=text_colours(parts),materials=materials,tastes=[],
-        sources=dict(category=source,tastes='none',colours='text-recipe',materials='text-recipe'),user={})
+        sources=dict(category=source,tastes='none',colours='text-recipe',materials='text-recipe'),user={},rulesVersion=RULES_VERSION)
 
 # ---------------------------------------------------------------- driver
 def app_holds_lock(models):
@@ -392,6 +409,8 @@ def run(models,text_models,profile=None,use_ai=True,only=None,force=False,candid
         if kind=='photo' and old and not upgrade:
             wanted,wanted_parts=photo_page_materials(hash_file,candidates)
             upgrade=bool(wanted) and (old.get('sources',{}).get('materials')!='page' or old.get('materials')!=wanted or old.get('materialParts')!=wanted_parts)
+        # A profile written with older name rules is rebuilt once (ADR-044 改善 2026-12-13), so a fix of the rules reaches unchanged models.
+        if old and old.get('rulesVersion',1)!=RULES_VERSION:upgrade=True
         if old and old.get('versionHash')==hashes[mid] and not upgrade and not force:report['kept'].append(mid)
         else:todo.append(mid)
     ai=None

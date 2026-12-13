@@ -75,7 +75,8 @@ TArray<FString> ModelsWithoutProfile(const TArray<const Yohaku::FAsset *> &Asset
     TArray<FString> Out;
     for (const Yohaku::FAsset *Asset : Assets)
     {
-        if (!Asset || Profiles.Find(Asset->Id, Asset->ManifestHash) || Out.Contains(Asset->Id)) continue;
+        // a profile written by older name rules is rebuilt too (it is still used when the profiler cannot run)
+        if (!Asset || Profiles.IsCurrent(Asset->Id, Asset->ManifestHash) || Out.Contains(Asset->Id)) continue;
         const bool bText = Asset->Id.StartsWith(TEXT("text-v2-"));
         const bool bPhoto = Asset->Id.StartsWith(TEXT("study-")) && !Asset->Id.StartsWith(TEXT("study-psf-"));
         if ((bText && IFileManager::Get().FileExists(*(FTextModels::Root() / (Asset->Id + TEXT(".json"))))) ||

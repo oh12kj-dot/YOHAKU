@@ -44,7 +44,14 @@ struct FFurnitureProfile
     FString MaterialsSource; // page | ai | colour | text-recipe; empty in files written before ADR-044 section 10
     TArray<FFurnitureMaterialPart> MaterialParts; // only when MaterialsSource is page
     TSharedPtr<FJsonObject> User; // hand-edited values; never overwritten by the profiler
+    // The version of the profiler's name rules that wrote the entry (0: written before the version was recorded). An entry older than
+    // FurnitureProfileRulesVersion is still used, but the app asks the profiler to rebuild it (its user values survive).
+    int32 RulesVersion = 0;
+    // The category and/or front came from the user values (user.category, user.front) instead of the profiler.
+    bool bUserCategory = false, bUserFront = false;
 };
+// furniture_profile.py RULES_VERSION: keep the two equal.
+constexpr int32 FurnitureProfileRulesVersion = 2;
 
 class YOHAKUCORE_API FFurnitureProfiles
 {
@@ -53,6 +60,12 @@ public:
     bool Parse(const FString &Json, FString &Error, TArray<FString> *Rejected = nullptr);
     // Null unless the id exists and its versionHash equals VersionHash (a changed model has no profile until rebuilt).
     const FFurnitureProfile *Find(const FString &ModelId, const FString &VersionHash) const;
+    // True when the model has a current profile: Find succeeds and it was written by the current name rules.
+    bool IsCurrent(const FString &ModelId, const FString &VersionHash) const
+    {
+        const FFurnitureProfile *P = Find(ModelId, VersionHash);
+        return P && P->RulesVersion >= FurnitureProfileRulesVersion;
+    }
     int32 Num() const { return Profiles.Num(); }
     // For tests that need information about models whose version hash is not a file digest (the built-in models). Replaces an entry of the same model.
     void Add(const FFurnitureProfile &Profile) { Profiles.Add(Profile.ModelId, Profile); }
