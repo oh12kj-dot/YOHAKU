@@ -82,6 +82,14 @@ UCLASS() class YOHAKU_API AYSceneProjection : public AActor
     bool bBuildGridVisible = false;
     bool bTransientArchitecture = false;
     void BuildArchitecture(const Yohaku::FScene &);
+    // BuildArchitecture sections (split from one 581-line body; pure relocation).
+    void BuildFloors(const Yohaku::FScene &);
+    void BuildWalls(const Yohaku::FScene &);
+    void BuildOpenings(const Yohaku::FScene &);
+    void BuildRoomLights(const Yohaku::FScene &);
+    void BuildColumns(const Yohaku::FScene &);
+    void BuildLightFixtures(const Yohaku::FScene &);
+    void BuildGrid(const Yohaku::FScene &);
     UStaticMeshComponent *Cube(const FVector &, const FVector &, double, const FString &, FGuid, FGuid);
     UPROPERTY() TArray<TObjectPtr<UMeshComponent>> Architecture;
     UPROPERTY() TArray<TObjectPtr<ALight>> RoomLights;

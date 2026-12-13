@@ -41,5 +41,12 @@ class SRoomEditor : public SCompoundWidget
     TSharedRef<SWidget> BuildColumnInspector();
     TSharedRef<SWidget> BuildLightInspector();
     TSharedRef<SWidget> BuildWarnings();
+    TSharedRef<SWidget> BuildTopLeftBar();
+    TSharedRef<SWidget> BuildTopRightBar();
+    TSharedRef<SWidget> BuildBottomDock();
+    TSharedRef<SWidget> BuildCompactDock();
+    TSharedRef<SWidget> BuildInspectorCard();
+    TSharedRef<SWidget> BuildChrome(TSharedRef<SWidget> Left, TSharedRef<SWidget> Right, TSharedRef<SWidget> Dock,
+                                    TSharedRef<SWidget> CompactDock, TSharedRef<SWidget> Context);
     TSharedRef<SWidget> BuildCatalog(int32);
 };

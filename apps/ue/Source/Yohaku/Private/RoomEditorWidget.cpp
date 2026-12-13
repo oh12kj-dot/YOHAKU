@@ -1713,8 +1713,11 @@ TSharedRef<SWidget> SRoomEditor::CategoryButton(int32 I, bool Compact)
 void SRoomEditor::Construct(const FArguments &Args)
 {
     Controller = Args._Controller;
+    ChildSlot[BuildChrome(BuildTopLeftBar(), BuildTopRightBar(), BuildBottomDock(), BuildCompactDock(), BuildInspectorCard())];
+}
+TSharedRef<SWidget> SRoomEditor::BuildTopLeftBar()
+{
     const auto C = Controller;
-    // ---- Top left: brand, history, save, file.
     auto Left = SNew(SHorizontalBox);
     Left->AddSlot().AutoWidth().VAlign(VAlign_Center).Padding(10, 0, 12, 0)
         [YohakuUI::Label(TEXT("YOHAKU"), 16, &Accent, true)];
@@ -1776,7 +1779,11 @@ void SRoomEditor::Construct(const FArguments &Args)
         }, TEXT("開いているレイアウトを、最後に保存した状態から読み直します"))];
         return MenuBox(M);
     })];
-    // ---- Top right: global tools, camera, display.
+    return Left;
+}
+TSharedRef<SWidget> SRoomEditor::BuildTopRightBar()
+{
+    const auto C = Controller;
     auto Right = SNew(SHorizontalBox);
     auto Tool = [C](ERoomTool T) { return [C, T]() { return C.IsValid() && C->Tool == T; }; };
     Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("cursor"), TEXT("選択（H / Esc）\n家具をクリックして持つ・右クリックで回転\nCtrl＋クリックで家具を複数選択"),
@@ -1812,15 +1819,14 @@ void SRoomEditor::Construct(const FArguments &Args)
     Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("help"), TEXT("ショートカット一覧（?）"),
         [C]() { if (C.IsValid()) C->bShowShortcuts = !C->bShowShortcuts; }, [C]() { return C.IsValid() && C->bShowShortcuts; })];
     Right->AddSlot().AutoWidth().Padding(3, 0)[RoundButton(TEXT("gear"), TEXT("設定（F1）"), [C]() { if (C.IsValid()) C->ToggleSettings(); })];
-
-    // ---- Bottom dock: category rail + sub tabs + catalog grid.
+    return Right;
+}
+TSharedRef<SWidget> SRoomEditor::BuildBottomDock()
+{
+    const auto C = Controller;
     auto Rail = SNew(SUniformGridPanel).SlotPadding(FMargin(4));
     for (int32 I = 0; I < 4; ++I)
         Rail->AddSlot(I % 2, I / 2)[CategoryButton(I, false)];
-    auto CompactRail = SNew(SHorizontalBox);
-    for (int32 I = 0; I < 4; ++I)
-        CompactRail->AddSlot().AutoWidth().Padding(4, 0)[CategoryButton(I, true)];
-
     auto SubTabs = SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]() { return Category; });
     {
         auto Build = SNew(SHorizontalBox);
@@ -1881,7 +1887,6 @@ void SRoomEditor::Construct(const FArguments &Args)
     auto Catalog = SNew(SWidgetSwitcher).WidgetIndex_Lambda([this]() { return Category; });
     for (int32 I = 0; I < 4; ++I)
         Catalog->AddSlot()[BuildCatalog(I)];
-
     auto CatalogArea = SNew(SVerticalBox) +
         SVerticalBox::Slot().AutoHeight()
             [SNew(SHorizontalBox) +
@@ -1892,19 +1897,28 @@ void SRoomEditor::Construct(const FArguments &Args)
              SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
                  [RoundButton(TEXT("chevron-down"), TEXT("カタログをたたむ"), [this]() { bCatalogOpen = false; }, nullptr, nullptr, 32)]] +
         SVerticalBox::Slot().AutoHeight().Padding(0, 8, 0, 0)[SNew(SBox).HeightOverride(TileHeight * 2 + 14)[Catalog]];
-
     auto Dock = SNew(SBorder).BorderImage(CardBrush()).BorderBackgroundColor(FLinearColor(1, 1, 1, .97f)).Padding(10)
         [SNew(SHorizontalBox) +
          SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[Rail] +
          SHorizontalBox::Slot().AutoWidth().Padding(10, 4)[SNew(SBox).WidthOverride(1)[SNew(SBorder)
              .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(Line)]] +
          SHorizontalBox::Slot().FillWidth(1).Padding(0, 4, 4, 4)[CatalogArea]];
+    return Dock;
+}
+TSharedRef<SWidget> SRoomEditor::BuildCompactDock()
+{
+    auto CompactRail = SNew(SHorizontalBox);
+    for (int32 I = 0; I < 4; ++I)
+        CompactRail->AddSlot().AutoWidth().Padding(4, 0)[CategoryButton(I, true)];
     auto CompactDock = SNew(SBorder).BorderImage(CardBrush()).BorderBackgroundColor(FLinearColor(1, 1, 1, .97f)).Padding(10)
         [SNew(SHorizontalBox) + SHorizontalBox::Slot().AutoWidth()[CompactRail] +
          SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8, 0, 2, 0)
              [RoundButton(TEXT("chevron-up"), TEXT("カタログを開く"), [this]() { bCatalogOpen = true; }, nullptr, nullptr, 32)]];
-
-    // ---- Inspector card for the current selection.
+    return CompactDock;
+}
+TSharedRef<SWidget> SRoomEditor::BuildInspectorCard()
+{
+    const auto C = Controller;
     auto Inspector = SNew(SWidgetSwitcher).WidgetIndex_Lambda([this, C]() {
         if (bShowWarnings)
             return 5;
@@ -1938,7 +1952,13 @@ void SRoomEditor::Construct(const FArguments &Args)
                      C->ClearSelection();
              }, nullptr, nullptr, 30)]] +
         SVerticalBox::Slot().FillHeight(1).Padding(0, 4, 0, 0)[SNew(SScrollBox) + SScrollBox::Slot().Padding(0, 0, 6, 0)[Inspector]];
-
+    return Context;
+}
+TSharedRef<SWidget> SRoomEditor::BuildChrome(TSharedRef<SWidget> Left, TSharedRef<SWidget> Right,
+                                        TSharedRef<SWidget> Dock, TSharedRef<SWidget> CompactDock,
+                                        TSharedRef<SWidget> Context)
+{
+    const auto C = Controller;
     // Hidden-interface mode keeps only dialogs the user opened, the brief notice and a faint way back.
     auto Shown = [C]() { return !(C.IsValid() && C->bHideInterface); };
     auto Chrome = [Shown](TSharedRef<SWidget> Content) -> TSharedRef<SWidget> {
@@ -1956,7 +1976,7 @@ void SRoomEditor::Construct(const FArguments &Args)
         });
     };
     RegisterActiveTimer(0.f, FWidgetActiveTimerDelegate::CreateSP(this, &SRoomEditor::PollArrangement));
-    ChildSlot[SNew(SOverlay) +
+    return SNew(SOverlay) +
               SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(EdgeMargin, 14, 0, 0)[Chrome(ToolbarPill(Left))] +
               SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(0, 14, EdgeMargin, 0)[Chrome(ToolbarPill(Right))] +
               SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(0, 14, EdgeMargin, 0)
@@ -2161,7 +2181,7 @@ void SRoomEditor::Construct(const FArguments &Args)
                   .OnMouseButtonDown_Lambda([](const FGeometry &, const FPointerEvent &) { return FReply::Handled(); })] +
               SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)[SNew(SBox).WidthOverride(520).Visibility_Lambda([C]() {
                   return C.IsValid() && C->bShowOwnFurniture ? EVisibility::Visible : EVisibility::Collapsed;
-              })[OwnFurniturePanel(C)]]];
+              })[OwnFurniturePanel(C)]];
 }
 TSharedRef<SWidget> SRoomEditor::BuildCatalog(int32 Index)
 {

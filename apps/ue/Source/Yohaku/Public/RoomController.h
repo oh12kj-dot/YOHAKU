@@ -89,6 +89,8 @@ class YOHAKU_API ARoomController : public APlayerController
   public:
     ARoomController();
     virtual void BeginPlay() override;
+    // Command-line smoke/shot harnesses formerly embedded in BeginPlay (lines after startup).
+    void RunCommandLineHarnesses();
     virtual bool InputKey(const FInputKeyEventArgs &Params) override;
     virtual void FlushPressedKeys() override;
     virtual void PlayerTick(float DeltaTime) override;

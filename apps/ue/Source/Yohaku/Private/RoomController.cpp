@@ -164,6 +164,41 @@ void ARoomController::BeginPlay()
             FPlatformMisc::RequestExit(false);
         }), 0.5, false);
     }
+    RunCommandLineHarnesses();
+    // Command-line smoke dispatch: param -> scenario method, each delayed 4s so the
+    // world is ready (was nine near-identical if/SetTimer blocks).
+    struct FSmokeDispatch
+    {
+        const TCHAR *Param;
+        const TCHAR *AltParam;
+        void (ARoomController::*Run)();
+    };
+    const FSmokeDispatch Dispatches[] = {
+        {TEXT("YohakuSmoke"), TEXT("YohakuReloadSmoke"), &ARoomController::RunSmokeTest},
+        {TEXT("YohakuProductSmoke"), TEXT("YohakuCandidateReloadSmoke"), &ARoomController::RunProductSmokeTest},
+        {TEXT("YohakuBrowserSmoke"), nullptr, &ARoomController::RunBrowserSmokeTest},
+        {TEXT("YohakuGenerationSmoke"), nullptr, &ARoomController::RunGenerationSmokeTest},
+        {TEXT("YohakuQueueSmoke"), nullptr, &ARoomController::RunGenerationQueueSmokeTest},
+        {TEXT("YohakuExpansionSmoke"), TEXT("YohakuExpansionReloadSmoke"), &ARoomController::RunExpansionSmokeTest},
+        {TEXT("YohakuInteractionSmoke"), nullptr, &ARoomController::RunInteractionSmokeTest},
+        {TEXT("YohakuSurfaceTextSmoke"), TEXT("YohakuSurfaceTextReload"), &ARoomController::RunSurfaceTextSmokeTest},
+        {TEXT("YohakuPerformanceSmoke"), nullptr, &ARoomController::RunPerformanceSmokeTest},
+    };
+    for (const auto &D : Dispatches)
+    {
+        const bool bBrowserEquals = D.Run == &ARoomController::RunBrowserSmokeTest &&
+                                    FCString::Strifind(FCommandLine::Get(), TEXT("-YohakuBrowserSmoke="));
+        if (FParse::Param(FCommandLine::Get(), D.Param) || bBrowserEquals ||
+            (D.AltParam && FParse::Param(FCommandLine::Get(), D.AltParam)))
+        {
+            FTimerHandle Handle;
+            GetWorldTimerManager().SetTimer(Handle, this, D.Run, 4, false);
+        }
+    }
+}
+
+void ARoomController::RunCommandLineHarnesses()
+{
     bSmoke = FParse::Param(FCommandLine::Get(), TEXT("YohakuSmoke")) ||
              FParse::Param(FCommandLine::Get(), TEXT("YohakuReloadSmoke"));
     // Automated runs keep explicit saving so their scene and evidence files are not rewritten in the background.
@@ -396,52 +431,6 @@ void ARoomController::BeginPlay()
             GetWorldTimerManager().SetTimer(Quit, FTimerDelegate::CreateWeakLambda(this, []() { FPlatformMisc::RequestExit(false); }), 16, false);
         }), 1, true);
         }), 15, false);
-    }
-    if (bSmoke)
-    {
-        FTimerHandle Handle;
-        GetWorldTimerManager().SetTimer(Handle, this, &ARoomController::RunSmokeTest, 4, false);
-    }
-    if (FParse::Param(FCommandLine::Get(), TEXT("YohakuProductSmoke")) ||
-        FParse::Param(FCommandLine::Get(), TEXT("YohakuCandidateReloadSmoke")))
-    {
-        FTimerHandle Handle;
-        GetWorldTimerManager().SetTimer(Handle, this, &ARoomController::RunProductSmokeTest, 4, false);
-    }
-    if (FParse::Param(FCommandLine::Get(), TEXT("YohakuBrowserSmoke")) || FCString::Strifind(FCommandLine::Get(), TEXT("-YohakuBrowserSmoke=")))
-    {
-        FTimerHandle Handle;
-        GetWorldTimerManager().SetTimer(Handle, this, &ARoomController::RunBrowserSmokeTest, 4, false);
-    }
-    if (FParse::Param(FCommandLine::Get(), TEXT("YohakuGenerationSmoke")))
-    {
-        FTimerHandle Handle;
-        GetWorldTimerManager().SetTimer(Handle, this, &ARoomController::RunGenerationSmokeTest, 4, false);
-    }
-    if (FParse::Param(FCommandLine::Get(), TEXT("YohakuQueueSmoke")))
-    {
-        FTimerHandle Handle;
-        GetWorldTimerManager().SetTimer(Handle, this, &ARoomController::RunGenerationQueueSmokeTest, 4, false);
-    }
-    if (FParse::Param(FCommandLine::Get(), TEXT("YohakuExpansionSmoke")) ||
-        FParse::Param(FCommandLine::Get(), TEXT("YohakuExpansionReloadSmoke")))
-    {
-        FTimerHandle Handle;
-        GetWorldTimerManager().SetTimer(Handle, this, &ARoomController::RunExpansionSmokeTest, 4, false);
-    }
-    if (FParse::Param(FCommandLine::Get(), TEXT("YohakuInteractionSmoke")))
-    {
-        FTimerHandle Handle;
-        GetWorldTimerManager().SetTimer(Handle, this, &ARoomController::RunInteractionSmokeTest, 4, false);
-    }
-    if (FParse::Param(FCommandLine::Get(),TEXT("YohakuSurfaceTextSmoke")) || FParse::Param(FCommandLine::Get(),TEXT("YohakuSurfaceTextReload")))
-    {
-        FTimerHandle Handle; GetWorldTimerManager().SetTimer(Handle,this,&ARoomController::RunSurfaceTextSmokeTest,4,false);
-    }
-    if (FParse::Param(FCommandLine::Get(), TEXT("YohakuPerformanceSmoke")))
-    {
-        FTimerHandle Handle;
-        GetWorldTimerManager().SetTimer(Handle, this, &ARoomController::RunPerformanceSmokeTest, 4, false);
     }
 }
 void ARoomController::EndPlay(const EEndPlayReason::Type Reason)

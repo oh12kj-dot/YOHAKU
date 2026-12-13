@@ -343,6 +343,22 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
             DoorsClosedByUser.Add(O.Id);
     bTransientArchitecture = false;
     CachedWalls = Yohaku::Walls(S);
+    BuildFloors(S);
+    BuildWalls(S);
+    BuildOpenings(S);
+    BuildRoomLights(S);
+    BuildColumns(S);
+    BuildLightFixtures(S);
+    BuildGrid(S);
+    CachedColumns = S.Columns;
+    CachedLights = S.Lights;
+    CachedStrokes = S.StrokeWalls;
+    CachedCells = S.FloorCells;
+    CachedRooms = S.Rooms;
+    CachedOpenings = S.Openings;
+}
+void AYSceneProjection::BuildFloors(const Yohaku::FScene &S)
+{
     for (const auto &R : S.Rooms)
     {
         auto *Floor = NewObject<UProceduralMeshComponent>(this);
@@ -425,6 +441,9 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
                 Architecture.Add(Overlay);
             }
     }
+}
+void AYSceneProjection::BuildWalls(const Yohaku::FScene &S)
+{
     // A centred 10cm wall box that stops at the corner point leaves a 5x5cm notch on the outside of
     // every corner. Extend one of the meeting walls by (just under) half the thickness to close it.
     const auto ExtendAt = [this](const Yohaku::FWallSegment &Self, FVector2D V, bool AsEnd) {
@@ -477,6 +496,9 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
                        FMath::RadiansToDegrees(FMath::Atan2(T.Y, T.X)), TEXT(""), W.Id, W.RoomId);
         C->SetMaterial(0, Finish(false, W.Finish));
     }
+}
+void AYSceneProjection::BuildOpenings(const Yohaku::FScene &S)
+{
     for (const auto &O : S.Openings)
     {
         BuildingOpening = O.Id;
@@ -617,6 +639,9 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
         }
     }
     BuildingOpening.Invalidate();
+}
+void AYSceneProjection::BuildRoomLights(const Yohaku::FScene &S)
+{
     for (const auto &Room : S.Rooms)
     {
         auto Center = (Room.Min() + Room.Max()) / 2;
@@ -665,6 +690,9 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
             RoomLights.Add(L);
         }
     }
+}
+void AYSceneProjection::BuildColumns(const Yohaku::FScene &S)
+{
     for (const auto &C : S.Columns)
     {
         auto *Mesh = Cube({C.X / 10, C.Z / 10, C.Height / 20}, {C.Width / 10, C.Depth / 10, C.Height / 10},
@@ -673,6 +701,9 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
         ColumnPicks.Add(Mesh, C.Id);
         ColumnMeshes.Add(C.Id, Mesh);
     }
+}
+void AYSceneProjection::BuildLightFixtures(const Yohaku::FScene &S)
+{
     for (const auto &L : S.Lights)
     {
         if (L.bSwitch)
@@ -842,6 +873,9 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
         LightPicks.Add(Fixture, L.Id);
         LightFixtures.Add(L.Id, Fixture);
     }
+}
+void AYSceneProjection::BuildGrid(const Yohaku::FScene &S)
+{
     auto *Grid = NewObject<UProceduralMeshComponent>(this);
     Grid->SetupAttachment(RootComponent);
     TArray<FVector> GV, GN;
@@ -886,12 +920,6 @@ void AYSceneProjection::BuildArchitecture(const Yohaku::FScene &S)
     Grid->SetVisibility(bBuildGridVisible);
     Architecture.Add(Grid);
     BuildGridMesh = Grid;
-    CachedColumns = S.Columns;
-    CachedLights = S.Lights;
-    CachedStrokes = S.StrokeWalls;
-    CachedCells = S.FloorCells;
-    CachedRooms = S.Rooms;
-    CachedOpenings = S.Openings;
 }
 void AYSceneProjection::Reconcile(const Yohaku::FScene &S, const FGuid &Selected)
 {
