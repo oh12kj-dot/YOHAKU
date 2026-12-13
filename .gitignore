@@ -24,3 +24,7 @@ apps/ue/*.sln
 
 __pycache__/
 *.pyc
+
+# Local evidence/build output and user photos (tracked files unaffected)
+artifacts/
+images/

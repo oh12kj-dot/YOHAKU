@@ -682,7 +682,7 @@ void ARoomController::RunInteractionSmokeTest()
             const FArrangePlan &Shown = ArrangeResult->Plans[0];
             double Sum = 0;
             for (const FRuleScore &S : Shown.Breakdown) Sum += S.Points;
-            Check(ArrangeBreakdown == 0 && Shown.Breakdown.Num() == 31 && FMath::Abs(Sum - Shown.Total) < 1e-6, TEXT("The breakdown lists all 31 rules and adds up to the card's score"));
+            Check(ArrangeBreakdown == 0 && Shown.Breakdown.Num() == 34 && FMath::Abs(Sum - Shown.Total) < 1e-6, TEXT("The breakdown lists all 34 rules and adds up to the card's score"));
             OpenArrangeRules(TEXT("tidiness"));
             Check(bShowArrangeRules && ArrangeRuleFocus == TEXT("tidiness"), TEXT("A breakdown row opens the rule settings at that rule"));
             Key(EKeys::Escape);

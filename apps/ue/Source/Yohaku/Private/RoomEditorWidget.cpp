@@ -781,12 +781,14 @@ TSharedRef<SWidget> ArrangeCard(TWeakObjectPtr<ARoomController> C, int32 I)
                        SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Ink).AutoWrapText(true).Text_Lambda([Plan]() { return FText::FromString(Plan() ? Plan()->Reason : FString()); })] +
                        SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
                            [SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).AutoWrapText(true).Text_Lambda([Plan]() { return FText::FromString(Plan() ? Plan()->LightSummary : FString()); })] +
+                       SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0) // ADR-044 15.2: the layout holds no outlets, switches or air conditioners
+                           [SNew(STextBlock).Font(Font(9)).ColorAndOpacity(Muted).AutoWrapText(true).Text_Lambda([Plan]() { return FText::FromString(Plan() ? FString(TEXT("コンセントやスイッチの位置はご自身で確かめてください")) : FString()); })] +
                        SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
                            [SNew(STextBlock).Font(Font(9, true)).ColorAndOpacity(Accent).AutoWrapText(true)
-                                .Visibility_Lambda([Plan]() { return Plan() && Plan()->bSelect ? EVisibility::Visible : EVisibility::Collapsed; })
+                                .Visibility_Lambda([Plan]() { return Plan() && (Plan()->bSelect || !Plan()->Removed.IsEmpty()) ? EVisibility::Visible : EVisibility::Collapsed; })
                                 .Text_Lambda([Plan]() {
                                     const auto *P = Plan();
-                                    if (!P || !P->bSelect) return FText();
+                                    if (!P || !(P->bSelect || !P->Removed.IsEmpty())) return FText();
                                     FString Out = FString::Printf(TEXT("＋ 加える %d点　－ 外す %d点"), P->AddedItems.Num(), P->Removed.Num());
                                     for (int32 K = 0; K < P->AddedNames.Num() && K < 3; ++K) Out += TEXT("\n＋ ") + P->AddedNames[K];
                                     if (P->AddedNames.Num() > 3) Out += FString::Printf(TEXT("\n　ほか%d点"), P->AddedNames.Num() - 3);
@@ -899,15 +901,15 @@ TSharedRef<SWidget> ArrangeBreakdownView(TWeakObjectPtr<ARoomController> C)
                      SVerticalBox::Slot().AutoHeight()[Rows] +
                      SVerticalBox::Slot().AutoHeight().Padding(0, 10, 0, 2)
                          [SNew(STextBlock).Font(Font(12, true)).ColorAndOpacity(Ink)
-                              .Visibility_Lambda([C]() { const auto *P = C.IsValid() ? ArrangePlanOf(C.Get(), C->ArrangeBreakdown) : nullptr; return P && P->bSelect && C->ArrangeBreakdown >= 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+                              .Visibility_Lambda([C]() { const auto *P = C.IsValid() ? ArrangePlanOf(C.Get(), C->ArrangeBreakdown) : nullptr; return P && (P->bSelect || !P->Removed.IsEmpty()) && C->ArrangeBreakdown >= 0 ? EVisibility::Visible : EVisibility::Collapsed; })
                               .Text(FText::FromString(TEXT("外した家具と理由（ライブラリには残ります）")))] +
                      SVerticalBox::Slot().AutoHeight()
                          [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Ink).AutoWrapText(true)
-                              .Visibility_Lambda([C]() { const auto *P = C.IsValid() ? ArrangePlanOf(C.Get(), C->ArrangeBreakdown) : nullptr; return P && P->bSelect && C->ArrangeBreakdown >= 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+                              .Visibility_Lambda([C]() { const auto *P = C.IsValid() ? ArrangePlanOf(C.Get(), C->ArrangeBreakdown) : nullptr; return P && (P->bSelect || !P->Removed.IsEmpty()) && C->ArrangeBreakdown >= 0 ? EVisibility::Visible : EVisibility::Collapsed; })
                               .Text_Lambda([C]() {
                                   const auto *P = C.IsValid() ? ArrangePlanOf(C.Get(), C->ArrangeBreakdown) : nullptr;
                                   FString Out;
-                                  if (P && P->bSelect)
+                                  if (P && (P->bSelect || !P->Removed.IsEmpty()))
                                       for (const Yohaku::FRemovedItem &R : P->Removed) Out += (Out.IsEmpty() ? TEXT("") : TEXT("\n")) + FString(TEXT("－ ")) + R.Name + TEXT("　") + R.Reason;
                                   return FText::FromString(Out.IsEmpty() ? FString(TEXT("外す家具はありません")) : Out);
                               })]]];

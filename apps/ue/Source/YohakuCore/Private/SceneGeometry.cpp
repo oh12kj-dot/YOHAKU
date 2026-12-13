@@ -556,6 +556,11 @@ TArray<FWarning> Warnings(const FScene &S)
     }
     return Out;
 }
+// ADR-044 section 16.3: "Width" is measured, not approximated by a coarse lattice. A lattice point is free when its true distance to the nearest
+// obstacle (wall face, furniture part, column, opened door leaf) is at least Width / 2 -- nothing is added for the lattice. The lattice is fine
+// (10mm; coarser only when the scene is very large), so the error is the lattice step itself, a few millimetres, and a path is walked with
+// 8-neighbour steps: every lattice point on it keeps the full clearance, and a step of 14mm loses under 1mm, so a diagonal gap narrower than
+// Width cannot be squeezed through.
 FPassageResult Passage(const FScene &S, FVector2D Start, FVector2D End, double Width)
 {
     FPassageResult R;
@@ -572,20 +577,44 @@ FPassageResult Passage(const FScene &S, FVector2D Start, FVector2D End, double W
         Max.X = FMath::Max(Max.X, Room.Max().X);
         Max.Y = FMath::Max(Max.Y, Room.Max().Y);
     }
-    const double Grid = 100, Radius = Width / 2 + Grid * .708;
+    constexpr int32 MaxCells = 700000;
+    double Grid = 10;
+    for (const double Step : {10., 20., 25., 50., 100.})
+    {
+        Grid = Step;
+        if ((int64)(FMath::CeilToInt((Max.X - Min.X) / Grid) + 1) * (FMath::CeilToInt((Max.Y - Min.Y) / Grid) + 1) <= MaxCells)
+            break;
+    }
+    const double Radius = Width / 2;
     const int32 NX = FMath::CeilToInt((Max.X - Min.X) / Grid) + 1, NY = FMath::CeilToInt((Max.Y - Min.Y) / Grid) + 1;
-    if (NX * NY > 400000)
+    if ((int64)NX * NY > MaxCells)
     {
         R.Message = TEXT("通路の検査範囲が大きすぎます");
         return R;
     }
+    R.GridMm = Grid;
     TArray<TPair<FVector2D, FVector2D>> Segments;
     for (const auto &P : WallPieces(S))
         if (P.Bottom < 1800 && P.Bottom + P.Height > 0)
             Segments.Add({P.A, P.B});
     TArray<FBox2> Parts;
-    TMap<FIntPoint, TArray<int32>> Buckets;
-    int32 Entries = 0;
+    TArray<uint8> Blocked;
+    Blocked.Init(0, NX * NY);
+    int64 Visited = 0;
+    auto Point = [&](int32 Id) { return Min + FVector2D(Id % NX, Id / NX) * Grid; };
+    // marks the lattice points of a bounding box (grown by Margin) for which Hit(point) holds
+    auto Mark = [&](FVector2D Low, FVector2D High, double Margin, auto &&Hit) {
+        const int32 Xa = FMath::Max(0, FMath::FloorToInt((Low.X - Margin - Min.X) / Grid)), Xb = FMath::Min(NX - 1, FMath::CeilToInt((High.X + Margin - Min.X) / Grid));
+        const int32 Ya = FMath::Max(0, FMath::FloorToInt((Low.Y - Margin - Min.Y) / Grid)), Yb = FMath::Min(NY - 1, FMath::CeilToInt((High.Y + Margin - Min.Y) / Grid));
+        for (int32 Y = Ya; Y <= Yb; ++Y)
+            for (int32 X = Xa; X <= Xb; ++X)
+            {
+                uint8 &Cell = Blocked[Y * NX + X];
+                if (!Cell && Hit(Min + FVector2D(X, Y) * Grid)) Cell = 1;
+            }
+        Visited += (int64)FMath::Max(0, Xb - Xa + 1) * FMath::Max(0, Yb - Ya + 1);
+        return Visited <= 120000000;
+    };
     auto AddObstacle = [&](FBox2 Shape) {
         if (Parts.Num() >= 20000)
         {
@@ -601,18 +630,11 @@ FPassageResult Passage(const FScene &S, FVector2D Start, FVector2D End, double W
             High.Y = FMath::Max(High.Y, P.Y);
         }
         const int32 Id = Parts.Add(MoveTemp(Shape));
-        for (int32 X = FMath::FloorToInt((Low.X - Radius) / 1000); X <= FMath::FloorToInt((High.X + Radius) / 1000);
-             ++X)
-            for (int32 Y = FMath::FloorToInt((Low.Y - Radius) / 1000); Y <= FMath::FloorToInt((High.Y + Radius) / 1000);
-                 ++Y)
-            {
-                if (++Entries > 2000000)
-                {
-                    R.Message = TEXT("通路検査の形状予算を超えます");
-                    return false;
-                }
-                Buckets.FindOrAdd(FIntPoint(X, Y)).Add(Id);
-            }
+        if (!Mark(Low, High, Radius, [&](FVector2D P) { return PointInBox(P, Parts[Id], Radius); }))
+        {
+            R.Message = TEXT("通路検査の形状予算を超えます");
+            return false;
+        }
         return true;
     };
     for (const auto &I : S.Items)
@@ -648,71 +670,116 @@ FPassageResult Passage(const FScene &S, FVector2D Start, FVector2D End, double W
             if (!AddObstacle(Box(Leaf, {0, 0, O.Height / 2}, {O.Width, 40, O.Height})))
                 return R;
         }
-    auto Free = [&](FVector2D P) {
-        bool Inside = false;
+    for (const auto &Seg : Segments) // the wall faces: the wall is 100mm thick, so its centre line is 50mm + Width / 2 away
+    {
+        if ((Seg.Key - Seg.Value).SizeSquared() < 1e-6)
+            continue;
+        const FVector2D Low(FMath::Min(Seg.Key.X, Seg.Value.X), FMath::Min(Seg.Key.Y, Seg.Value.Y)), High(FMath::Max(Seg.Key.X, Seg.Value.X), FMath::Max(Seg.Key.Y, Seg.Value.Y));
+        if (!Mark(Low, High, Radius + 50, [&](FVector2D P) { return Distance(P, Seg.Key, Seg.Value) < Radius + 50; }))
+        {
+            R.Message = TEXT("通路検査の形状予算を超えます");
+            return R;
+        }
+    }
+    auto Inside = [&](FVector2D P) {
         for (const auto &Room : S.Rooms)
-            Inside |= PointInRoom(Room, P);
-        if (!Inside)
+            if (PointInRoom(Room, P))
+                return true;
+        return false;
+    };
+    // the exact test for the two end points themselves (they are not lattice points)
+    auto FreeExact = [&](FVector2D P) {
+        if (!Inside(P))
             return false;
         for (auto Seg : Segments)
             if (Distance(P, Seg.Key, Seg.Value) < Radius + 50)
                 return false;
-        if (const auto *Near = Buckets.Find(FIntPoint(FMath::FloorToInt(P.X / 1000), FMath::FloorToInt(P.Y / 1000))))
-            for (int32 Id : *Near)
-                if (PointInBox(P, Parts[Id], Radius))
-                    return false;
+        for (const auto &Shape : Parts)
+            if (PointInBox(P, Shape, Radius))
+                return false;
         return true;
     };
-    if (!Free(Start) || !Free(End))
+    if (!FreeExact(Start) || !FreeExact(End))
     {
         R.bValid = true;
-        R.Message = TEXT("始点または終点に指定幅の余裕がありません（100mm格子の概算）");
+        R.Message = TEXT("始点または終点に指定幅の余裕がありません");
         return R;
     }
     auto Index = [&](FVector2D P) {
         return FMath::Clamp(FMath::RoundToInt((P.Y - Min.Y) / Grid), 0, NY - 1) * NX +
                FMath::Clamp(FMath::RoundToInt((P.X - Min.X) / Grid), 0, NX - 1);
     };
-    auto Point = [&](int32 Id) { return Min + FVector2D(Id % NX, Id / NX) * Grid; };
-    int32 A = Index(Start), B = Index(End);
-    TArray<int32> Parent, Queue;
     TArray<int8> FreeState;
-    Parent.Init(-2, NX * NY);
     FreeState.Init(-1, NX * NY);
-    if (!Free(Point(A)) || !Free(Point(B)))
+    auto FreeNode = [&](int32 Id) {
+        if (FreeState[Id] < 0)
+            FreeState[Id] = !Blocked[Id] && Inside(Point(Id)) ? 1 : 0;
+        return FreeState[Id] == 1;
+    };
+    int32 A = Index(Start), B = Index(End);
+    if (!FreeNode(A) || !FreeNode(B))
     {
-        R.bValid = true;
-        R.Message = TEXT("始点・終点を壁から少し離してください（100mm格子の概算）");
-        return R;
+        // the nearest lattice point is up to half a step off the end point: take a free neighbour of it
+        auto Snap = [&](int32 &Id, FVector2D P) {
+            if (FreeNode(Id))
+                return true;
+            double Best = DBL_MAX;
+            const int32 X0 = Id % NX, Y0 = Id / NX;
+            for (int32 Dy = -2; Dy <= 2; ++Dy)
+                for (int32 Dx = -2; Dx <= 2; ++Dx)
+                {
+                    const int32 X = X0 + Dx, Y = Y0 + Dy;
+                    if (X < 0 || Y < 0 || X >= NX || Y >= NY || !FreeNode(Y * NX + X))
+                        continue;
+                    const double D = FVector2D::DistSquared(Point(Y * NX + X), P);
+                    if (D < Best)
+                        Best = D, Id = Y * NX + X;
+                }
+            return Best < DBL_MAX;
+        };
+        if (!Snap(A, Start) || !Snap(B, End))
+        {
+            R.bValid = true;
+            R.Message = TEXT("始点・終点を壁から少し離してください");
+            return R;
+        }
     }
+    TArray<int32> Parent, Queue;
+    Parent.Init(-2, NX * NY);
     Parent[A] = -1;
     Queue.Add(A);
     for (int32 Head = 0; Head < Queue.Num() && Parent[B] == -2; ++Head)
     {
-        int32 At = Queue[Head];
-        for (auto D : {FIntPoint(1, 0), FIntPoint(-1, 0), FIntPoint(0, 1), FIntPoint(0, -1)})
-        {
-            int32 X = At % NX + D.X, Y = At / NX + D.Y;
-            if (X < 0 || Y < 0 || X >= NX || Y >= NY)
-                continue;
-            int32 Next = Y * NX + X;
-            if (Parent[Next] != -2)
-                continue;
-            if (FreeState[Next] < 0)
-                FreeState[Next] = Free(Point(Next)) ? 1 : 0;
-            if (!FreeState[Next])
-                continue;
-            Parent[Next] = At;
-            Queue.Add(Next);
-        }
+        const int32 At = Queue[Head];
+        for (int32 Dy = -1; Dy <= 1; ++Dy)
+            for (int32 Dx = -1; Dx <= 1; ++Dx)
+            {
+                if (!Dx && !Dy)
+                    continue;
+                const int32 X = At % NX + Dx, Y = At / NX + Dy;
+                if (X < 0 || Y < 0 || X >= NX || Y >= NY)
+                    continue;
+                const int32 Next = Y * NX + X;
+                if (Parent[Next] != -2 || !FreeNode(Next))
+                    continue;
+                Parent[Next] = At;
+                Queue.Add(Next);
+            }
     }
     R.bValid = true;
     R.bFound = Parent[B] != -2;
     if (R.bFound)
     {
+        TArray<FVector2D> Full;
         for (int32 Id = B; Id != -1; Id = Parent[Id])
-            R.Path.Add(Point(Id));
-        Algo::Reverse(R.Path);
+            Full.Add(Point(Id));
+        Algo::Reverse(Full);
+        // the path as shown: a point about every 50mm, and the last one
+        const int32 Every = FMath::Max(1, FMath::RoundToInt(50 / Grid));
+        for (int32 I = 0; I < Full.Num(); I += Every)
+            R.Path.Add(Full[I]);
+        if (R.Path.Last() != Full.Last())
+            R.Path.Add(Full.Last());
         double Clearance = DBL_MAX;
         for (auto P : R.Path)
         {
@@ -722,13 +789,11 @@ FPassageResult Passage(const FScene &S, FVector2D Start, FVector2D End, double W
                 for (int32 I = 0; I < 4; ++I)
                     Clearance = FMath::Min(Clearance, Distance(P, Shape.Points[I], Shape.Points[(I + 1) % 4]));
         }
-        R.MinimumWidthMm = FMath::Max(0., 2 * Clearance - Grid * 1.416);
-        R.Message =
-            FString::Printf(TEXT("幅 %.0fmmの経路候補あり / 最小幅の概算 %.0fmm（100mm格子・近似・安全保証なし）"),
-                            Width, R.MinimumWidthMm);
+        R.MinimumWidthMm = FMath::Max(0., 2 * Clearance);
+        R.Message = FString::Printf(TEXT("幅 %.0fmmの経路あり / 経路上の最小幅 %.0fmm（%.0fmm格子で実測・誤差は格子の刻み程度）"), Width, R.MinimumWidthMm, Grid);
     }
     else
-        R.Message = TEXT("指定幅の経路候補が見つかりません（100mm格子の保守的概算）");
+        R.Message = FString::Printf(TEXT("幅 %.0fmmで通れる経路が見つかりません（%.0fmm格子で実測）"), Width, Grid);
     return R;
 }
 } // namespace Yohaku

@@ -1220,8 +1220,10 @@ UMaterialInterface *AYSceneProjection::GeneratedMaterial(const Yohaku::FAsset &A
     Yohaku::EnsureTextureDecoderLoaded();
     ParallelFor(Maps.Num(), [&](int32 Index) {
         auto &Map = Maps[Index];
+        const bool CollapseUniform = Map.Role == TEXT("roughness") || Map.Role == TEXT("metallic");
         if (Map.Digest)
-            Map.Ok = Yohaku::DecodeLocalTexture(Map.File, Map.SRGB, 2048, Map.Error, true, *Map.Digest, 0, Map.Decoded);
+            Map.Ok = Yohaku::DecodeLocalTexture(Map.File, Map.SRGB, 2048, Map.Error, true, *Map.Digest, 0,
+                                               Map.Decoded, CollapseUniform);
     });
     for (int32 Index = 0; Index < Maps.Num(); ++Index)
     {

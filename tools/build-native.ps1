@@ -21,6 +21,10 @@ for($path=$nativeArchive;$path.Length -ge $buildRoot.Length;$path=Split-Path -Pa
  }
 }
 if($Package -and (Test-Path -LiteralPath $nativeArchive)){throw "Archive already exists: $nativeArchive"}
+$symbolRoot=$nativeArchive+'-symbols'
+if($Package -and $Configuration -eq 'Shipping' -and (Test-Path -LiteralPath $symbolRoot)){
+ throw "Symbol directory already exists: $symbolRoot"
+}
 $scratchRoot=Join-Path $buildRoot 'native-scratch'
 $scratch=Join-Path $scratchRoot $runId
 $localDdc=Join-Path $scratchRoot 'ddc'
@@ -54,8 +58,18 @@ if($Package){
  if($LASTEXITCODE -ne 0){throw 'Generated cloth material preparation failed'}
  & "$engineRoot/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $nativeProject '-run=pythonscript' "-script=$workspaceRoot/apps/ue/Tools/check_materials.py" @editorArgs "-abslog=$scratch/check-materials.log"
  if($LASTEXITCODE -ne 0){throw 'Furniture material usage or catalog assignment validation failed'}
- & "$engineRoot/Engine/Build/BatchFiles/RunUAT.bat" BuildCookRun "-project=$nativeProject" -noP4 -platform=Win64 "-clientconfig=$Configuration" -build -cook -stage -pak -archive "-archivedirectory=$nativeArchive" "-ubtargs=-NoUBA -UBARootDir=`"$env:UBA_ROOT`"" '-ddc=InstalledNoZenLocalFallback' -unattended -utf8output
+ $packageOptions=@()
+ if($Configuration -eq 'Shipping'){$packageOptions+='-nodebuginfo'}
+ & "$engineRoot/Engine/Build/BatchFiles/RunUAT.bat" BuildCookRun "-project=$nativeProject" -noP4 -platform=Win64 "-clientconfig=$Configuration" -build -cook -stage -pak -archive "-archivedirectory=$nativeArchive" "-ubtargs=-NoUBA -UBARootDir=`"$env:UBA_ROOT`"" '-ddc=InstalledNoZenLocalFallback' -unattended -utf8output @packageOptions
  if($LASTEXITCODE -ne 0){throw 'Windows packaging failed'}
+ if($Configuration -eq 'Shipping'){
+  $symbol=Join-Path $workspaceRoot 'apps/ue/Binaries/Win64/Yohaku-Win64-Shipping.pdb'
+  if(-not(Test-Path -LiteralPath $symbol -PathType Leaf)){throw 'Shipping debug symbols were not generated'}
+  if(Get-ChildItem -LiteralPath $nativeArchive -Filter '*.pdb' -File -Recurse | Select-Object -First 1){throw 'Debug symbols were included in the Shipping archive'}
+  New-Item -ItemType Directory -Path $symbolRoot | Out-Null
+  Copy-Item -LiteralPath $symbol -Destination $symbolRoot
+  Write-Host "Shipping debug symbols: $symbolRoot"
+ }
  $runtimeTools=Join-Path $nativeArchive 'Windows/Yohaku/Tools'
  if(-not(Test-Path (Join-Path $nativeArchive 'Windows/Yohaku.exe'))){$runtimeTools=Join-Path $nativeArchive 'Yohaku/Tools'}
  New-Item -ItemType Directory -Force -Path $runtimeTools | Out-Null

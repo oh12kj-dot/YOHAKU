@@ -72,6 +72,25 @@ struct FArrangePlan
     // TasteFeatureNames(). The learning compares them between plans.
     TArray<double> Features;
 };
+// EXPERIMENTS ONLY (never set by the application): scales or switches off ONE condition of ADR-044 sections 3, 15, 15.2 and 16.2 to see which ones keep a
+// room from getting plans. The defaults reproduce the values of the ADR exactly. A distance is multiplied by its scale (0.5 = half).
+struct FArrangeRelax
+{
+    double Walk = 1;        // condition 3: the width of the path to a seat / bed / desk (450mm)
+    double Storage = 1;     // condition 4: the free space in front of a storage door (600mm)
+    double TvBoard = 1;     // ... in front of a TV board (300mm)
+    double Seat = 1;        // 15: in front of a sofa / armchair (600mm)
+    double Appliance = 1;   // 15: in front of an appliance (600 / 900mm)
+    double ChairBack = 1;   // 15.2 (5): behind a dining chair (300mm)
+    double BedSide = 1;     // 15.2 (5): beside a bed (500mm)
+    double DeskFront = 1;   // 15.2 (5): in front of a desk (750mm)
+    double ChairWall = 1;   // 15.2 (6): a chair / armchair may not face a wall within (300mm)
+    bool bNoChairNeedsTable = false; // 15.2 (6): a chair needs a table or desk to face
+    bool bNoTip = false;             // 15.2 (8): tall furniture may not tip onto a bed / sofa / door
+    bool bNoView = false;            // 16.2 (12): the viewing range
+    bool bNoTuckHeight = false;      // 15 (1): a chair tucks only under a table of 550mm or more
+    bool bNoExtraReach = false;      // 15.2 (7): the doors / exit windows / fronts that must be walked to
+};
 struct FArrangeOptions
 {
     uint32 Seed = 1;       // the same seed gives the same plans
@@ -81,6 +100,13 @@ struct FArrangeOptions
     // a light that washes a wall) and score the three lighting rules. false: furniture only, exactly the result of stage 2.
     bool bLights = false;
     int32 Plans = 3; // how many different plans to look for (section 13 asks for one per candidate set)
+    // ADR-044 section 16.3 ("今ある家具"): plans may take out a piece whose role another piece of the room already has (a 2nd dining table, TV board, sofa)
+    // when that is needed to find plans; never a locked piece or one marked 必ず使う (Choices). Plans that take nothing out come first.
+    bool bRemoveDuplicates = false;
+    double StopAtSeconds = 0; // internal: FPlatformTime::Seconds() after which no new search round starts (0 = none)
+    double PersistSeconds = 3.5; // the automatic search goes on this long while it has found no plan at all (internal; 3.5 s is the product value)
+    FUseChoices Choices;
+    FArrangeRelax Relax; // experiments only
 };
 struct FArrangeResult
 {

@@ -355,7 +355,7 @@ struct FWallPiece
 struct FPassageResult
 {
     bool bFound = false, bValid = false;
-    double GridMm = 100;
+    double GridMm = 10;
     double MinimumWidthMm = 0;
     TArray<FVector2D> Path;
     FString Message;

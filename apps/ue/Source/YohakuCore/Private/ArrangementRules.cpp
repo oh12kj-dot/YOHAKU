@@ -48,6 +48,9 @@ const TArray<FArrangementRuleInfo> &Build()
         {TEXT("clearances"), TEXT("通路の幅・テレビとの距離"), T, true, true, TEXT("通路は600mm以上あけ、テレビから座る位置まで画面の高さの約3倍にします。")},
         {TEXT("light_colour_temp"), TEXT("照明の色温度を用途で決める"), R, true, true, TEXT("くつろぐ場所は暖かい色、作業する場所は白い色にします。")},
         {TEXT("light_wall_wash"), TEXT("壁を照らす光を足す"), R, true, true, TEXT("壁を照らす光を足すと、明るく広く見えます。")},
+        {TEXT("facing_coherence"), TEXT("向きの整合"), T, true, true, TEXT("ソファ・肘掛け椅子をテレビやローテーブルに向け、壁を向かせず、ソファ・ローテーブル・テレビ台をまとめます。")},
+        {TEXT("kitchen_dining_distance"), TEXT("キッチンとダイニングテーブルの距離"), T, true, true, TEXT("キッチンの正面の中心からダイニングテーブルまで0.9〜2.5mにします。")},
+        {TEXT("fridge_door"), TEXT("冷蔵庫の扉"), T, true, true, TEXT("冷蔵庫の両横に100mmずつ空けて、扉が開くようにします。")},
         {TEXT("taste_learned"), TEXT("好み（学習）"), T, true, false, TEXT("選んだ案・評価・写真から学んだ見た目の好みに近い組み合わせの点数を上げます（家具も選ぶモード）。")},
         {TEXT("finishes"), TEXT("壁・天井・床の仕上げも提案する"), R, false, false, TEXT("壁・天井・床の仕上げも案に含めます（賃貸では初期オフ）。")},
     };

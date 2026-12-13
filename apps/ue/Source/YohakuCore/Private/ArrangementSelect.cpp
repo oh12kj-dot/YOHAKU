@@ -586,6 +586,7 @@ struct FRng
 struct FUnit
 {
     bool bExisting = false, bMovable = false;
+    bool bTv = false; // a TV board, a TV, or a board with a TV on it (ADR-044 section 16)
     FGuid ItemId;
     TArray<FGuid> Members; // existing: the base first, then what stands on it
     FString AssetId;
@@ -713,9 +714,11 @@ void FSelector::BuildUnits()
             const FItem *Up = Scene.Items.FindByPredicate([&](const FItem &I) { return I.Id == G.MemberIds[K]; });
             const FAsset *UA = Up ? Scene.Asset(Up->AssetId) : nullptr;
             const FFurnitureProfile *UP = UA && Profiles ? Profiles->Find(UA->Id, UA->ManifestHash) : nullptr;
+            if (UP && UP->Category == EC::Tv) U.bTv = true;
             if (UP && UP->Category == EC::Tv && Opt.Choices.OfItem(Up->Id) != EUseChoice::Never && Opt.Choices.OfModel(UA->Id) != EUseChoice::Never && !TvAssets.Contains(UA)) TvAssets.Add(UA);
         }
         if (!U.bMovable) U.Choice = EUseChoice::Auto; // a locked piece stays whatever the choice says
+        U.bTv |= U.Cat() == EC::TvBoard || U.Cat() == EC::Tv;
         Units.Add(U);
     }
     NumExisting = Units.Num();
@@ -751,6 +754,20 @@ void FSelector::BuildSlots()
     bool bSofa = false;
     for (const FUnit &U : Units) bSofa |= U.Cat() == EC::Sofa && U.Choice != EUseChoice::Never;
     Slots = SlotsOf(Use, bSofa);
+    // ADR-044 section 16: a living room that has a TV (or a TV board) keeps one TV board, unless the TV or the board is marked 使わない
+    if (Use == ERoomUse::Living || Use == ERoomUse::LivingDining)
+    {
+        bool bTv = false, bTvNever = false;
+        for (int32 U = 0; U < NumExisting; ++U)
+            if (Units[U].bTv)
+            {
+                bTv = true;
+                bTvNever |= Units[U].bMovable && Units[U].Choice == EUseChoice::Never;
+            }
+        if (bTv && !bTvNever)
+            for (FSlot &S : Slots)
+                if (S.Cats.Contains(EC::TvBoard)) S.Min = 1;
+    }
     Forced.SetNum(Slots.Num());
     Fixed.SetNum(Slots.Num());
     for (int32 U = 0; U < NumExisting; ++U)
@@ -977,6 +994,23 @@ void FSelector::Realise(const FCombo &C, FEvaluated &E, FScene &Hyp) const
 
 bool FSelector::Arrange(FEvaluated &E, int32 Restarts, int32 Iterations, bool bLights)
 {
+    // ADR-044 15.2 (6): a chair needs a table or desk to face. When the set has none, the room's own chairs go (the user's "必ず使う" ones stay).
+    {
+        bool bTable = false;
+        for (int32 K = 0; K < Units.Num(); ++K)
+        {
+            const bool bIn = K < NumExisting ? (!Units[K].bMovable || Kept.Contains(K) || E.Combo.Units.Contains(K)) : E.Combo.Units.Contains(K);
+            bTable |= bIn && (Units[K].Cat() == EC::DiningTable || Units[K].Cat() == EC::Desk);
+        }
+        if (!bTable)
+            for (int32 I = E.Combo.Units.Num() - 1; I >= 0; --I)
+            {
+                const int32 U = E.Combo.Units[I];
+                if (Units[U].Cat() != EC::Chair || Units[U].Choice == EUseChoice::Must) continue;
+                if (Units[U].bExisting) E.Combo.Dropped.Add(U, TEXT("使うテーブルがない：椅子は、向かうテーブルか机がないと使えません"));
+                E.Combo.Units.RemoveAt(I);
+            }
+    }
     FScene Hyp;
     FEvaluated Fresh;
     Realise(E.Combo, Fresh, Hyp);

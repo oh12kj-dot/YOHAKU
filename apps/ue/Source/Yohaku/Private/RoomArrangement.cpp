@@ -326,7 +326,7 @@ void ARoomController::RunArrangement()
         SelectOptions.Choices = ArrangeChoices;
         SelectOptions.Library = ArrangeLibraryModels();
     }
-    Job->Future = Async(EAsyncExecution::ThreadPool, [Job, Scene = Document.Get(), Room = ArrangeRoomId, Settings = ArrangeSettings, Seed = ArrangeSeed, bLights = bArrangeLights, bSelect, SelectOptions, ProfilesOverride = ArrangeProfilesOverride ? *ArrangeProfilesOverride : Yohaku::FFurnitureProfiles(), bOverride = ArrangeProfilesOverride.IsValid()]() mutable {
+    Job->Future = Async(EAsyncExecution::ThreadPool, [Job, Scene = Document.Get(), Room = ArrangeRoomId, Settings = ArrangeSettings, Seed = ArrangeSeed, bLights = bArrangeLights, bSelect, SelectOptions, Choices = ArrangeChoices, ProfilesOverride = ArrangeProfilesOverride ? *ArrangeProfilesOverride : Yohaku::FFurnitureProfiles(), bOverride = ArrangeProfilesOverride.IsValid()]() mutable {
         // 1. Furniture information for models that have none yet (no AI, no GPU). A failure only means less information.
         Yohaku::FFurnitureProfiles Profiles;
         bool bHave = LoadProfiles(Profiles, bOverride ? &ProfilesOverride : nullptr);
@@ -353,6 +353,8 @@ void ARoomController::RunArrangement()
         Yohaku::FArrangeOptions Options;
         Options.Seed = Seed;
         Options.bLights = bLights;
+        Options.bRemoveDuplicates = !bSelect; // ADR-044 section 16.3: "今ある家具" may take out a piece whose role another piece has
+        Options.Choices = Choices;
         if (bSelect)
         {
             SelectOptions.Arrange = Options;

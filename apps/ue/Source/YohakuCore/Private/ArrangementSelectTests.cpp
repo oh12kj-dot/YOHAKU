@@ -215,7 +215,7 @@ bool FYohakuArrangementSelect::RunTest(const FString &)
         TestTrue(TEXT("The mode runs and is flagged as such"), R.bOk && R.bSelect);
         TestTrue(TEXT("Within ten seconds"), Seconds <= 10.0);
         TestEqual(TEXT("Three plans"), R.Plans.Num(), 3);
-        TestTrue(TEXT("The present arrangement is scored too"), R.Current.Breakdown.Num() == 31);
+        TestTrue(TEXT("The present arrangement is scored too"), R.Current.Breakdown.Num() == 34);
         TSet<FString> Keys;
         for (int32 I = 0; I < R.Plans.Num(); ++I)
         {
@@ -257,6 +257,60 @@ bool FYohakuArrangementSelect::RunTest(const FString &)
         bool bSame = Again.Plans.Num() == R.Plans.Num();
         for (int32 I = 0; bSame && I < R.Plans.Num(); ++I) bSame &= FMath::Abs(Again.Plans[I].Total - R.Plans[I].Total) < 1e-6 && Again.Plans[I].AddedNames == R.Plans[I].AddedNames;
         TestTrue(TEXT("The same seed gives the same plans"), bSame);
+    }
+
+    // ---- ADR-044 section 16 (4): a room with a TV keeps a TV board with the TV in every plan of a living room (not when the TV is marked 使わない)
+    {
+        for (const int32 Variant : {0, 1, 2})
+        {
+            FFixture F;
+            if (Variant == 2) // a fuller room, like the user's: armchair, coffee table, three chairs, a third cabinet
+            {
+                F.Add(TEXT("study-mv-arm-brown"), 700, 3000, 0.8);
+                F.Add(TEXT("study-mv-coffee"), 2500, 2500, 0.4);
+                for (int32 K = 0; K < 3; ++K) F.Add(TEXT("study-mv-chair"), 600 + 700 * K, 3600, 0.2 * K);
+                F.Add(TEXT("study-mv-cabinet-c"), 2000, 600, 0.1);
+            }
+            const FScene Scene = F.Doc.Get();
+            FSelectOptions O = F.Options();
+            if (Variant >= 1) O.Use = ERoomUse::LivingDining;
+            for (const uint32 Seed : {3u, 5u, 9u})
+            {
+                O.Arrange.Seed = Seed;
+                const FArrangeResult R = SelectAndArrange(Scene, Scene.Rooms[0].Id, &F.Profiles, Settings, O);
+                TestTrue(TEXT("Plans for a room with a TV"), R.bOk && !R.Plans.IsEmpty());
+                for (const FArrangePlan &P : R.Plans)
+                {
+                    int32 Boards = 0, Tvs = 0;
+                    for (const FItem &It : Scene.Items)
+                    {
+                        if (P.RemovedItemIds.Contains(It.Id)) continue;
+                        Boards += It.AssetId.StartsWith(TEXT("study-mv-tvboard"));
+                        Tvs += It.AssetId.StartsWith(TEXT("text-v2-test-tv"));
+                    }
+                    for (const FItem &It : P.AddedItems)
+                    {
+                        Boards += It.AssetId.StartsWith(TEXT("study-mv-tvboard"));
+                        Tvs += It.AssetId.StartsWith(TEXT("text-v2-test-tv"));
+                    }
+                    TestTrue(*FString::Printf(TEXT("The TV board and the TV stay in every plan (variant %d, seed %u): %s"), Variant, Seed, *Describe(P)), Boards >= 1 && Tvs >= 1);
+                }
+            }
+        }
+        FFixture F;
+        const FScene Scene = F.Doc.Get();
+        FSelectOptions O = F.Options();
+        O.Choices.Items.Add(F.Tv, EUseChoice::Never);
+        O.Choices.Items.Add(F.Board, EUseChoice::Never);
+        O.Choices.Models.Add(TEXT("study-mv-tvboard"), EUseChoice::Never);
+        O.Choices.Models.Add(TEXT("study-mv-tvboard-white"), EUseChoice::Never);
+        const FArrangeResult R = SelectAndArrange(Scene, Scene.Rooms[0].Id, &F.Profiles, Settings, O);
+        TestTrue(TEXT("Plans when the TV and every TV board are marked 使わない (the TV slot is then not required)"), R.bOk && !R.Plans.IsEmpty());
+        for (const FArrangePlan &P : R.Plans)
+        {
+            TestTrue(TEXT("The TV board and the TV marked 使わない are taken out"), P.RemovedItemIds.Contains(F.Tv) && P.RemovedItemIds.Contains(F.Board));
+            TestFalse(TEXT("...and no TV board is added"), P.AddedItems.ContainsByPredicate([](const FItem &I) { return I.AssetId.StartsWith(TEXT("study-mv-tvboard")); }));
+        }
     }
 
     // ---- 必ず使う / 使わない

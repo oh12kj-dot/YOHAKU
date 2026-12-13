@@ -12,7 +12,7 @@ struct FDecodedTexture
 };
 // Safe to call from worker threads once the ImageWrapper module is loaded (EnsureTextureDecoderLoaded on the game thread).
 bool DecodeLocalTexture(const FString& Path, bool SRGB, int32 MaxEdge, FString& Error, bool Mips, const FString& ExpectedHash,
-                        int32 ThumbnailEdge, FDecodedTexture& Out);
+                        int32 ThumbnailEdge, FDecodedTexture& Out, bool CollapseUniform = false);
 void EnsureTextureDecoderLoaded();
 // Game thread only.
 UTexture2D* CreateDecodedTexture(FDecodedTexture&& Decoded);

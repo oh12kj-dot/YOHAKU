@@ -14,7 +14,7 @@ void EnsureTextureDecoderLoaded()
     FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
 }
 bool DecodeLocalTexture(const FString &Path, bool SRGB, int32 MaxEdge, FString &Error, bool Mips,
-                        const FString &ExpectedHash, int32 ThumbnailEdge, FDecodedTexture &Out)
+                        const FString &ExpectedHash, int32 ThumbnailEdge, FDecodedTexture &Out, bool CollapseUniform)
 {
     auto Fail = [&]() {
         Error = TEXT("画像を読み込めません。家具は置き換えていません。");
@@ -69,6 +69,15 @@ bool DecodeLocalTexture(const FString &Path, bool SRGB, int32 MaxEdge, FString &
     {
         const uint32 *Words = reinterpret_cast<const uint32 *>(Pixels.GetData());
         for (int64 I = 1, N = Pixels.Num() / 4; I < N && Uniform; ++I) Uniform = Words[I] == Words[0];
+    }
+    // Only opt-in linear material maps use one texel. File validation still uses the original image.
+    if (CollapseUniform && Uniform && !SRGB)
+    {
+        Result.Width = Result.Height = 1;
+        auto &Texel = Result.Mips.AddDefaulted_GetRef();
+        Texel.Append(Pixels.GetData(), 4);
+        Out = MoveTemp(Result);
+        return true;
     }
     auto Average = [SRGB](const uint8 *Q[4]) {
         FLinearColor Sum(0, 0, 0, 0);
@@ -217,6 +226,21 @@ bool FYohakuMipIdentityTest::RunTest(const FString &)
         bool Same = Expected.Num() + 1 == Decoded.Mips.Num();
         for (int32 Level = 0; Same && Level < Expected.Num(); ++Level) Same = Expected[Level] == Decoded.Mips[Level + 1];
         TestTrue(FString::Printf(TEXT("Mips identical %dx%d uniform=%d srgb=%d"), Case.W, Case.H, Case.Uniform, Case.SRGB), Same);
+
+        Yohaku::FDecodedTexture Compact;
+        if (!Yohaku::DecodeLocalTexture(Path, Case.SRGB, 4096, Error, true, FString(), 0, Compact, true))
+        {
+            AddError(Error);
+            continue;
+        }
+        if (Case.Uniform && !Case.SRGB)
+            TestTrue(TEXT("Uniform linear map keeps the exact texel in one mip"),
+                     Compact.Width == 1 && Compact.Height == 1 && Compact.Mips.Num() == 1 &&
+                         Compact.Mips[0].Num() == 4 &&
+                         FMemory::Memcmp(Compact.Mips[0].GetData(), Decoded.Mips[0].GetData(), 4) == 0);
+        else
+            TestTrue(TEXT("Nonuniform and sRGB maps keep all original mips"),
+                     Compact.Width == Case.W && Compact.Height == Case.H && Compact.Mips == Decoded.Mips);
     }
     IFileManager::Get().DeleteDirectory(*Folder, false, true);
     return true;

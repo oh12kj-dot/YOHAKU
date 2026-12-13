@@ -1,11 +1,11 @@
 # YOHAKU 現在の引継ぎ
 
-更新 2026-11-25。UE5の編集時から写実的に配置し、アプリ側で商品寸法を調査する要求を維持。
+更新 2026-12-04。UE5の編集時から写実的に配置し、アプリ側で商品寸法を調査する要求を維持。
 
 ## おすすめ配置（段階1〜5 実装済み。段階4・5は未コミット・未反映）
 
 - 設計書 `docs/ADR-044_おすすめ配置.md`（案）。ボタンで自動配置、3案を並べて比較。モードは「今ある家具」と「家具も選ぶ」。ロックした家具は動かさない。
-- 規則31個は1つずつオン・オフ可（第2.1節、研究と経験則の印付き。31個目は「好み（学習）」）。壁・天井・床の仕上げの提案は初期オフ（賃貸のため、参考用）。必ず守る条件4つ（第3節）はオフにできない。
+- 規則34個は1つずつオン・オフ可（第2.1節、研究と経験則の印付き。31個目は「好み（学習）」）。壁・天井・床の仕上げの提案は初期オフ（賃貸のため、参考用）。必ず守る条件4つ（第3節）はオフにできない。
 - 採用済み: 照明の提案、好みの学習（写真から・リセット可、段階5）、点数の内訳、使う・使わないの指定。未採用の提案: ラグを作る機能、下書きの家具の印、模様替えの手順図、転倒の向き、色違いの提案など。
 - 段階1（ADR-044 第9節）実装済み・未コミット: `apps/ue/Tools/furniture_profile.py`、`YohakuCore/FurnitureProfile.h/.cpp`（試験 `Yohaku.Core.FurnitureProfile`）、`tools/test_furniture_profile.py`、`build-native.ps1` の写し先。Python 232件成功、Core 45件成功。実データ22モデル（Gemma使用、約3分）→ `Models/furniture-profiles.json`、他の1647ファイルは不変。確認用 `local-models/profiles-check.png`（コミット禁止）。
 - 2026-12-01 追加: 種類 `tv`（`--force` で変わっていないモデルも作り直し、`user` は保持）。Python 19件・Core 45件成功、実データのテレビを tv に更新。正面の向きはユーザー了承（一旦このまま）。設備（洗面台など）はユーザーが自分でロックするので種類は追加しない。PSFの布判定は正しかった（ページに「レザー調のファブリック」）。
@@ -18,6 +18,10 @@
 - 段階4「家具も選ぶ」（ADR-044 第13節・13.1）実装済み・未反映: `ArrangementSelect.cpp`（用途の枠、上位3候補×組み合わせ最大400、9組を配置して型ごとに選ぶ）、`ArrangementChoices`（使う・使わない、`<Preferences>/arrangement-choices.json`、レイアウトIDごと）、`ArrangeFurniture` に追加・外すを追加。用途にリビングダイニング（ソファ＋ダイニングテーブルの部屋の推定）。Core 50、`build/select-pending` で interaction 185・Smoke 28・Reload 4（受領用 `artifacts/select-pending-verify`）。実データの写しのメインの部屋 2.2〜2.5秒、ダイニング一式とソファは残る。今のライブラリでは「1点外し」の型は出ない（色相の離れた家具がない）。`M_GeneratedPBR_Detail.uasset` はビルド（パッケージ）のたびにエディタが再保存して変わる（コミットしない）。
 - 段階5 好みの学習・写真からの学習・リセット（ADR-044 第14節・14.1）実装済み・未コミット・未反映: `YohakuCore/ArrangementTaste.h/.cpp`（`<Preferences>/arrangement-taste.json` schema 1。規則の倍率0.5〜2.0、見た目の重み±3、写真はハッシュ付きの読み取り結果だけ、適用・良い・違うの回数）、規則「好み（学習）」`taste_learned`（家具も選ぶだけ、初期オン、何も学んでいなければ0点）、`FRuleScore::Raw`・`FArrangePlan::Features`・`FArrangementSettings::Multiplier/TasteWeight`。同じ回の同じ案は最初の1回だけ学ぶ。`apps/ue/Tools/room_taste.py`（k-meansの色、Gemmaのテイストと量、`--no-ai` は色だけ。`build-native.ps1` の写し先に追加済み）。画面: カードの「良い」「違う」、「学んだ好み」の欄（設定の画面と案の画面）、「写真から好みを学ぶ」（jpg・png 6枚まで、背景実行、生成中は待つ表示）、「好みをリセット」（確認あり、ごみ箱へ）。壊れたファイルは `.broken` で残す。解釈の一覧は ADR-044 14.1。Core 51（`artifacts/taste-pending-core`）、Shipping `build/taste-pending` で interaction 215・Smoke 28・Reload 4（受領用 `artifacts/taste-pending-verify`）、Python 259。実データ5フォルダー426ファイルのSHA-256は試験の前後で一致。未確認: ユーザーが選んだ本物の部屋写真での読み取り（Gemma使用時）。画面の画像の確認も未。
 - `EFurnitureCategory` に `Tv` を追加（名前の表だけに足していて、棚以降が1つずれていた）。static_assert と読み戻しの試験を追加。
+- 使えない配置の修正（ADR-044 第15・15.1・15.2節）実装済み・未コミット・未反映: 条件1〜8（椅子の入り込み、前の空き、使う空間、椅子のテーブル、通路、転倒）と規則9〜11（向き・キッチンとの距離・冷蔵庫の扉）。Core 51、`build/fix-pending` で interaction 215・Smoke 28・Reload 4 成功。独立確認 `tools/check_arrangement.py`、画像 `local-models/arrange-fix-*.png`。
+- まとまり単位の配置（ADR-044 第16・16.1・16.2節）実装済み・未コミット・未反映: `Arrangement.cpp` を、くつろぐ（ソファ⇄テレビ台、ローテーブル、肘掛け椅子）・食べる（椅子は辺に付く）・寝る・働く・壁付けの単独、の型で組み、基準の家具の位置と向き（壁に沿った90度ごと）だけを探索する方式に変更。「家具も選ぶ」はテレビを必須の枠にした（`ArrangementSelect.cpp`）。天板550mm以上はダイニングテーブル（ユーザー「60cmはローではない」）。必ず守る条件12「テレビを見る範囲を空ける」（ソファ（なければ肘掛け椅子）の正面の両端とテレビの画面の両端を結ぶ四角形に、ローテーブル・ラグ・400mm以下以外を置かない。`ViewViolation`／`PenetrationPoly`）を追加し、座る家具・収納の前の許容を1mmから0.45mmに締めた（`FrontTolMm`）。`ArrangementGroups` は修正前のコードで4件失敗→成功。実データの結果は第16.3.2節（通路幅の修正後の数字）。画像と確認 `artifacts/walk-fix/`（コミット禁止の `local-models/` ではない、実データの写しの図）。`tools/check_arrangement.py` に第16節の確認と表の行（`view` を含む）を追加。`M_GeneratedPBR_Detail.uasset` はビルド・パッケージのたびにUEが書き換える（作業開始時から変更ありの状態。意図した変更ではない）。
+- 狭い部屋の扱いと通路幅の修正（ADR-044 第16.3・16.3.1・16.3.2節、2026-12-04）実装済み・未コミット・未反映: (A) 「今ある家具」で、役割が重なる家具（2台目のダイニングテーブル・テレビ台・ソファ。ロック・「必ず使う」は除く）を外した案を作る（`ArrangeRoom`、`FArrangeOptions::bRemoveDuplicates`、理由「役割が重なる」、外さない案が先、窓の前は点数のまま、画面は「外した家具と理由」を両モードで出す）。(B) 通路幅の測り方の修正: `Passage()` と探索の通り道が、100mm格子の「距離 ≥ 幅/2 + 70.8mm」で、450mmが実際は約590〜690mmの要求になっていた。`Passage()` は10mm格子・実際の距離 ≥ 幅/2・8方向に直し、探索の格子は50mm・上乗せ3mm・8方向（`WalkGridMm` `WalkSlackMm`）。条件の値は変えていない。`tools/check_arrangement.py` の歩行の確認も実際の距離・開いたドアの扉つきに直した。試験: `Yohaku.Core.ArrangementDuplicates`（修正前に失敗）、`Yohaku.Core.PassageClearance`（修正前に失敗。470mm可・430mm不可を位置のずれ6通り、斜め471mm可）。
+- 検証（2026-12-04）: Core 22試験（`artifacts/walk-pending-verify/core` で Native automation 54チェック）、`build/walk-pending` のパッケージ Smoke 28・Reload 4（`artifacts/walk-pending-verify/package-verification.json`）、interaction 215（`artifacts/sims-interaction-packaged-79ebb908d5944a43b5af83e882472183`）成功。利用者データ426ファイルのSHA256は前後で同一。実データの写し・メインの部屋・シード1〜8の案の数（外す案あり）は 14→23案（案のあるシード7→8）、ソファ1200×700で外さない案は 8→23案（4→8シード）、時間は最大4.7秒（外す案あり）。トイレは1案、洗面は案なし（変わらず）。未解決: 窓の前の幅は点数のまま（550〜400mm）。まだ効く条件は、テレビを見る範囲・収納の前・テレビ台の前・椅子の背・椅子と壁（第16.3.2節の表）。条件の値の見直し（デザイナー判断）は未定。`Preferences/arrangement-choices.json`（空の既定）は利用者のストアに現れたが触らない。
 
 ## 椅子・ソファへの着座（2026-11-25、通常版へ反映済み）
 
