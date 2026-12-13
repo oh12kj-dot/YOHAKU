@@ -1,9 +1,9 @@
 from pathlib import Path
 import sys,copy,unittest
 ROOT=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(ROOT/'apps/ue/Tools'),str(ROOT/'local-runtime/triposr_packages'),str(ROOT/'local-runtime/python_packages')]
 import numpy as np
 from upholstery_reconstruction import validate_recipe,build_part_graph,rounded_mesh,deform,fit_parts,part_grid,observed_surface_normals
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def recipe(count=1):
  parts=[]

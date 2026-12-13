@@ -1,10 +1,10 @@
 from pathlib import Path
 import hashlib,json,sys,tempfile,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np
 from PIL import Image
 import furniture_profile as FP
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def quad(x0,x1,u0,u1):
     v=[[x0,0,0],[x1,0,0],[x1,0,400],[x0,0,400]];uv=[[u0,1],[u1,1],[u1,0],[u0,0]];return v,uv

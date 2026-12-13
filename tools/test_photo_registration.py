@@ -1,10 +1,10 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np,trimesh
 import photo_registration as PR,glass_surface as GS
 from photo_camera import basis,project
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def cabinet():
     """A box with two raised drawer fronts: outline and inner lines."""

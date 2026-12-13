@@ -2,7 +2,7 @@ import sys
 if '--inputs' in sys.argv:
     from pathlib import Path
     from PIL import Image
-    out=Path(__file__).resolve().parents[1]/'apps/ue/Saved/Lookdev';out.mkdir(parents=True,exist_ok=True)
+    out=Path(__file__).resolve().parents[2]/'apps/ue/Saved/Lookdev';out.mkdir(parents=True,exist_ok=True)
     for name,rgb in {'base':(41,51,82),'normal':(128,128,255),'rough':(224,224,224),'plain':(0,0,0),'sheen':(0,255,0)}.items():Image.new('RGB',(64,64),rgb).save(out/(name+'.png'))
     raise SystemExit
 """Look-development capture for the generated product master (study aid, not shipped).

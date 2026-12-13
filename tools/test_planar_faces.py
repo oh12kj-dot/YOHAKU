@@ -1,10 +1,10 @@
 from pathlib import Path
 import sys, unittest, json
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'apps/ue/Tools')); sys.path.append(str(ROOT / 'local-runtime/triposr_packages'))
 import os
 import numpy as np
 from planar_faces import square_up
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 
 def orient_convex(V, F):

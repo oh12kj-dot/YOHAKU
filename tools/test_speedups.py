@@ -2,8 +2,8 @@ from pathlib import Path
 import sys,unittest,tempfile,os,time
 from unittest.mock import patch
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class ComfyRevision(unittest.TestCase):
     def test_wrong_or_missing_checkout_fails_preflight(self):

@@ -1,11 +1,11 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np
 from skimage.measure import marching_cubes
 import photo_registration as PR,invented_openings as IO
 from photo_camera import basis
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 PITCH=5.   # mm per voxel
 def cabinet(cut=None):

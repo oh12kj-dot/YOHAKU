@@ -1,8 +1,9 @@
 from pathlib import Path
 import unittest,tempfile,sys,json,copy,shutil,importlib.util
 from unittest.mock import patch
-root=Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'apps/ue/Tools'))
+root=Path(__file__).resolve().parents[1]
 import multiview_cache as cache
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class MultiviewCache(unittest.TestCase):
  def setUp(self):

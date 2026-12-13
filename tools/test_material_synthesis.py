@@ -2,9 +2,9 @@ from pathlib import Path
 import sys,unittest,json,tempfile,hashlib,types
 from unittest.mock import patch
 from PIL import Image
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'apps/ue/Tools'));sys.path.append(str(Path(__file__).resolve().parents[1]/'local-runtime/triposr_packages'))
 import numpy as np
 from material_synthesis import interior_patch,seamless_tile,generate_atlas,prepare,MODE
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class Materials(unittest.TestCase):
  def test_patch_is_exact_original_crop_and_not_background(self):

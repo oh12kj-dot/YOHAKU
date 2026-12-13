@@ -3,10 +3,10 @@ import sys,unittest
 import tempfile
 from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT/'local-runtime/triposr_packages'));sys.path.insert(0,str(ROOT/'apps/ue/Tools'));sys.path.insert(0,str(ROOT/'tools'))
 import numpy as np
 from PIL import Image,ImageDraw
 from photo_camera import fit,basis,project,box_vertices,visible_edges
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def photograph(azimuth,elevation,dimensions):
  vertices=box_vertices(dimensions);normal,right,up=basis(azimuth,elevation,0)

@@ -1,10 +1,10 @@
 from pathlib import Path
 import json,sys,tempfile,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np
 from PIL import Image
 import room_taste as RT
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 # Only synthetic pictures made here are used: never a photo of the user's.
 def picture(path,columns,size=(60,40)):

@@ -1,8 +1,8 @@
 """Negative/boundary checks for official research; no network requests in these tests."""
 import sys,unittest
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'apps/ue/Tools'))
 from official_research import parse,research
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 SOURCE={'productId':'106294','name':'JOURNAL STANDARD FURNITURE PSF SOFA 2P',
         'dimensions':{'widthMm':1500,'depthMm':870,'heightMm':820}}

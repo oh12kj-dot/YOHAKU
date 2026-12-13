@@ -1,8 +1,9 @@
 from pathlib import Path
 import sys,json,copy,unittest,tempfile
 from unittest.mock import patch
-ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'apps/ue/Tools'))
+ROOT=Path(__file__).resolve().parents[1]
 from reviewed_reconstruction import match,prepare_reviewed,sha
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class ReviewedTests(unittest.TestCase):
  def fixture(self):

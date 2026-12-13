@@ -13,24 +13,18 @@ from pathlib import Path
 import json,sys
 import numpy as np
 from PIL import Image,ImageDraw
-root=Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(root/'apps/ue/Tools'));sys.path.insert(0,str(root/'local-runtime/triposr_packages'))
 from scipy.ndimage import gaussian_filter,distance_transform_edt,binary_erosion
 from photo_camera import project
-import importlib.util
-spec=importlib.util.spec_from_file_location('sdr',root/'tools/surface-detail-render.py');sdr=importlib.util.module_from_spec(spec);spec.loader.exec_module(sdr)
+from _render import raster,load_mesh
 
-def lab(rgb):
-    c=np.where(rgb>.04045,((rgb+.055)/1.055)**2.4,rgb/12.92)
-    xyz=c@np.array([[.4124,.3576,.1805],[.2126,.7152,.0722],[.0193,.1192,.9505]]).T/np.array([.95047,1.,1.08883])
-    f=np.where(xyz>.008856,np.cbrt(xyz),7.787*xyz+16/116)
-    return np.stack([116*f[...,1]-16,500*(f[...,0]-f[...,1]),200*(f[...,1]-f[...,2])],-1)
+from multiview_photos import srgb_to_lab as lab  # canonical Lab (was a local re-derivation)
 
 def render_through(folder,camera,size):
-    m=json.loads((folder/'mesh.json').read_text(encoding='utf-8'))
-    v=np.array(m['vertices'],float).reshape(-1,3);f=np.array(m['triangles'],np.int64).reshape(-1,3);uv=np.array(m['uvs'],float).reshape(-1,2)
+    v,f,uv=load_mesh(folder)
     xy,z=project(v,camera)
-    face,bary=sdr.raster(np.column_stack([xy,-z]),f,uv,size)
+    face,bary=raster(np.column_stack([xy,-z]),f,uv,size)
     base=np.asarray(Image.open(folder/'base-color.png').convert('RGB'),np.float32)/255;h,w=base.shape[:2]
     hit=face>=0;p=np.sum(uv[f[face[hit]]]*bary[hit][:,:,None],1)
     img=np.ones((size,size,3),np.float32)

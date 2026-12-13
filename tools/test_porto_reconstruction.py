@@ -4,9 +4,9 @@ import sys,json,tempfile,unittest,hashlib
 root=Path(__file__).resolve().parents[1]
 fixtures=root/'tests/fixtures/analytic-photos'
 profile={'triposrPackages':str(root/'local-runtime/triposr_packages')}
-sys.path.insert(0,profile['triposrPackages']);sys.path.insert(0,str(root/'apps/ue/Tools'))
 import numpy as np,trimesh
 from porto_reconstruction import geometry,supports,reconstruct
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class PortoContract(unittest.TestCase):
  def test_flat_closed_components_and_dimensions(self):

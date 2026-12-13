@@ -1,9 +1,9 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np,trimesh
 import shape_generation as SG
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def grid(height,n=200,size=1.):
     """Slab with a relief height(x,z) on its front (+Y)."""

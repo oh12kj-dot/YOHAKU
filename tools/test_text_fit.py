@@ -4,6 +4,7 @@ import unittest
 
 from local_text_geometry import check_quality, check_structure, dedupe, settle, fit_parts, rotated_extent, validate
 from text_assembly import assemble, default_size
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 # The model's real answer for 洋式便器 (2026-11-21): the tank ends 2.5% past the back and the base is centred
 # on the floor line. Before fit_parts both answers like this were rejected.

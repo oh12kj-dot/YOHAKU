@@ -3,9 +3,9 @@ import hashlib,json,sys,tempfile,unittest
 root=Path(__file__).resolve().parents[1]
 fixtures=root/'tests/fixtures/analytic-photos'
 profile={'triposrPackages':str(root/'local-runtime/triposr_packages')}
-sys.path[:0]=[profile['triposrPackages'],str(root/'apps/ue/Tools')]
 import numpy as np,trimesh
 from avboard_reconstruction import geometry,supports,reconstruct,PROFILE
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 manifest=json.loads((fixtures/'av-board.json').read_text(encoding='utf-8'))
 variant=next(v for v in manifest['source']['variants'] if v['id']=='16357')
 

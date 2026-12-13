@@ -1,9 +1,9 @@
 from pathlib import Path
 import unittest,sys,copy,tempfile,json
 from unittest.mock import patch
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'apps/ue/Tools'))
 from quantized_photo import validate,ASSOCIATION_SCHEMA,WHOLE_SCHEMA,BOX_SCHEMA,identity,settings,MODEL_HASH,PROJECTOR_HASH,GEMMA_HASH,GEMMA_PROJECTOR_HASH,GEMMA_EDGE
 from multiview_photos import configuration_rejection
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 class PhotoValidation(unittest.TestCase):
  def test_model_pair_must_be_allowlisted_and_settings_bounded(self):
   with tempfile.TemporaryDirectory() as temp:

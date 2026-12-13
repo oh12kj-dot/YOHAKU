@@ -2,11 +2,9 @@ from pathlib import Path
 import sys,unittest
 import numpy as np
 from PIL import Image
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'apps/ue/Tools'))
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-runtime/triposr_packages'))
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'local-runtime/python_packages'))
 from evidenced_surface import checked_box,dark_plate,plate_mesh,source_coordinates,registered_visibility,fitting_support
 from material_synthesis import interior_patch
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class EvidenceTests(unittest.TestCase):
  def test_fitting_does_not_intersect_generated_support_bulge(self):

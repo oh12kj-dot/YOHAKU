@@ -6,7 +6,7 @@ Read-only on the user's job folders; everything is written below OUT.
 """
 import json,os,sys,time
 from pathlib import Path
-root=Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'apps/ue/Tools'))
+root=Path(__file__).resolve().parents[2];sys.path.insert(0,str(root/'apps/ue/Tools'))
 rt=json.load(open(os.environ['LOCALAPPDATA']+'/Yohaku/LocalGeneration/runtime.json',encoding='utf-8-sig'))
 sys.path.insert(0,rt['triposrPackages']);sys.path.insert(0,rt['simplificationPackages']);os.environ['U2NET_HOME']=rt['segmentationModelRoot']
 import numpy as np,rembg

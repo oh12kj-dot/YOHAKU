@@ -9,8 +9,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'apps/ue/Tools'))
 from reconstruction_recipe import atomic_json
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows sharing semantics')

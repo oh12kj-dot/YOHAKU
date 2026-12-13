@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys,unittest,numpy as np
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'apps/ue/Tools'))
 from mesh_alignment import align
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def box():
  v=np.array([[x,y,z] for z in [0.,740.] for y in [-186.5,186.5] for x in [-386.5,386.5]])

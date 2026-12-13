@@ -2,6 +2,7 @@ import unittest
 from text_assembly import assemble
 from local_text_geometry import check_quality, validate, dimensions
 from text_assembly import default_size
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class AssemblyTests(unittest.TestCase):
     def test_known_categories_and_bounds(self):

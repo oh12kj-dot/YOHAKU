@@ -1,8 +1,9 @@
 from pathlib import Path
 import unittest,sys,copy
-root=Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'apps/ue/Tools'))
+root=Path(__file__).resolve().parents[1]
 import numpy as np
 from structured_parts import build,SpecError,box,prism,tube,top_polygon
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def signed_volume(v,f):
     a,b,c=v[f[:,0]],v[f[:,1]],v[f[:,2]]

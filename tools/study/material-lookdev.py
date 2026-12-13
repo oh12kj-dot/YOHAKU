@@ -10,7 +10,7 @@ if '--inputs' in sys.argv:
     from pathlib import Path
     import shutil
     import numpy as np
-    root=Path(__file__).resolve().parents[1];out=root/'apps/ue/Saved/MatLook';out.mkdir(parents=True,exist_ok=True);done=[]
+    root=Path(__file__).resolve().parents[2];out=root/'apps/ue/Saved/MatLook';out.mkdir(parents=True,exist_ok=True);done=[]
     for folder in sys.argv[sys.argv.index('--inputs')+1:]:
         f=Path(folder);name=f.name;d=out/name;d.mkdir(exist_ok=True)
         m=json.loads((f/'mesh.json').read_text(encoding='utf-8'));v=np.array(m['vertices'],float)/10;t=np.array(m['triangles']).reshape(-1,3);uv=np.array(m['uvs'],float)

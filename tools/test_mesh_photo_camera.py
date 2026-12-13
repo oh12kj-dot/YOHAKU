@@ -1,11 +1,11 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np,trimesh
 from PIL import Image,ImageDraw
 from photo_camera import camera_for,project
 from mesh_photo_camera import fit_mesh,mask_metrics
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def furniture():
  parts=[]

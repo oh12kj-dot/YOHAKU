@@ -1,11 +1,11 @@
 from pathlib import Path
 import sys,unittest,copy,hashlib,tempfile
 ROOT=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(ROOT/'tools'),str(ROOT/'apps/ue/Tools'),str(ROOT/'local-runtime/python_packages'),str(ROOT/'local-runtime/triposr_packages')]
 import numpy as np
 from surface_detail import separate_color,sample_nonperiodic,microsurface,verified_patches,color_variants
 from upholstery_reconstruction import validate_recipe,deform
 from test_upholstery_reconstruction import recipe
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class DetailTests(unittest.TestCase):
  def test_lattice_preserves_edges_and_changes_only_observed_face(self):

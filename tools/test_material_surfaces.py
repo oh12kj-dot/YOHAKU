@@ -1,9 +1,9 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np
 import surface_colour as SC
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def cushion_and_leg(n=60000,seed=0):
     """Points of a rounded cushion (a squashed sphere, one smooth piece) and of a leg standing at a crease below it."""

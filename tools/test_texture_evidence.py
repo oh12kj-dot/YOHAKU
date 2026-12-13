@@ -3,8 +3,8 @@ product-text material."""
 from pathlib import Path
 import sys,unittest
 import numpy as np
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root/'apps/ue/Tools'));sys.path.append(str(root/'local-runtime/triposr_packages'))
 
 class Evidence(unittest.TestCase):
  def test_iou_limit_relaxes_for_thin_outlines_only(self):

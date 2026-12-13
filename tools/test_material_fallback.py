@@ -1,9 +1,9 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages')]
 import numpy as np
 from multiview_texture import foreground_material
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class MaterialFallback(unittest.TestCase):
  def test_background_does_not_affect_foreground_estimate(self):

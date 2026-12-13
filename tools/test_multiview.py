@@ -3,7 +3,8 @@ import unittest,sys,json,hashlib
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import HTTPError
-root=Path(__file__).resolve().parents[1];sys.path.insert(0,str(root/'apps/ue/Tools'));sys.path.insert(0,str(root/'local-runtime/triposr_packages'))
+root=Path(__file__).resolve().parents[1]
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 from multiview_photos import (safe_photo,caption_rejection,choose_photos,collect,silhouette_measures,
                              finish_color_match,box_overlap,patient_download,gather_photo_files)
 

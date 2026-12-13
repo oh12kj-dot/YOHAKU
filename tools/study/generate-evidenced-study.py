@@ -4,7 +4,7 @@ An opt-in study command: it never modifies user models, layouts or runtime profi
 """
 from pathlib import Path
 import sys,json,hashlib,shutil,uuid,time
-ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'apps/ue/Tools'))
+ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT/'apps/ue/Tools'))
 from reconstruction_recipe import atomic_json,collision_parts,clean_surface
 
 if __name__=='__main__':

@@ -1,10 +1,10 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np,trimesh
 import shape_generation as SG,surface_normals as SN
 from mesh_photo_camera import _squared_distance,_compare
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class Shape(unittest.TestCase):
     def test_every_hole_is_closed_with_matching_winding(self):

@@ -2,10 +2,9 @@
 import os,sys,unittest
 from pathlib import Path
 workspace=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(workspace/'local-runtime/triposr_packages'))
-sys.path.insert(0,str(workspace/'apps/ue/Tools'))
 import numpy as np
 from reconstruction_recipe import clean_surface
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class SurfaceCleanupContract(unittest.TestCase):
     def test_rounding_then_threshold_preserves_attributes(self):

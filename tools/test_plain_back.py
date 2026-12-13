@@ -1,9 +1,9 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages'),str(root/'local-runtime/python_packages')]
 import numpy as np,trimesh
 import shape_generation as SG,surface_colour as SC
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def cabinet(drawers=True,frame=False):
     """1000 x 400 x 800 box, front toward +Y, with the front's two drawers and a knob repeated on the back."""

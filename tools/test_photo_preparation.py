@@ -1,10 +1,10 @@
 from pathlib import Path
 import sys,unittest
 root=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(root/'apps/ue/Tools'),str(root/'local-runtime/triposr_packages')]
 import numpy as np
 from PIL import Image
 from photo_preparation import normalized_foreground
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class TexturePhotoPreparation(unittest.TestCase):
  def test_preserves_openings_and_original_color(self):

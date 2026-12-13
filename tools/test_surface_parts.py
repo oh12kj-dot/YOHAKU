@@ -2,8 +2,8 @@ from pathlib import Path
 import sys,unittest
 import numpy as np
 root=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(root/'apps/ue/Tools'));sys.path.insert(0,str(root/'local-runtime/triposr_packages'))
 from surface_parts import face_parts,regularize
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 def cuboid(lo,hi):
  x0,y0,z0=lo;x1,y1,z1=hi

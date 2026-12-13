@@ -5,7 +5,7 @@ Run with the worker's Python (runtime.json "python"). The job folder is never mo
 """
 from pathlib import Path
 import json,os,shutil,sys,time
-root=Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[2]
 sys.path.insert(0,os.environ.get('YOHAKU_TOOLS',str(root/'apps/ue/Tools')))
 import numpy as np
 

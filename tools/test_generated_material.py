@@ -1,10 +1,10 @@
 from pathlib import Path
 import sys,unittest,tempfile,json,hashlib,copy
 ROOT=Path(__file__).resolve().parents[1]
-sys.path[:0]=[str(ROOT/'apps/ue/Tools'),str(ROOT/'local-runtime/python_packages')]
 import numpy as np
 from PIL import Image
 from generated_material import apply_generated
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class GeneratedMaterialTests(unittest.TestCase):
  def fixture(self,root):

@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys,unittest,numpy as np
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'apps/ue/Tools'))
 from dimension_fit import fit_dimensions
+import _testboot  # shared sys.path setup (tools/_testboot.py)
 
 class DimensionFitTests(unittest.TestCase):
  def source(self,note=''):
