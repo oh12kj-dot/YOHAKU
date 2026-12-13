@@ -668,6 +668,32 @@ bool ParseProduct(const TArray<uint8> &Bytes, const FString &Url, FProductSource
     Error.Reset();
     return true;
 }
+namespace
+{
+// The {widthMm, depthMm, heightMm} sub-object shared by the product, its dimension
+// evidence and advanced variants: one writer and one reader instead of three
+// hand-mirrored copies in ProductToJson/DecodeProduct.
+void SetDimensionsFields(const TSharedRef<FJsonObject> &O, double WidthMm, double DepthMm, double HeightMm)
+{
+    O->SetNumberField(TEXT("widthMm"), WidthMm);
+    O->SetNumberField(TEXT("depthMm"), DepthMm);
+    O->SetNumberField(TEXT("heightMm"), HeightMm);
+}
+TSharedRef<FJsonObject> DimensionsToJson(double WidthMm, double DepthMm, double HeightMm)
+{
+    const auto D = MakeShared<FJsonObject>();
+    SetDimensionsFields(D, WidthMm, DepthMm, HeightMm);
+    return D;
+}
+// Reads the three dimension fields from O (the product/variant sub-objects hold
+// exactly these; the evidence row carries them among its seven fields, whose
+// count the caller checks separately).
+bool DimensionsFromJson(const TSharedPtr<FJsonObject> &O, double &WidthMm, double &DepthMm, double &HeightMm)
+{
+    return O->TryGetNumberField(TEXT("widthMm"), WidthMm) && O->TryGetNumberField(TEXT("depthMm"), DepthMm) &&
+           O->TryGetNumberField(TEXT("heightMm"), HeightMm);
+}
+} // namespace
 TSharedRef<FJsonObject> ProductToJson(const FProductSource &P)
 {
     const auto O = MakeShared<FJsonObject>();
@@ -685,11 +711,7 @@ TSharedRef<FJsonObject> ProductToJson(const FProductSource &P)
     O->SetStringField(TEXT("dimensionStatus"), P.bDimensionsUnresolved ? TEXT("unit-or-specification-unresolved") : TEXT("single-source-unverified"));
     O->SetStringField(TEXT("modelStatus"), TEXT("not-generated"));
     O->SetStringField(TEXT("alternateConfiguration"), P.AlternateConfiguration);
-    const auto D = MakeShared<FJsonObject>();
-    D->SetNumberField(TEXT("widthMm"), P.WidthMm);
-    D->SetNumberField(TEXT("depthMm"), P.DepthMm);
-    D->SetNumberField(TEXT("heightMm"), P.HeightMm);
-    O->SetObjectField(TEXT("dimensions"), D);
+    O->SetObjectField(TEXT("dimensions"), DimensionsToJson(P.WidthMm, P.DepthMm, P.HeightMm));
     if (P.DimensionEvidence.IsSet())
     {
         const auto &Evidence = *P.DimensionEvidence;
@@ -698,9 +720,7 @@ TSharedRef<FJsonObject> ProductToJson(const FProductSource &P)
         Row->SetStringField(TEXT("sha256"), Evidence.Hash);
         Row->SetStringField(TEXT("retrievedAt"), Evidence.RetrievedAt);
         Row->SetStringField(TEXT("unit"), Evidence.Unit);
-        Row->SetNumberField(TEXT("widthMm"), Evidence.Mm.X);
-        Row->SetNumberField(TEXT("depthMm"), Evidence.Mm.Y);
-        Row->SetNumberField(TEXT("heightMm"), Evidence.Mm.Z);
+        SetDimensionsFields(Row, Evidence.Mm.X, Evidence.Mm.Y, Evidence.Mm.Z);
         O->SetObjectField(TEXT("dimensionEvidence"), Row);
     }
     TArray<TSharedPtr<FJsonValue>> Variants;
@@ -732,7 +752,7 @@ TSharedRef<FJsonObject> ProductToJson(const FProductSource &P)
             Row->SetStringField(TEXT("imageUrl"), V.ImageUrl);
         if (Advanced)
         {
-            auto VariantDimensions=MakeShared<FJsonObject>();VariantDimensions->SetNumberField(TEXT("widthMm"),V.WidthMm);VariantDimensions->SetNumberField(TEXT("depthMm"),V.DepthMm);VariantDimensions->SetNumberField(TEXT("heightMm"),V.HeightMm);Row->SetObjectField(TEXT("dimensions"),VariantDimensions);
+            Row->SetObjectField(TEXT("dimensions"), DimensionsToJson(V.WidthMm, V.DepthMm, V.HeightMm));
         }
         Variants.Add(MakeShared<FJsonValueObject>(Row));
     }
@@ -1087,9 +1107,8 @@ bool DecodeProduct(const TSharedPtr<FJsonObject> &O, FProductSource &Out)
     };
     const TSharedPtr<FJsonObject> *D;
     const TArray<TSharedPtr<FJsonValue>> *Rows;
-    if (!O->TryGetObjectField(TEXT("dimensions"), D) || (*D)->Values.Num() != 3 ||
-        !(*D)->TryGetNumberField(TEXT("widthMm"), P.WidthMm) || !(*D)->TryGetNumberField(TEXT("depthMm"), P.DepthMm) ||
-        !(*D)->TryGetNumberField(TEXT("heightMm"), P.HeightMm) || !O->TryGetArrayField(TEXT("variants"), Rows) ||
+    if (!O->TryGetObjectField(TEXT("dimensions"), D) || (*D)->Values.Num() != 3 || !DimensionsFromJson(*D, P.WidthMm, P.DepthMm, P.HeightMm) ||
+        !O->TryGetArrayField(TEXT("variants"), Rows) ||
         Rows->Num() < 1 || Rows->Num() > 100)
         return false;
     for (double V : {P.WidthMm, P.DepthMm, P.HeightMm})
@@ -1105,9 +1124,7 @@ bool DecodeProduct(const TSharedPtr<FJsonObject> &O, FProductSource &Out)
             !(*Row)->TryGetStringField(TEXT("retrievedAt"), Evidence.RetrievedAt) ||
             !Evidence.RetrievedAt.EndsWith(TEXT("Z")) || !FDateTime::ParseIso8601(*Evidence.RetrievedAt, Time) ||
             !(*Row)->TryGetStringField(TEXT("unit"), Evidence.Unit) || (Evidence.Unit != TEXT("mm") && Evidence.Unit != TEXT("cm")) ||
-            !(*Row)->TryGetNumberField(TEXT("widthMm"), Evidence.Mm.X) ||
-            !(*Row)->TryGetNumberField(TEXT("depthMm"), Evidence.Mm.Y) ||
-            !(*Row)->TryGetNumberField(TEXT("heightMm"), Evidence.Mm.Z) || Evidence.Url.IsEmpty() ||
+            !DimensionsFromJson(*Row, Evidence.Mm.X, Evidence.Mm.Y, Evidence.Mm.Z) || Evidence.Url.IsEmpty() ||
             (Unico ? Evidence.Url != P.SourceUrl || Evidence.Hash != P.ContentHash || Evidence.RetrievedAt != P.RetrievedAt ||
                          !P.AlternateConfiguration.IsEmpty() : Evidence.Url != OfficialDimensionUrl(P)))
             return false;
@@ -1131,7 +1148,7 @@ bool DecodeProduct(const TSharedPtr<FJsonObject> &O, FProductSource &Out)
                 !(*V)->TryGetStringField(TEXT("sourceGroupId"),Item.SourceGroupId) || !(*V)->TryGetStringField(TEXT("sourceId"),Item.SourceId) ||
                 Item.Id != Item.SourceIdKind+TEXT(":")+Item.SourceGroupId+TEXT(":")+Item.SourceId || Item.Id.Len()>400 ||
                 !(*V)->TryGetObjectField(TEXT("dimensions"),VariantDimensions) || (*VariantDimensions)->Values.Num()!=3 ||
-                !(*VariantDimensions)->TryGetNumberField(TEXT("widthMm"),Item.WidthMm) || !(*VariantDimensions)->TryGetNumberField(TEXT("depthMm"),Item.DepthMm) || !(*VariantDimensions)->TryGetNumberField(TEXT("heightMm"),Item.HeightMm))return false;
+                !DimensionsFromJson(*VariantDimensions, Item.WidthMm, Item.DepthMm, Item.HeightMm))return false;
             for(double Size:{Item.WidthMm,Item.DepthMm,Item.HeightMm})if(!FMath::IsFinite(Size)||Size<=0||Size>30000)return false;
             if(Item.SourceIdKind==TEXT("featured-rank"))
             {if(!Match(Item.SourceGroupId,TEXT("^[1-9][0-9]*$"))||!Match(Item.SourceId,TEXT("^[1-9][0-9]*$")))return false;}
