@@ -5,7 +5,7 @@ path. Historical conditioning in a reviewed bundle is a comparison record only.
 """
 from pathlib import Path
 import copy,json,hashlib,shutil,time
-from reconstruction_recipe import atomic_json,collision_parts,clean_surface
+from reconstruction_recipe import atomic_json,collision_parts,clean_surface,write_mesh_json
 
 def sha(path):
     with Path(path).open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
@@ -105,7 +105,7 @@ def reconstruct(job,profile,out,status,photos,bound,material_study=None):
             lo,hi=d['meshFaceRange'];vertices=f[lo:hi].reshape(-1);d['meshVertexRange']=[int(vertices.min()),int(vertices.max()+1)]
     v,f,uv,colors,removed=clean_surface(v,f,uv,np.ones(v.shape))
     if removed:raise ValueError('Degenerate reconstructed faces')
-    atomic_json(out/'mesh.json',dict(version=2,units='mm-x-depth-height',vertices=v.tolist(),triangles=f.reshape(-1).tolist(),uvs=uv.tolist(),colors=colors.tolist()))
+    write_mesh_json(out/'mesh.json',v,f,uv,colors)
     atomic_json(out/'material-plan.json',plan)
     appearance=dict(recipe['texture'],cameras=cameras,synthesis=synth)
     operator_hash=sha(Path(__file__).with_name('upholstery_reconstruction.py'))

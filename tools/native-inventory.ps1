@@ -33,3 +33,41 @@ function Install-NativePackage([string]$Staging, [string]$Destination, [string]$
         throw "Previous release restored after failure: $failure"
     }
 }
+
+# Shared packaged-smoke runner: launch Yohaku.exe hidden with the given mode args,
+# enforce the timeout, require a fresh evidence JSON, and (by default) require
+# evidence.passed. Callers pass -ValidateEvidence for script-specific assertions.
+# Returns the parsed evidence object. Replaces the Start-Process/WaitForExit/
+# evidence-check loop that was repeated in test-native, test-expansion-native,
+# test-product-native and test-interaction-native.
+function Invoke-YohakuSmoke([string]$Exe, [string[]]$Arguments, [string]$EvidencePath, [int]$TimeoutMs = 120000, [scriptblock]$ValidateEvidence) {
+    $ended = Get-Date
+    $p = Start-Process -FilePath $Exe -ArgumentList $Arguments -WindowStyle Hidden -PassThru
+    if (-not $p.WaitForExit($TimeoutMs)) {
+        $p.Kill()
+        throw "Smoke timed out after ${TimeoutMs}ms: $Exe $Arguments"
+    }
+    if ($p.ExitCode -ne 0) { throw "Smoke process failed with exit code $($p.ExitCode): $Arguments (evidence: $EvidencePath)" }
+    if (-not (Test-Path $EvidencePath) -or (Get-Item $EvidencePath).LastWriteTime -lt $ended) {
+        throw "Missing fresh smoke evidence: $EvidencePath"
+    }
+    $evidence = Get-Content $EvidencePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($ValidateEvidence) { & $ValidateEvidence $evidence }
+    elseif (-not $evidence.passed) {
+        $failed = @($evidence.checks | Where-Object { $_ -like 'FAIL*' })
+        throw "Smoke checks failed: $($failed -join '; ') Evidence: $EvidencePath"
+    }
+    return $evidence
+}
+
+# Standard offscreen windowed arguments for packaged smoke runs.
+function Get-YohakuWindowArgs([string]$LogPath) {
+    @('-RenderOffscreen', '-unattended', '-nosplash', '-nosound', '-windowed', '-ForceRes', '-ResX=1600', '-ResY=1000', "-abslog=$LogPath")
+}
+
+# Fresh GUID test-root directory under artifacts/<Name>-<guid>, created and returned.
+function New-YohakuTestRoot([string]$Name) {
+    $root = Join-Path (Split-Path -Parent $PSScriptRoot) "artifacts/$Name-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    return $root
+}

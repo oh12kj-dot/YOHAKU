@@ -1,7 +1,7 @@
 """Reviewed structural recipe for one AV cabinet; not general image inference."""
 from pathlib import Path
 import hashlib, json, sys, time
-from reconstruction_recipe import atomic_json, collision_parts
+from reconstruction_recipe import atomic_json, collision_parts, write_mesh_json
 
 PROFILE = 'greeniche-av1200-walnut-photo-v1'
 IMAGE = 'https://static2.flymee.jp/product_images/525b-105853/202009231745471422.jpg'
@@ -70,7 +70,7 @@ def reconstruct(job, profile, out, status):
     Image.new('RGB',(1024,1024),(128,128,255)).save(out/'normal.png')
     Image.new('L',(1024,1024),165).save(out/'roughness.png')
     Image.new('L',(1024,1024),0).save(out/'metallic.png')
-    atomic_json(out/'mesh.json',dict(version=2,units='mm-x-depth-height',vertices=v.tolist(),triangles=f.reshape(-1).tolist(),uvs=uv.tolist(),colors=np.ones(v.shape).tolist()))
+    write_mesh_json(out/'mesh.json',v,f,uv,np.ones(v.shape))
     materials={role:dict(file=name,sha256=sha(name),width=1024,height=1024) for role,name in
         [('baseColor','base-color.png'),('normal','normal.png'),('roughness','roughness.png'),('metallic','metallic.png')]}
     estimated=['shelf-elevation','door-thickness-and-track','leg-section-and-setback','stretchers','grain-and-reflectance']

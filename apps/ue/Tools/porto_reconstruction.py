@@ -1,7 +1,7 @@
 """PORTO SMALL photo-guided reconstruction v1. Component dimensions are estimates."""
 from pathlib import Path
 import hashlib,json,math,time,sys
-from reconstruction_recipe import atomic_json,collision_parts
+from reconstruction_recipe import atomic_json,collision_parts,write_mesh_json
 
 PROFILE='porto-small-photo-v1'
 PARAMETERS={'topThicknessMm':30,'topBevelMm':1.5,'cylinderDiameterMm':220,
@@ -80,8 +80,7 @@ def reconstruct(job,profile,out,status):
     Image.new('RGB',(1024,1024),(128,128,255)).save(out/'normal.png')
     Image.new('L',(1024,1024),153).save(out/'roughness.png')
     Image.new('L',(1024,1024),0).save(out/'metallic.png')
-    atomic_json(out/'mesh.json',{'version':2,'units':'mm-x-depth-height','vertices':v.round(4).tolist(),
-      'triangles':f.reshape(-1).tolist(),'uvs':np.array(uv).round(7).tolist(),'colors':np.ones(v.shape).tolist()})
+    write_mesh_json(out/'mesh.json',v,f,np.array(uv),np.ones(v.shape),round_vertices=True,round_uvs=True)
     sha=lambda file:hashlib.sha256((out/file).read_bytes()).hexdigest()
     materials={role:{'file':file,'sha256':sha(file),'width':1024,'height':1024} for role,file in
       [('baseColor','base-color.png'),('normal','normal.png'),('roughness','roughness.png'),('metallic','metallic.png')]}

@@ -6,12 +6,6 @@ build/
 coverage/
 test-results/
 playwright-report/
-experiments/ue5-sofa/Saved/
-experiments/ue5-sofa/Intermediate/
-experiments/ue5-sofa/DerivedDataCache/
-experiments/ue5-sofa/*.log
-experiments/ue5-sofa/render-pid.txt
-experiments/ue5-sofa/__pycache__/
 .env
 apps/ue/Binaries/
 apps/ue/Intermediate/

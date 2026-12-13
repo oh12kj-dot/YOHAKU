@@ -1,7 +1,7 @@
 """Product photos -> TRELLIS.2 shape -> photographed surface (ADR-043). No SKU paths."""
 from pathlib import Path
 import sys,json,hashlib,time
-from reconstruction_recipe import atomic_json,collision_parts,clean_surface
+from reconstruction_recipe import atomic_json,collision_parts,clean_surface,write_mesh_json
 from comfy_runtime import MODELS,COMFY_REV
 from shape_generation import GENERATOR
 MANIFEST_VERSION=13
@@ -314,7 +314,7 @@ def write_surface(job,out,v,f,inputs,all_photos,status,profile,high,shape_report
     if fit:dims=np.array(fit['fittedSizeMm'])
     glass=appearance.pop('_glass',[])
     if fixed is None:
-        atomic_json(out/'mesh.json',dict(version=2,units='mm-x-depth-height',vertices=v.round(4).tolist(),triangles=f.reshape(-1).tolist(),uvs=uv.round(7).tolist(),colors=colors.tolist(),**(dict(glass=glass) if glass else {})))
+        write_mesh_json(out/'mesh.json',v,f,uv,colors,glass=glass,round_vertices=True,round_uvs=True)
     else:
         (out/'mesh.json').write_bytes(contents)
     sha=lambda name:hashlib.sha256((out/name).read_bytes()).hexdigest()

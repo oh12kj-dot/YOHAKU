@@ -30,16 +30,9 @@ if($CoreOnly){return}
 $packageRoot=Split-Path -Parent (Resolve-Path -LiteralPath $nativeExe).Path
 $packageFiles=@(Get-NativeInventory $packageRoot)
 foreach($mode in @('YohakuSmoke','YohakuReloadSmoke')){
- $startTime=Get-Date
- $nativeArgs=@("-$mode","-UserDir=`"$testRoot/user`"","-YohakuLayoutRoot=`"$testRoot`"","-YohakuModelRoot=`"$testRoot/models`"","-YohakuTextModelRoot=`"$testRoot/text`"","-YohakuCandidateRoot=`"$testRoot/candidates`"",'-RenderOffscreen','-unattended','-nosplash','-nosound','-windowed','-ForceRes','-ResX=1600','-ResY=1000',"-abslog=`"$testRoot/$mode.log`"")
- $testProcess=Start-Process -FilePath $nativeExe -ArgumentList $nativeArgs -WindowStyle Hidden -PassThru
- if(-not $testProcess.WaitForExit(120000)){$testProcess.Kill();throw "Native $mode timed out"}
- if($testProcess.ExitCode -ne 0){throw "Native $mode failed: $($testProcess.ExitCode)"}
  $evidenceName=if($mode -eq 'YohakuSmoke'){'runtime-evidence.json'}else{'restart-evidence.json'}
- $evidencePath=Join-Path $testRoot $evidenceName
- if(-not(Test-Path $evidencePath) -or (Get-Item $evidencePath).LastWriteTime -lt $startTime){throw 'Missing fresh runtime evidence'}
- $evidence=Get-Content $evidencePath -Raw | ConvertFrom-Json
- if(-not $evidence.passed){throw "Native checks failed: $($evidence.checks -join ', ')"}
+ $nativeArgs=@("-$mode","-UserDir=`"$testRoot/user`"","-YohakuLayoutRoot=`"$testRoot`"","-YohakuModelRoot=`"$testRoot/models`"","-YohakuTextModelRoot=`"$testRoot/text`"","-YohakuCandidateRoot=`"$testRoot/candidates`"")+(Get-YohakuWindowArgs "`"$testRoot/$mode.log`"")
+ $evidence=Invoke-YohakuSmoke $nativeExe $nativeArgs (Join-Path $testRoot $evidenceName)
  Write-Host "$mode PASS ($($evidence.checks.Count) runtime checks)"
 }
 $first=Get-Content "$testRoot/runtime-evidence.json" -Raw | ConvertFrom-Json

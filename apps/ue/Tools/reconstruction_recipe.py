@@ -20,6 +20,20 @@ def atomic_json(path,value):
             time.sleep(min(.02*2**attempt,.25))
 
 
+def write_mesh_json(path,vertices,faces,uvs,colors,glass=None,round_vertices=False,round_uvs=False,round_colors=False):
+    """The shared mesh.json payload (version 2, mm-x-depth-height) written by every
+    reconstruction producer; rounding/glass options preserve each producer's output."""
+    import numpy as np
+    payload=dict(version=2,units='mm-x-depth-height',
+        vertices=(np.asarray(vertices).round(4) if round_vertices else np.asarray(vertices)).tolist(),
+        triangles=np.asarray(faces).reshape(-1).tolist(),
+        uvs=(np.asarray(uvs).round(7) if round_uvs else np.asarray(uvs)).tolist(),
+        colors=(np.asarray(colors).round(6) if round_colors else np.asarray(colors)).tolist())
+    if glass:
+        payload['glass']=glass
+    atomic_json(path,payload)
+
+
 def collision_parts(vertices,faces,leaves=256):
     import numpy as np
     # Every leaf encloses complete triangles, so the union covers the render mesh.
@@ -116,7 +130,7 @@ def reconstruct(job,profile,out,status):
     assert (abs(np.ptp(vertices,axis=0)-dimensions)<=.02).all(), 'surface cleanup changed fitted bounds'
     status('寸法・形状・素材のデータを検査しています')
     parts=collision_parts(vertices,faces)
-    atomic_json(out/'mesh.json',{'version':2,'units':'mm-x-depth-height','vertices':vertices.round(4).tolist(),'triangles':faces.reshape(-1).tolist(),'uvs':uv.round(7).tolist(),'colors':colors.round(6).tolist()})
+    write_mesh_json(out/'mesh.json',vertices,faces,uv,colors,round_vertices=True,round_uvs=True,round_colors=True)
     materials={}
     for role,file in [('baseColor','base-color.png'),('normal','normal.png'),('roughness','roughness.png'),('metallic','metallic.png')]:
         with Image.open(out/file) as image:assert image.size==(texture_resolution,texture_resolution)
