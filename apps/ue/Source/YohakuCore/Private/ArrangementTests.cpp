@@ -1672,13 +1672,14 @@ bool FYohakuArrangementSmallRoom::RunTest(const FString &)
         O.bRelaxSmallRooms = bRelax;
         return ArrangeRoom(Scene, Scene.Rooms[0].Id, &F.Profiles, FArrangementSettings(), O);
     };
-    // ---- a 1000 x 1350 room with two 800 x 400 cabinets: they fit only facing each other across a 550mm gap (600 asked, 450 after tier 1)
+    // ---- a 1000 x 1450 room with two 800 x 400 cabinets: flush against the short walls they face each other across a 549mm gap
+    // (1450 - 800 - 2x50.5mm wall faces; 600 asked by the ADR, 450 after tier 1)
     {
         FFixture F(false, false, false);
         FEdit Shape;
         Shape.Type = EEditType::SetPolygon;
         Shape.Room = F.Doc.Get().Rooms[0];
-        Shape.Room.Polygon = {{0, 0}, {1000, 0}, {1000, 1350}, {0, 1350}};
+        Shape.Room.Polygon = {{0, 0}, {1000, 0}, {1000, 1450}, {0, 1450}};
         Shape.Room.Walls.SetNum(4);
         check(F.Doc.Commit(Shape, Error));
         const FGuid A = F.Add(TEXT("study-mv-test-cabinet"), 500, 300, 0);
