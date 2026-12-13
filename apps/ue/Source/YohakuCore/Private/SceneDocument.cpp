@@ -413,6 +413,22 @@ bool PreservesLockedPositions(const FScene &Before, const FScene &After, FString
 }
 } // namespace
 
+namespace
+{
+// Upsert-by-id and remove-by-id for the scene collections (Column/Light/Opening cases
+// of Apply previously repeated the FindByPredicate -> assign-or-Add idiom verbatim).
+template <typename T> void UpsertById(TArray<T> &Array, const T &Value)
+{
+    if (auto *Existing = Array.FindByPredicate([&](const T &X) { return X.Id == Value.Id; }))
+        *Existing = Value;
+    else
+        Array.Add(Value);
+}
+template <typename T> bool RemoveById(TArray<T> &Array, const FGuid &Id)
+{
+    return Array.RemoveAll([&](const T &X) { return X.Id == Id; }) > 0;
+}
+} // namespace
 bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
 {
     After = Before;
@@ -491,28 +507,18 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         }
         break;
     }
-    case EEditType::Column: {
-        auto *Existing = After.Columns.FindByPredicate([&](const auto &C) { return C.Id == E.Column.Id; });
-        if (Existing)
-            *Existing = E.Column;
-        else
-            After.Columns.Add(E.Column);
+    case EEditType::Column:
+        UpsertById(After.Columns, E.Column);
         break;
-    }
     case EEditType::RemoveColumn:
-        if (!After.Columns.RemoveAll([&](const auto &C) { return C.Id == E.Target; }))
+        if (!RemoveById(After.Columns, E.Target))
             return false;
         break;
-    case EEditType::Light: {
-        auto *Existing = After.Lights.FindByPredicate([&](const auto &L) { return L.Id == E.Light.Id; });
-        if (Existing)
-            *Existing = E.Light;
-        else
-            After.Lights.Add(E.Light);
+    case EEditType::Light:
+        UpsertById(After.Lights, E.Light);
         break;
-    }
     case EEditType::RemoveLight:
-        if (!After.Lights.RemoveAll([&](const auto &L) { return L.Id == E.Target; }))
+        if (!RemoveById(After.Lights, E.Target))
             return false;
         break;
     case EEditType::ToggleSwitch: {
@@ -613,7 +619,7 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         break;
     }
     case EEditType::RemoveOpening:
-        if (!After.Openings.RemoveAll([&](const FOpening &O) { return O.Id == E.Target; }))
+        if (!RemoveById(After.Openings, E.Target))
             return false;
         break;
     case EEditType::AddAsset:

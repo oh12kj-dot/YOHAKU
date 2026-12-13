@@ -80,24 +80,16 @@ bool ApplyBuildEdit(const FScene &Before, const FEdit &E, FScene &After, FString
             return Fail(TEXT("部屋は50cmグリッドで移動してください"));
         for (auto &P : R->Polygon)
             P += E.Delta;
-        for (auto &I : After.Items)
-            if (I.RoomId == R->Id)
+        const auto ShiftXZ = [&](auto &Entry) {
+            if (Entry.RoomId == R->Id)
             {
-                I.X += E.Delta.X;
-                I.Z += E.Delta.Y;
+                Entry.X += E.Delta.X;
+                Entry.Z += E.Delta.Y;
             }
-        for (auto &C : After.Columns)
-            if (C.RoomId == R->Id)
-            {
-                C.X += E.Delta.X;
-                C.Z += E.Delta.Y;
-            }
-        for (auto &L : After.Lights)
-            if (L.RoomId == R->Id)
-            {
-                L.X += E.Delta.X;
-                L.Z += E.Delta.Y;
-            }
+        };
+        for (auto &I : After.Items) ShiftXZ(I);
+        for (auto &C : After.Columns) ShiftXZ(C);
+        for (auto &L : After.Lights) ShiftXZ(L);
         for (auto &C : After.FloorCells)
             if (C.RoomId == R->Id)
             {

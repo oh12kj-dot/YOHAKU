@@ -5,42 +5,20 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/PlatformTime.h"
+#include "ArrangementTestSupport.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/SecureHash.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 using namespace Yohaku;
+using namespace Yohaku::ArrangementTestSupport;
 
 // ADR-044 section 13: the "家具も選ぶ" mode on a synthetic living room (a small library of models with known categories and colours).
 namespace
 {
-struct FModel
+const TArray<FTestModel> &Models()
 {
-    const TCHAR *Id, *Category, *Placement, *Front;
-    double W, D, H;
-    const TCHAR *Hex;
-    bool bLegs;
-    const TCHAR *Taste;
-    const TCHAR *Material;
-};
-const FString Hash64(const TCHAR *Seed)
-{
-    const FString Md5 = FMD5::HashAnsiString(Seed);
-    return Md5 + Md5;
-}
-FAsset MakeAsset(const FModel &M)
-{
-    FAsset A;
-    A.Id = M.Id;
-    A.Name = M.Id;
-    A.ManifestHash = Hash64(M.Id);
-    A.Size = FVector(M.W, M.D, M.H);
-    A.Parts.Add({FVector(0, 0, M.H / 2), FVector(M.W, M.D, M.H)});
-    return A;
-}
-const TArray<FModel> &Models()
-{
-    static const TArray<FModel> M = {
+    static const TArray<FTestModel> M = {
         {TEXT("study-mv-sofa-blue"), TEXT("sofa"), TEXT("either"), TEXT("+y"), 1800, 850, 800, TEXT("#6a7f98"), true, TEXT("modern"), TEXT("fabric")},
         {TEXT("study-mv-sofa-brown"), TEXT("sofa"), TEXT("either"), TEXT("+y"), 1600, 850, 800, TEXT("#8a6a4a"), true, TEXT("natural"), TEXT("fabric")},
         {TEXT("study-mv-arm-blue"), TEXT("armchair"), TEXT("either"), TEXT("+y"), 800, 800, 780, TEXT("#6a7f98"), true, TEXT("modern"), TEXT("fabric")},
@@ -60,74 +38,27 @@ const TArray<FModel> &Models()
     };
     return M;
 }
-const FModel &Model(const TCHAR *Id)
+const FTestModel &Model(const TCHAR *Id)
 {
-    for (const FModel &M : Models())
+    for (const FTestModel &M : Models())
         if (FCString::Strcmp(M.Id, Id) == 0) return M;
     check(false);
     return Models()[0];
 }
-FString ProfileJson()
+struct FFixture : FTestFixtureBase
 {
-    FString Body;
-    for (const FModel &M : Models())
-    {
-        const FString Hash = Hash64(M.Id).ToLower();
-        FString Taste = FCString::Strlen(M.Taste) ? FString::Printf(TEXT("{\"name\":\"%s\",\"confidence\":0.8}"), M.Taste) : FString();
-        Body += FString::Printf(TEXT("%s\"%s\":{\"versionHash\":\"%s\",\"category\":\"%s\",\"placement\":\"%s\",\"front\":\"%s\",\"sizeMm\":[%f,%f,%f],\"hasLegs\":%s,")
-                                TEXT("\"colours\":[{\"lab\":[%s],\"hex\":\"%s\",\"share\":1.0,\"metal\":false}],\"materials\":[\"%s\"],\"tastes\":[%s],")
-                                TEXT("\"sources\":{\"category\":\"name\",\"tastes\":\"none\",\"colours\":\"texture\"},\"user\":{}}"),
-                                Body.IsEmpty() ? TEXT("") : TEXT(","), M.Id, *Hash, M.Category, M.Placement, M.Front, M.W, M.D, M.H, M.bLegs ? TEXT("true") : TEXT("false"),
-                                // a rough Lab for the hex colours used here (the planner only compares them)
-                                FCString::Strcmp(M.Hex, TEXT("#6a7f98")) == 0 ? TEXT("52.0,-3.0,-18.0") : FCString::Strcmp(M.Hex, TEXT("#8a6a4a")) == 0 ? TEXT("46.0,10.0,22.0")
-                                : FCString::Strcmp(M.Hex, TEXT("#a68550")) == 0 ? TEXT("56.0,8.0,30.0") : FCString::Strcmp(M.Hex, TEXT("#a09080")) == 0 ? TEXT("62.0,5.0,12.0")
-                                : FCString::Strcmp(M.Hex, TEXT("#202020")) == 0 ? TEXT("10.0,0.0,0.0") : TEXT("85.0,0.0,0.0"),
-                                M.Hex, M.Material, *Taste);
-    }
-    return TEXT("{\"schema\":1,\"profiles\":{") + Body + TEXT("}}");
-}
-struct FFixture
-{
-    FDocument Doc;
-    FFurnitureProfiles Profiles;
     TArray<FAsset> Library;
     FGuid Locked, Dining, Cabinet, Board, Tv, Sofa;
     FGuid Add(const TCHAR *ModelId, double X, double Z, double Yaw, double Base = 0, bool bLock = false)
     {
-        FEdit E;
-        E.Type = EEditType::Add;
-        E.Asset = MakeAsset(Model(ModelId));
-        E.Item.Id = FGuid::NewGuid();
-        E.Item.AssetId = E.Asset.Id;
-        E.Item.X = X, E.Item.Z = Z, E.Item.Yaw = Yaw, E.Item.BaseHeight = Base;
-        FString Error;
-        check(Doc.Commit(E, Error));
-        if (bLock)
-        {
-            FEdit L;
-            L.Type = EEditType::TogglePositionLock;
-            L.Target = E.Item.Id;
-            check(Doc.Commit(L, Error));
-        }
-        return E.Item.Id;
+        return AddModel(Model(ModelId), X, Z, Yaw, Base, bLock);
     }
     FFixture()
     {
-        FString Error;
-        check(Profiles.Parse(ProfileJson(), Error));
-        for (const FModel &M : Models()) Library.Add(MakeAsset(M));
-        FEdit D;
-        D.Type = EEditType::Opening;
-        D.Opening = DoorDefaults(EDoorType::Hinged);
-        D.Opening.WallId = FGuid(0, 0, 0, 3);
-        D.Opening.Offset = 500;
-        check(Doc.Commit(D, Error));
-        FEdit W;
-        W.Type = EEditType::Opening;
-        W.Opening = WindowDefaults(EWindowType::Generic);
-        W.Opening.WallId = FGuid(0, 0, 0, 2);
-        W.Opening.Offset = 1500, W.Opening.Width = 1800, W.Opening.Sill = 900, W.Opening.Height = 1200;
-        check(Doc.Commit(W, Error));
+        ParseProfiles(Models(), true);
+        for (const FTestModel &M : Models()) Library.Add(MakeAsset(M));
+        AddDoor();
+        AddWindow();
         // a living room, scattered: a blue sofa, the brown board with a TV on it, a dining table the living room has no slot for, two cabinets,
         // a shelf locked to the east wall
         Sofa = Add(TEXT("study-mv-sofa-blue"), 3300, 1200, 0);

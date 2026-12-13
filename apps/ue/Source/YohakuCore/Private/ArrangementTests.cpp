@@ -3,49 +3,17 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/SecureHash.h"
+#include "ArrangementTestSupport.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 using namespace Yohaku;
+using namespace Yohaku::ArrangementTestSupport;
 
 namespace
 {
-const FString Hash64(const TCHAR *Seed)
-{
-    const FString Md5 = FMD5::HashAnsiString(Seed); // 32 lowercase hex digits
-    return Md5 + Md5;
-}
-struct FTestModel
-{
-    const TCHAR *Id, *Category, *Placement, *Front;
-    double W, D, H;
-    const TCHAR *Hex;
-};
-FAsset MakeAsset(const FTestModel &M)
-{
-    FAsset A;
-    A.Id = M.Id;
-    A.Name = M.Id;
-    A.ManifestHash = Hash64(M.Id);
-    A.Size = FVector(M.W, M.D, M.H);
-    A.Parts.Add({FVector(0, 0, M.H / 2), FVector(M.W, M.D, M.H)});
-    return A;
-}
-FString ProfileJson(const TArray<FTestModel> &Models)
-{
-    FString Body;
-    for (const FTestModel &M : Models)
-    {
-        const FString Hash = Hash64(M.Id).ToLower();
-        Body += FString::Printf(TEXT("%s\"%s\":{\"versionHash\":\"%s\",\"category\":\"%s\",\"placement\":\"%s\",\"front\":\"%s\",\"sizeMm\":[%f,%f,%f],\"hasLegs\":false,")
-                                TEXT("\"colours\":[{\"lab\":[50.0,0.0,0.0],\"hex\":\"%s\",\"share\":1.0,\"metal\":false}],\"materials\":[\"wood\"],\"tastes\":[],")
-                                TEXT("\"sources\":{\"category\":\"name\",\"tastes\":\"none\",\"colours\":\"texture\"},\"user\":{}}"),
-                                Body.IsEmpty() ? TEXT("") : TEXT(","), M.Id, *Hash, M.Category, M.Placement, M.Front, M.W, M.D, M.H, M.Hex);
-    }
-    return TEXT("{\"schema\":1,\"profiles\":{") + Body + TEXT("}}");
-}
 bool InPolygon(const TArray<FVector2D> &Poly, const FVector2D &P)
 {
     bool In = false;
@@ -83,56 +51,20 @@ const FTestModel &Model(const TCHAR *Id)
     check(false);
     return Models()[0];
 }
-struct FFixture
+struct FFixture : FTestFixtureBase
 {
-    FDocument Doc;
-    FFurnitureProfiles Profiles;
     FGuid Locked, Tv, Board, Sofa;
-    FGuid Door, Window;
     FGuid Add(const TCHAR *ModelId, double X, double Z, double Yaw, double Base = 0, bool bLock = false)
     {
-        FEdit E;
-        E.Type = EEditType::Add;
-        E.Asset = MakeAsset(Model(ModelId));
-        E.Item.Id = FGuid::NewGuid();
-        E.Item.AssetId = E.Asset.Id;
-        E.Item.X = X, E.Item.Z = Z, E.Item.Yaw = Yaw, E.Item.BaseHeight = Base;
-        FString Error;
-        check(Doc.Commit(E, Error));
-        if (bLock)
-        {
-            FEdit L;
-            L.Type = EEditType::TogglePositionLock;
-            L.Target = E.Item.Id;
-            check(Doc.Commit(L, Error));
-        }
-        return E.Item.Id;
+        return AddModel(Model(ModelId), X, Z, Yaw, Base, bLock);
     }
     FFixture(bool bWithDoor = true, bool bScatter = true, bool bWithWindow = true)
     {
-        FString Error;
-        TArray<FTestModel> All = Models();
-        check(Profiles.Parse(ProfileJson(All), Error));
+        ParseProfiles(Models(), false);
         if (bWithDoor)
-        {
-            FEdit D;
-            D.Type = EEditType::Opening;
-            D.Opening = DoorDefaults(EDoorType::Hinged);
-            D.Opening.WallId = FGuid(0, 0, 0, 3); // the wall at Z = 0
-            D.Opening.Offset = 500;
-            check(Doc.Commit(D, Error));
-            Door = D.Opening.Id;
-        }
+            AddDoor();
         if (bWithWindow)
-        {
-            FEdit W;
-            W.Type = EEditType::Opening;
-            W.Opening = WindowDefaults(EWindowType::Generic);
-            W.Opening.WallId = FGuid(0, 0, 0, 2); // the wall at Z = 4000
-            W.Opening.Offset = 1500, W.Opening.Width = 1800, W.Opening.Sill = 900, W.Opening.Height = 1200;
-            check(Doc.Commit(W, Error));
-            Window = W.Opening.Id;
-        }
+            AddWindow();
         if (!bScatter) return;
         // a living room, scattered: the sofa faces the wall, the table stands in the middle, a shelf is locked to the east wall
         Sofa = Add(TEXT("study-mv-test-sofa"), 3300, 1200, 0);
