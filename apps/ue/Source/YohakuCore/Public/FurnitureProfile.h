@@ -62,4 +62,13 @@ private:
 };
 
 YOHAKUCORE_API FString FurnitureCategoryName(EFurnitureCategory);
+// Category traits in enum order (see FurnitureProfile.cpp): the seat/storage/walk/tuck/
+// lounge/height/legs/in-any-use classifications that were previously hand-written
+// predicates scattered across Arrangement.cpp and ArrangementSelect.cpp.
+struct FFurnitureCategoryTraits
+{
+    bool bSeat = false, bStorage = false, bWalkTarget = false, bTuckSeat = false, bTuckTop = false;
+    bool bLoungeSeat = false, bRestPlace = false, bHeightFurniture = false, bCanHaveLegs = false, bInAnyUse = false;
+};
+YOHAKUCORE_API const FFurnitureCategoryTraits &FurnitureCategoryTraits(EFurnitureCategory);
 }

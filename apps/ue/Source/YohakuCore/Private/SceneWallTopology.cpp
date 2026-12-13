@@ -1,14 +1,11 @@
 #include "SceneDocument.h"
+#include "SceneMath.h"
 #include "Algo/Reverse.h"
 namespace Yohaku
 {
 namespace WallTopology
 {
 constexpr double Eps = .001;
-double Cross(FVector2D A, FVector2D B)
-{
-    return A.X * B.Y - A.Y * B.X;
-}
 bool On(FVector2D P, FVector2D A, FVector2D B)
 {
     const auto D = B - A;
@@ -16,14 +13,7 @@ bool On(FVector2D P, FVector2D A, FVector2D B)
     if (L < Eps)
         return P.Equals(A, Eps);
     const double T = FVector2D::DotProduct(P - A, D) / L;
-    return T >= -Eps && T <= L + Eps && FMath::Abs(Cross(D, P - A)) / L <= Eps;
-}
-double Area(const TArray<FVector2D> &P)
-{
-    double A = 0;
-    for (int32 I = 0; I < P.Num(); ++I)
-        A += Cross(P[I], P[(I + 1) % P.Num()]);
-    return A / 2;
+    return T >= -Eps && T <= L + Eps && FMath::Abs(Cross2D(D, P - A)) / L <= Eps;
 }
 FVector2D Snap(FVector2D P)
 {
@@ -111,10 +101,10 @@ struct FGraph
                 const auto &A = Sources[I];
                 const auto &B = Sources[J];
                 const auto U = A.B - A.A, V = B.B - B.A;
-                const double Den = Cross(U, V);
+                const double Den = Cross2D(U, V);
                 if (FMath::Abs(Den) > 1e-8)
                 {
-                    const double T = Cross(B.A - A.A, V) / Den, Q = Cross(B.A - A.A, U) / Den;
+                    const double T = Cross2D(B.A - A.A, V) / Den, Q = Cross2D(B.A - A.A, U) / Den;
                     if (T >= -Eps / U.Size() && T <= 1 + Eps / U.Size() && Q >= -Eps / V.Size() &&
                         Q <= 1 + Eps / V.Size())
                     {
@@ -276,7 +266,7 @@ bool Faces(const FGraph &G, TArray<FFace> &Out, FString &Error)
             } while (At != Start);
             for (int32 V : F.Vertices)
                 F.Room.Polygon.Add(G.Vertices[V]);
-            F.Size = Area(F.Room.Polygon);
+            F.Size = SignedArea2D(F.Room.Polygon);
             if (F.Size <= .01)
                 continue;
             if (F.Vertices.Num() > 32)
@@ -412,7 +402,7 @@ bool Draw(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
         double Sum = 0;
         for (int32 I : Owned[RI])
             Sum += Found[I].Size;
-        if (FMath::Abs(Sum - Area(Before.Rooms[RI].Polygon)) > .1)
+        if (FMath::Abs(Sum - SignedArea2D(Before.Rooms[RI].Polygon)) > .1)
         {
             Error = TEXT("元の床領域を保持できない変更です");
             return false;

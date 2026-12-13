@@ -10,6 +10,29 @@ const TCHAR *const CategoryNames[] = {TEXT("sofa"), TEXT("armchair"), TEXT("chai
                                        TEXT("side_table"), TEXT("desk"), TEXT("tv_board"), TEXT("tv"), TEXT("open_shelf"), TEXT("cabinet"), TEXT("wardrobe"),
                                        TEXT("bed"), TEXT("lamp"), TEXT("plant"), TEXT("rug"), TEXT("appliance"), TEXT("other")};
 static_assert(UE_ARRAY_COUNT(CategoryNames) == static_cast<int32>(EFurnitureCategory::Other) + 1, "one name per category, in enum order");
+// traits order: Seat, Storage, WalkTarget, TuckSeat, TuckTop, LoungeSeat, RestPlace, HeightFurniture, CanHaveLegs, InAnyUse
+constexpr FFurnitureCategoryTraits CategoryTraits[] = {
+    {true, false, true, false, false, true, true, true, true, true}, // Sofa
+    {true, false, true, false, false, true, true, true, true, true}, // Armchair
+    {true, false, true, true, false, false, false, true, true, true}, // Chair
+    {true, false, true, true, false, false, false, true, true, false}, // Stool
+    {false, false, false, false, true, false, false, true, true, true}, // DiningTable
+    {false, false, false, false, false, false, false, true, true, true}, // CoffeeTable
+    {false, false, false, false, false, false, false, true, true, true}, // SideTable
+    {false, false, true, false, true, false, false, true, true, true}, // Desk
+    {false, true, false, false, false, false, false, true, true, true}, // TvBoard
+    {false, false, false, false, false, false, false, false, false, false}, // Tv
+    {false, false, false, false, false, false, false, true, true, true}, // OpenShelf
+    {false, true, false, false, false, false, false, true, true, true}, // Cabinet
+    {false, true, false, false, false, false, false, true, false, true}, // Wardrobe
+    {false, false, true, false, false, false, true, true, true, true}, // Bed
+    {false, false, false, false, false, false, false, false, false, true}, // Lamp
+    {false, false, false, false, false, false, false, false, false, true}, // Plant
+    {false, false, false, false, false, false, false, false, false, false}, // Rug
+    {false, false, false, false, false, false, false, false, false, false}, // Appliance
+    {false, false, false, false, false, false, false, true, false, false}, // Other
+};
+static_assert(UE_ARRAY_COUNT(CategoryTraits) == static_cast<int32>(EFurnitureCategory::Other) + 1, "one traits row per category, in enum order");
 const TCHAR *const MaterialNames[] = {TEXT("wood"), TEXT("fabric"), TEXT("leather"), TEXT("metal"), TEXT("glass"), TEXT("plastic"), TEXT("stone"), TEXT("other")};
 const TCHAR *const TasteNames[] = {TEXT("natural"), TEXT("scandinavian"), TEXT("modern"), TEXT("minimal"), TEXT("industrial"),
                                     TEXT("vintage"), TEXT("japanese"), TEXT("midcentury"), TEXT("classic")};
@@ -164,6 +187,7 @@ bool ReadEntry(const FString &Id, const FJsonObject &O, FFurnitureProfile &P, FS
 }
 
 FString FurnitureCategoryName(EFurnitureCategory C) { return CategoryNames[static_cast<int32>(C)]; }
+const FFurnitureCategoryTraits &FurnitureCategoryTraits(EFurnitureCategory C) { return CategoryTraits[static_cast<int32>(C)]; }
 
 bool FFurnitureProfiles::Parse(const FString &Json, FString &Error, TArray<FString> *Rejected)
 {

@@ -1,4 +1,5 @@
 #include "ArrangementTaste.h"
+#include "ArrangementStoreIo.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -82,10 +83,7 @@ FString TasteFeatureSentence(const FString &Feature, double V)
     return FString();
 }
 
-FString FArrangementTasteStore::DefaultPath()
-{
-    return FPaths::ConvertRelativePathToFull(FString(FPlatformProcess::UserSettingsDir()) / TEXT("Yohaku/Preferences/arrangement-taste.json"));
-}
+FString FArrangementTasteStore::DefaultPath() { return PreferencesPath(TEXT("arrangement-taste.json")); }
 
 bool FArrangementTasteStore::IsEmpty() const
 {
@@ -227,10 +225,8 @@ bool FArrangementTasteStore::FromJson(const FString &Json, FString &Error)
 {
     Reset();
     TSharedPtr<FJsonObject> Root;
-    if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root.IsValid()) { Error = TEXT("not JSON"); return false; }
-    double Schema = 0;
     const TSharedPtr<FJsonObject> *Rules = nullptr, *Weights = nullptr, *PhotoObjects = nullptr, *History = nullptr;
-    if (!Root->TryGetNumberField(TEXT("schema"), Schema) || Schema != 1) { Error = TEXT("schema 1 expected"); return false; }
+    if (!ParseSchema1Root(Json, Root, Error)) return false;
     if (!Root->TryGetObjectField(TEXT("ruleMultipliers"), Rules) || !Root->TryGetObjectField(TEXT("tasteWeights"), Weights) || !Root->TryGetObjectField(TEXT("photos"), PhotoObjects) ||
         !Root->TryGetObjectField(TEXT("history"), History))
     { Error = TEXT("missing section"); return false; }
@@ -284,29 +280,13 @@ bool FArrangementTasteStore::FromJson(const FString &Json, FString &Error)
 bool FArrangementTasteStore::Load(const FString &Path, FString &Error)
 {
     Reset();
-    Error.Reset();
-    if (!IFileManager::Get().FileExists(*Path)) return true;
     FString Json;
-    if (!FFileHelper::LoadFileToString(Json, *Path)) { Error = TEXT("unreadable"); return false; }
+    if (ReadStoreJson(Path, Json, Error) != EStoreRead::Loaded) return Error.IsEmpty();
     if (!FromJson(Json, Error)) { Reset(); return false; }
     return true;
 }
 
-bool FArrangementTasteStore::Save(const FString &Path, FString &Error) const
-{
-    IFileManager &Files = IFileManager::Get();
-    Files.MakeDirectory(*FPaths::GetPath(Path), true);
-    const FString Temp = Path + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
-    if (!FFileHelper::SaveStringToFile(ToJson(), *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) { Error = TEXT("cannot write"); return false; }
-    if (!Files.Move(*Path, *Temp, true, true, false, true))
-    {
-        Files.Delete(*Temp, false, true, true);
-        Error = TEXT("cannot replace");
-        return false;
-    }
-    Error.Reset();
-    return true;
-}
+bool FArrangementTasteStore::Save(const FString &Path, FString &Error) const { return SaveStoreJson(Path, ToJson(), Error); }
 
 bool ParseTastePhotos(const FString &Json, TArray<FTastePhoto> &Out, TArray<FString> &Errors, FString &AiState)
 {

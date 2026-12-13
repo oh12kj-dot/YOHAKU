@@ -1,4 +1,5 @@
 #include "ArrangementChoices.h"
+#include "ArrangementStoreIo.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -22,10 +23,7 @@ bool ReadWord(const FString &S, EUseChoice &Out)
 }
 } // namespace
 
-FString FArrangementChoiceStore::DefaultPath()
-{
-    return FPaths::ConvertRelativePathToFull(FString(FPlatformProcess::UserSettingsDir()) / TEXT("Yohaku/Preferences/arrangement-choices.json"));
-}
+FString FArrangementChoiceStore::DefaultPath() { return PreferencesPath(TEXT("arrangement-choices.json")); }
 
 FUseChoices FArrangementChoiceStore::Get(const FString &LayoutKey) const
 {
@@ -75,10 +73,9 @@ bool FArrangementChoiceStore::FromJson(const FString &Json, FString &Error)
 {
     Layouts.Reset();
     TSharedPtr<FJsonObject> Root;
-    if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root.IsValid()) { Error = TEXT("not JSON"); return false; }
-    double Schema = 0;
     const TSharedPtr<FJsonObject> *All = nullptr;
-    if (!Root->TryGetNumberField(TEXT("schema"), Schema) || Schema != 1 || !Root->TryGetObjectField(TEXT("layouts"), All) || !All) { Error = TEXT("schema 1 expected"); return false; }
+    if (!ParseSchema1Root(Json, Root, Error)) return false;
+    if (!Root->TryGetObjectField(TEXT("layouts"), All) || !All) { Error = TEXT("schema 1 expected"); return false; }
     TMap<FString, FEntry> Parsed;
     for (const auto &Pair : (*All)->Values)
     {
@@ -111,27 +108,11 @@ bool FArrangementChoiceStore::FromJson(const FString &Json, FString &Error)
 bool FArrangementChoiceStore::Load(const FString &Path, FString &Error)
 {
     Layouts.Reset();
-    Error.Reset();
-    if (!IFileManager::Get().FileExists(*Path)) return true;
     FString Json;
-    if (!FFileHelper::LoadFileToString(Json, *Path)) { Error = TEXT("unreadable"); return false; }
+    if (ReadStoreJson(Path, Json, Error) != EStoreRead::Loaded) return Error.IsEmpty();
     if (!FromJson(Json, Error)) { Layouts.Reset(); return false; }
     return true;
 }
 
-bool FArrangementChoiceStore::Save(const FString &Path, FString &Error) const
-{
-    IFileManager &Files = IFileManager::Get();
-    Files.MakeDirectory(*FPaths::GetPath(Path), true);
-    const FString Temp = Path + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
-    if (!FFileHelper::SaveStringToFile(ToJson(), *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) { Error = TEXT("cannot write"); return false; }
-    if (!Files.Move(*Path, *Temp, true, true, false, true))
-    {
-        Files.Delete(*Temp, false, true, true);
-        Error = TEXT("cannot replace");
-        return false;
-    }
-    Error.Reset();
-    return true;
-}
+bool FArrangementChoiceStore::Save(const FString &Path, FString &Error) const { return SaveStoreJson(Path, ToJson(), Error); }
 } // namespace Yohaku

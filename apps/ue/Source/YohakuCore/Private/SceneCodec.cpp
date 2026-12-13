@@ -397,21 +397,14 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
             if (Version >= 5)
             {
                 FString Type;
-                if (!R->TryGetStringField(TEXT("windowType"), Type)) return false;
-                bool Found = false;
-                for (const auto Candidate : {EWindowType::Generic, EWindowType::SlidingFullHeight, EWindowType::SlidingWaist,
-                                            EWindowType::Fixed, EWindowType::Casement})
-                    if (Type == WindowTypeKey(Candidate)) { P.WindowType = Candidate; Found = true; }
-                if (!Found) return false;
+                if (!R->TryGetStringField(TEXT("windowType"), Type) || !WindowTypeFromKey(Type, P.WindowType)) return false;
             }
             if (Version >= 8)
             {
                 FString Type;
-                if (!R->TryGetStringField(TEXT("doorType"), Type)) return false;
-                bool Found = false;
-                for (const auto Candidate : {EDoorType::Hinged, EDoorType::Sliding, EDoorType::Closet, EDoorType::Entrance})
-                    if (Type == DoorTypeKey(Candidate)) { P.DoorType = Candidate; Found = true; }
-                if (!Found || (P.Kind == EOpeningKind::Window && P.DoorType != EDoorType::Hinged)) return false;
+                if (!R->TryGetStringField(TEXT("doorType"), Type) || !DoorTypeFromKey(Type, P.DoorType) ||
+                    (P.Kind == EOpeningKind::Window && P.DoorType != EDoorType::Hinged))
+                    return false;
             }
             S.Openings.Add(P);
         }
@@ -514,11 +507,7 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
             if (Version >= 9)
             {
                 FString Style;
-                bool Found = false;
-                if (!R->TryGetStringField(TEXT("pendantStyle"), Style)) return false;
-                for (const auto Candidate : {EPendantStyle::Cone, EPendantStyle::Dome, EPendantStyle::Globe, EPendantStyle::Drum})
-                    if (Style == PendantStyleKey(Candidate)) { L.PendantStyle = Candidate; Found = true; }
-                if (!Found) return false;
+                if (!R->TryGetStringField(TEXT("pendantStyle"), Style) || !PendantStyleFromKey(Style, L.PendantStyle)) return false;
             }
             if (Version >= 10 && (!R->TryGetNumberField(TEXT("diameterMm"), L.Diameter) ||
                                   !R->TryGetBoolField(TEXT("switch"), L.bSwitch)))
@@ -565,50 +554,7 @@ bool Decode(const FString &Json, FScene &Out, FString &E, const FAssetResolver &
     }
     if (!Validate(S, E))
         return false;
-    for (auto &R : S.Rooms)
-    {
-        R.Height = Normalize(R.Height);
-        for (auto &P : R.Polygon)
-        {
-            P.X = Normalize(P.X);
-            P.Y = Normalize(P.Y);
-        }
-    }
-    for (auto &I : S.Items)
-    {
-        I.X = Normalize(I.X);
-        I.Z = Normalize(I.Z);
-        I.BaseHeight = Normalize(I.BaseHeight);
-        I.Yaw = FMath::Fmod(I.Yaw, UE_DOUBLE_TWO_PI);
-        if (I.Yaw > UE_DOUBLE_PI)
-            I.Yaw -= UE_DOUBLE_TWO_PI;
-        if (I.Yaw < -UE_DOUBLE_PI)
-            I.Yaw += UE_DOUBLE_TWO_PI;
-    }
-    auto CanonicalYaw = [](double Yaw) {
-        Yaw = FMath::Fmod(Yaw, UE_DOUBLE_TWO_PI);
-        if (Yaw > UE_DOUBLE_PI)
-            Yaw -= UE_DOUBLE_TWO_PI;
-        if (Yaw < -UE_DOUBLE_PI)
-            Yaw += UE_DOUBLE_TWO_PI;
-        return Yaw;
-    };
-    for (auto &C : S.Columns)
-    {
-        C.X = Normalize(C.X);
-        C.Z = Normalize(C.Z);
-        C.Width = Normalize(C.Width);
-        C.Depth = Normalize(C.Depth);
-        C.Height = Normalize(C.Height);
-        C.Yaw = CanonicalYaw(C.Yaw);
-    }
-    for (auto &L : S.Lights)
-    {
-        L.X = Normalize(L.X);
-        L.Z = Normalize(L.Z);
-        L.Height = Normalize(L.Height);
-        L.Yaw = CanonicalYaw(L.Yaw);
-    }
+    NormalizeScene(S);
     if (!Validate(S, E))
         return false;
     Out = MoveTemp(S);

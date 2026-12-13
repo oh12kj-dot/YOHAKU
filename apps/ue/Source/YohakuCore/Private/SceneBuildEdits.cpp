@@ -1,4 +1,5 @@
 ﻿#include "SceneDocument.h"
+#include "SceneMath.h"
 #include "Algo/Reverse.h"
 namespace Yohaku
 {
@@ -6,13 +7,6 @@ bool ApplyWallTopology(const FScene &, const FEdit &, FScene &, FString &);
 namespace
 {
 constexpr double Eps = .01;
-double Area(const TArray<FVector2D> &P)
-{
-    double A = 0;
-    for (int32 I = 0; I < P.Num(); ++I)
-        A += P[I].X * P[(I + 1) % P.Num()].Y - P[I].Y * P[(I + 1) % P.Num()].X;
-    return A / 2;
-}
 } // namespace
 TArray<FVector2D> FloorCellPolygon(const FRoom &R, int32 X, int32 Z)
 {
@@ -41,7 +35,7 @@ TArray<FVector2D> FloorCellPolygon(const FRoom &R, int32 X, int32 Z)
         }
         P = MoveTemp(Out);
     }
-    if (P.Num() < 3 || FMath::Abs(Area(P)) < .01)
+    if (P.Num() < 3 || FMath::Abs(SignedArea2D(P)) < .01)
         P.Reset();
     return P;
 }

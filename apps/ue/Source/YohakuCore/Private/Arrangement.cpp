@@ -1,4 +1,5 @@
 #include "Arrangement.h"
+#include "SceneMath.h"
 #include "DeterministicRng.h"
 #include "FurnitureSupport.h"
 #include "HAL/PlatformTime.h"
@@ -63,14 +64,6 @@ FV Rotated(const FV &V, double Dyaw) // the same rotation that Yaw applies to an
     const double C = FMath::Cos(Dyaw), S = FMath::Sin(Dyaw);
     return FV(C * V.X + S * V.Y, -S * V.X + C * V.Y);
 }
-double WrapAngle(double A)
-{
-    A = FMath::Fmod(A, UE_DOUBLE_TWO_PI);
-    if (A > UE_DOUBLE_PI) A -= UE_DOUBLE_TWO_PI;
-    if (A < -UE_DOUBLE_PI) A += UE_DOUBLE_TWO_PI;
-    return A;
-}
-double Clamp01(double V) { return FMath::Clamp(V, 0.0, 1.0); }
 
 // ---------------------------------------------------------------- 1. geometry
 struct FBoxO // oriented box in plan with a height range
@@ -209,10 +202,10 @@ double Pearson(const TArray<double> &X, const TArray<double> &Y, bool &bOk)
 }
 
 
-bool IsSeat(EFurnitureCategory C) { return C == EFurnitureCategory::Sofa || C == EFurnitureCategory::Armchair || C == EFurnitureCategory::Chair || C == EFurnitureCategory::Stool; }
+bool IsSeat(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bSeat; }
 bool IsLightingRule(const FString &Key) { return Key == TEXT("pendant_over_table") || Key == TEXT("light_colour_temp") || Key == TEXT("light_wall_wash"); }
-bool IsStorage(EFurnitureCategory C) { return C == EFurnitureCategory::Cabinet || C == EFurnitureCategory::Wardrobe || C == EFurnitureCategory::TvBoard; }
-bool IsWalkTarget(EFurnitureCategory C) { return IsSeat(C) || C == EFurnitureCategory::Bed || C == EFurnitureCategory::Desk; }
+bool IsStorage(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bStorage; }
+bool IsWalkTarget(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bWalkTarget; }
 FString ReasonFrom(const FArrangePlan &Plan);
 
 // ---------------------------------------------------------------- 2. the model
@@ -777,8 +770,8 @@ void FPlanner::World(const TArray<FPose> &Poses, TArray<FW> &Out) const
 // ADR-044 section 15 (replaces 11.1): how far (mm) a chair or stool may overlap a dining table or desk. A chair tucks in only
 // when the table top is at least 550mm high, the chair faces the table (dot >= 0.7) and the rear 45% of its depth (the backrest
 // side) stays out of the table; the front 55% may then overlap freely. A stool has no front: it keeps the old limit of half its depth.
-bool IsTuckSeat(EFurnitureCategory C) { return C == EFurnitureCategory::Chair || C == EFurnitureCategory::Stool; }
-bool IsTuckTop(EFurnitureCategory C) { return C == EFurnitureCategory::DiningTable || C == EFurnitureCategory::Desk; }
+bool IsTuckSeat(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bTuckSeat; }
+bool IsTuckTop(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bTuckTop; }
 double TuckAllowanceMm(const FW &A, const FW &B)
 {
     if (!A.bBase || !B.bBase) return 0;
@@ -1889,7 +1882,7 @@ void FPlanner::MakePoses(const TArray<FPose> &Poses, FArrangePlan &Plan) const
         FItem It = Scene.Items[M.M->ItemIndex];
         It.X = Normalize(M.Box.C.X);
         It.Z = Normalize(M.Box.C.Y);
-        const double Yaw = WrapAngle(M.M->Yaw0 + (Poses[M.Group].Yaw - Groups[M.Group].M[0].Yaw0));
+        const double Yaw = WrapPi(M.M->Yaw0 + (Poses[M.Group].Yaw - Groups[M.Group].M[0].Yaw0));
         It.Yaw = Yaw;
         Plan.Poses.Add(It);
     }
@@ -1970,8 +1963,8 @@ constexpr double LightNearMm = 1500;       // a light this close to a seat, the 
 constexpr double RestKelvin = 2700, DeskKelvin = 4000, CeilingRestKelvin = 3000;
 constexpr double PendantAboveTopMm = 700;  // bottom of the pendant above the table top; 650..750 is the contract, the middle is aimed at
 constexpr double WallLampFromWallMm = 300, WallLampHeightMm = 1200, WallLampLumens = 400, WallLampKelvin = 2700, WallLampSeatMm = 1500;
-bool IsLoungeSeat(EFurnitureCategory C) { return C == EFurnitureCategory::Sofa || C == EFurnitureCategory::Armchair; }
-bool IsRestPlace(EFurnitureCategory C) { return IsLoungeSeat(C) || C == EFurnitureCategory::Bed; }
+bool IsLoungeSeat(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bLoungeSeat; }
+bool IsRestPlace(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bRestPlace; }
 bool IsDeskCat(EFurnitureCategory C) { return C == EFurnitureCategory::Desk; }
 } // namespace
 

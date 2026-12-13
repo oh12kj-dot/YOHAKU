@@ -26,12 +26,14 @@ enum class EWindowType : uint8
 };
 YOHAKUCORE_API FString WindowTypeName(EWindowType Type);
 YOHAKUCORE_API FString WindowTypeKey(EWindowType Type);
+YOHAKUCORE_API bool WindowTypeFromKey(const FString &Key, EWindowType &Out);
 // Door styles. Closet doors (double, 観音開き) are fixed: they never open and cannot be walked through.
 enum class EDoorType : uint8
 {
     Hinged, Sliding, Closet, Entrance
 };
 YOHAKUCORE_API FString DoorTypeName(EDoorType Type);
+YOHAKUCORE_API bool DoorTypeFromKey(const FString &Key, EDoorType &Out);
 // Shape of a pendant light: an open cone or dome shade over a bulb, a large glowing globe, or a fabric drum.
 enum class EPendantStyle : uint8
 {
@@ -39,6 +41,9 @@ enum class EPendantStyle : uint8
 };
 YOHAKUCORE_API FString PendantStyleName(EPendantStyle Style);
 YOHAKUCORE_API FString PendantStyleKey(EPendantStyle Style);
+YOHAKUCORE_API bool PendantStyleFromKey(const FString &Key, EPendantStyle &Out);
+YOHAKUCORE_API double PendantStyleDiameter(EPendantStyle Style);
+YOHAKUCORE_API double PendantStyleShadeHeight(EPendantStyle Style);
 YOHAKUCORE_API FString DoorTypeKey(EDoorType Type);
 struct FWall
 {
@@ -205,28 +210,17 @@ inline double StandardLightDiameter(const FLight &L)
 {
     if (!L.bCeiling) return 120;
     if (!L.bPendant) return 560;
-    switch (L.PendantStyle)
-    {
-    case EPendantStyle::Dome: return 420;
-    case EPendantStyle::Globe: return 400;
-    case EPendantStyle::Drum: return 440;
-    default: return 396;
-    }
+    return PendantStyleDiameter(L.PendantStyle);
 }
 inline double LightDiameter(const FLight &L) { return L.Diameter > 0 ? L.Diameter : StandardLightDiameter(L); }
 inline double LightDiameterScale(const FLight &L) { return LightDiameter(L) / StandardLightDiameter(L); }
 // Height (mm, top to bottom) of a pendant's shade or globe. A globe grows in every direction with its diameter; shades keep their height.
 inline double PendantShadeHeight(const FLight &L)
 {
-    double Height = 230;
-    switch (L.PendantStyle)
-    {
-    case EPendantStyle::Dome: Height = 170; break;
-    case EPendantStyle::Globe: Height = 400 * LightDiameterScale(L); break;
-    case EPendantStyle::Drum: Height = 250; break;
-    default: break;
-    }
-    return Height;
+    // A globe grows in every direction with its diameter; shades keep their height.
+    if (L.PendantStyle == EPendantStyle::Globe)
+        return PendantStyleShadeHeight(L.PendantStyle) * LightDiameterScale(L);
+    return PendantStyleShadeHeight(L.PendantStyle);
 }
 // The shortest hanging length that still lets the whole shade hang below the ceiling (the cap sits 42 mm under it).
 inline double MinimumPendantDropFor(const FLight &L) { return PendantShadeHeight(L) + 42; }
@@ -365,6 +359,9 @@ YOHAKUCORE_API TArray<FVector2D> FloorCellPolygon(const FRoom &, int32 X, int32 
 YOHAKUCORE_API bool ApplyBuildEdit(const FScene &, const FEdit &, FScene &, FString &);
 YOHAKUCORE_API bool BuiltinAsset(const FString &, const FString &, FAsset &, FString &);
 YOHAKUCORE_API double Normalize(double);
+// Rounds every stored measure to 0.001 and wraps every yaw to (-Pi, Pi].
+// The one normalization pass shared by Apply (SceneDocument.cpp) and Decode (SceneCodec.cpp).
+YOHAKUCORE_API void NormalizeScene(FScene &Scene);
 YOHAKUCORE_API bool Validate(const FScene &, FString &);
 YOHAKUCORE_API bool Apply(const FScene &, const FEdit &, FScene &, FString &);
 YOHAKUCORE_API TArray<FWallSegment> Walls(const FScene &);

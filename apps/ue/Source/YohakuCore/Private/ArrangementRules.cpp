@@ -1,4 +1,5 @@
 #include "ArrangementRules.h"
+#include "ArrangementStoreIo.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -19,40 +20,40 @@ constexpr ERuleKind R = ERuleKind::Research, T = ERuleKind::RuleOfThumb;
 const TArray<FArrangementRuleInfo> &Build()
 {
     static const TArray<FArrangementRuleInfo> Rules = {
-        {TEXT("hue_harmony"), TEXT("色相を揃え、明るさに差をつける"), R, true, false, TEXT("家具の色相をそろえ、明るさに差をつけると落ち着いて見えます。")},
-        {TEXT("one_off"), TEXT("主役1点だけ色を外す"), R, true, false, TEXT("全体は同じ色調にして、主役の1点だけ色を大きく変えます。")},
-        {TEXT("colour_ratio"), TEXT("色の割合 60:30:10"), T, true, false, TEXT("基本色・主な色・差し色を 60:30:10 に近づけます。")},
-        {TEXT("wood_tones"), TEXT("木の色は2〜3種類まで"), T, true, false, TEXT("木の色は2〜3種類にして、明るさの差をつけます。")},
-        {TEXT("colour_material_limits"), TEXT("色の数・素材の数の上限"), T, true, false, TEXT("部屋で使う色と素材の数を増やしすぎません。")},
-        {TEXT("tidiness"), TEXT("整理（揃え・向き・まとまり）"), R, true, true, TEXT("壁や家具に平行に置き、壁付けの家具は背を壁に付け、関連する家具をまとめます。")},
-        {TEXT("floor_third"), TEXT("床の1/3まで"), T, true, false, TEXT("家具が床の約1/3を超えないようにします。")},
-        {TEXT("focal_visible"), TEXT("主役を入口から見える位置に"), T, true, true, TEXT("ベッドやテレビなどの主役が、入口から見えるようにします。")},
-        {TEXT("balance"), TEXT("重さのつり合い"), T, true, true, TEXT("大きい家具が片側に寄らないようにします。")},
-        {TEXT("height_variety"), TEXT("高さの変化"), T, false, false, TEXT("家具の高さに変化をつけます。「家具の高さを揃える」と逆の考え方です。")},
-        {TEXT("height_align"), TEXT("家具の高さを揃える"), T, true, false, TEXT("狭い部屋では家具の高さを揃えて広く見せます。")},
-        {TEXT("tall_near_door"), TEXT("背の高い家具は入口側に"), T, true, true, TEXT("背の高い家具を入口側に、奥ほど低い家具にします。")},
-        {TEXT("window_low"), TEXT("窓の前は低い家具だけ"), T, true, true, TEXT("窓の前には、窓の下端より低い家具だけを置きます。")},
-        {TEXT("legs_preferred"), TEXT("脚のある家具を優先"), T, true, false, TEXT("脚のある家具を選ぶと、床が見えて広く感じます（家具も選ぶモード）。")},
-        {TEXT("circulation"), TEXT("通り道で団らんを横切らない"), T, true, true, TEXT("出入りの通り道が、くつろぐ場所や食卓を横切らないようにします。")},
-        {TEXT("conversation_distance"), TEXT("会話の距離"), T, true, true, TEXT("向かい合う席の間を1.2〜2.4mにします。")},
-        {TEXT("coffee_table"), TEXT("センターテーブルの大きさと距離"), T, true, true, TEXT("テーブルの幅はソファの約2/3、ソファから40〜45cm離します。")},
-        {TEXT("oversize_penalty"), TEXT("部屋に対して大きすぎる家具"), T, true, false, TEXT("部屋に対して大きすぎる家具の点数を下げます。")},
-        {TEXT("colour_repeat"), TEXT("同じ色を2〜3か所で繰り返す"), T, true, true, TEXT("同じ色の家具を、部屋の離れた2〜3か所に置きます。")},
-        {TEXT("tv_glare"), TEXT("テレビの画面に窓を映さない"), T, true, true, TEXT("座る位置から見て、テレビの画面に窓が映り込まないようにします。")},
-        {TEXT("desk_window"), TEXT("机は窓の横"), T, true, true, TEXT("机は窓の横に置き、利き手と反対側から光が入るようにします。")},
-        {TEXT("pendant_over_table"), TEXT("ペンダントはテーブルの真上"), T, true, true, TEXT("ペンダント照明は、テーブルの中心の真上、天板から60〜80cmに吊ります。")},
-        {TEXT("window_sightline"), TEXT("入口から窓への視線の抜け"), R, true, true, TEXT("入口から窓まで、背の高い家具でさえぎらないようにします。")},
-        {TEXT("no_back_to_door"), TEXT("入口に背を向けない席"), T, true, true, TEXT("座ったとき、入口に背を向けない向きにします。")},
-        {TEXT("round_furniture"), TEXT("丸い家具を1つ足す"), R, true, false, TEXT("丸い家具を1つ足すと、部屋がやわらかい印象になります。")},
-        {TEXT("plants"), TEXT("観葉植物を足す"), R, true, false, TEXT("観葉植物を足すと、気分がよくなります。")},
-        {TEXT("clearances"), TEXT("通路の幅・テレビとの距離"), T, true, true, TEXT("通路は600mm以上あけ、テレビから座る位置まで画面の高さの約3倍にします。")},
-        {TEXT("light_colour_temp"), TEXT("照明の色温度を用途で決める"), R, true, true, TEXT("くつろぐ場所は暖かい色、作業する場所は白い色にします。")},
-        {TEXT("light_wall_wash"), TEXT("壁を照らす光を足す"), R, true, true, TEXT("壁を照らす光を足すと、明るく広く見えます。")},
-        {TEXT("facing_coherence"), TEXT("向きの整合"), T, true, true, TEXT("ソファ・肘掛け椅子をテレビやローテーブルに向け、壁を向かせず、ソファ・ローテーブル・テレビ台をまとめます。")},
-        {TEXT("kitchen_dining_distance"), TEXT("キッチンとダイニングテーブルの距離"), T, true, true, TEXT("キッチンの正面の中心からダイニングテーブルまで0.9〜2.5mにします。")},
-        {TEXT("fridge_door"), TEXT("冷蔵庫の扉"), T, true, true, TEXT("冷蔵庫の両横に100mmずつ空けて、扉が開くようにします。")},
-        {TEXT("taste_learned"), TEXT("好み（学習）"), T, true, false, TEXT("選んだ案・評価・写真から学んだ見た目の好みに近い組み合わせの点数を上げます（家具も選ぶモード）。")},
-        {TEXT("finishes"), TEXT("壁・天井・床の仕上げも提案する"), R, false, false, TEXT("壁・天井・床の仕上げも案に含めます（賃貸では初期オフ）。")},
+        {TEXT("hue_harmony"), TEXT("色相を揃え、明るさに差をつける"), R, true, false, true, TEXT("家具の色相をそろえ、明るさに差をつけると落ち着いて見えます。")},
+        {TEXT("one_off"), TEXT("主役1点だけ色を外す"), R, true, false, true, TEXT("全体は同じ色調にして、主役の1点だけ色を大きく変えます。")},
+        {TEXT("colour_ratio"), TEXT("色の割合 60:30:10"), T, true, false, true, TEXT("基本色・主な色・差し色を 60:30:10 に近づけます。")},
+        {TEXT("wood_tones"), TEXT("木の色は2〜3種類まで"), T, true, false, true, TEXT("木の色は2〜3種類にして、明るさの差をつけます。")},
+        {TEXT("colour_material_limits"), TEXT("色の数・素材の数の上限"), T, true, false, true, TEXT("部屋で使う色と素材の数を増やしすぎません。")},
+        {TEXT("tidiness"), TEXT("整理（揃え・向き・まとまり）"), R, true, true, false, TEXT("壁や家具に平行に置き、壁付けの家具は背を壁に付け、関連する家具をまとめます。")},
+        {TEXT("floor_third"), TEXT("床の1/3まで"), T, true, false, true, TEXT("家具が床の約1/3を超えないようにします。")},
+        {TEXT("focal_visible"), TEXT("主役を入口から見える位置に"), T, true, true, false, TEXT("ベッドやテレビなどの主役が、入口から見えるようにします。")},
+        {TEXT("balance"), TEXT("重さのつり合い"), T, true, true, false, TEXT("大きい家具が片側に寄らないようにします。")},
+        {TEXT("height_variety"), TEXT("高さの変化"), T, false, false, true, TEXT("家具の高さに変化をつけます。「家具の高さを揃える」と逆の考え方です。")},
+        {TEXT("height_align"), TEXT("家具の高さを揃える"), T, true, false, true, TEXT("狭い部屋では家具の高さを揃えて広く見せます。")},
+        {TEXT("tall_near_door"), TEXT("背の高い家具は入口側に"), T, true, true, false, TEXT("背の高い家具を入口側に、奥ほど低い家具にします。")},
+        {TEXT("window_low"), TEXT("窓の前は低い家具だけ"), T, true, true, false, TEXT("窓の前には、窓の下端より低い家具だけを置きます。")},
+        {TEXT("legs_preferred"), TEXT("脚のある家具を優先"), T, true, false, true, TEXT("脚のある家具を選ぶと、床が見えて広く感じます（家具も選ぶモード）。")},
+        {TEXT("circulation"), TEXT("通り道で団らんを横切らない"), T, true, true, false, TEXT("出入りの通り道が、くつろぐ場所や食卓を横切らないようにします。")},
+        {TEXT("conversation_distance"), TEXT("会話の距離"), T, true, true, false, TEXT("向かい合う席の間を1.2〜2.4mにします。")},
+        {TEXT("coffee_table"), TEXT("センターテーブルの大きさと距離"), T, true, true, false, TEXT("テーブルの幅はソファの約2/3、ソファから40〜45cm離します。")},
+        {TEXT("oversize_penalty"), TEXT("部屋に対して大きすぎる家具"), T, true, false, false, TEXT("部屋に対して大きすぎる家具の点数を下げます。")},
+        {TEXT("colour_repeat"), TEXT("同じ色を2〜3か所で繰り返す"), T, true, true, false, TEXT("同じ色の家具を、部屋の離れた2〜3か所に置きます。")},
+        {TEXT("tv_glare"), TEXT("テレビの画面に窓を映さない"), T, true, true, false, TEXT("座る位置から見て、テレビの画面に窓が映り込まないようにします。")},
+        {TEXT("desk_window"), TEXT("机は窓の横"), T, true, true, false, TEXT("机は窓の横に置き、利き手と反対側から光が入るようにします。")},
+        {TEXT("pendant_over_table"), TEXT("ペンダントはテーブルの真上"), T, true, true, false, TEXT("ペンダント照明は、テーブルの中心の真上、天板から60〜80cmに吊ります。")},
+        {TEXT("window_sightline"), TEXT("入口から窓への視線の抜け"), R, true, true, false, TEXT("入口から窓まで、背の高い家具でさえぎらないようにします。")},
+        {TEXT("no_back_to_door"), TEXT("入口に背を向けない席"), T, true, true, false, TEXT("座ったとき、入口に背を向けない向きにします。")},
+        {TEXT("round_furniture"), TEXT("丸い家具を1つ足す"), R, true, false, true, TEXT("丸い家具を1つ足すと、部屋がやわらかい印象になります。")},
+        {TEXT("plants"), TEXT("観葉植物を足す"), R, true, false, true, TEXT("観葉植物を足すと、気分がよくなります。")},
+        {TEXT("clearances"), TEXT("通路の幅・テレビとの距離"), T, true, true, false, TEXT("通路は600mm以上あけ、テレビから座る位置まで画面の高さの約3倍にします。")},
+        {TEXT("light_colour_temp"), TEXT("照明の色温度を用途で決める"), R, true, true, false, TEXT("くつろぐ場所は暖かい色、作業する場所は白い色にします。")},
+        {TEXT("light_wall_wash"), TEXT("壁を照らす光を足す"), R, true, true, false, TEXT("壁を照らす光を足すと、明るく広く見えます。")},
+        {TEXT("facing_coherence"), TEXT("向きの整合"), T, true, true, false, TEXT("ソファ・肘掛け椅子をテレビやローテーブルに向け、壁を向かせず、ソファ・ローテーブル・テレビ台をまとめます。")},
+        {TEXT("kitchen_dining_distance"), TEXT("キッチンとダイニングテーブルの距離"), T, true, true, false, TEXT("キッチンの正面の中心からダイニングテーブルまで0.9〜2.5mにします。")},
+        {TEXT("fridge_door"), TEXT("冷蔵庫の扉"), T, true, true, false, TEXT("冷蔵庫の両横に100mmずつ空けて、扉が開くようにします。")},
+        {TEXT("taste_learned"), TEXT("好み（学習）"), T, true, false, true, TEXT("選んだ案・評価・写真から学んだ見た目の好みに近い組み合わせの点数を上げます（家具も選ぶモード）。")},
+        {TEXT("finishes"), TEXT("壁・天井・床の仕上げも提案する"), R, false, false, false, TEXT("壁・天井・床の仕上げも案に含めます（賃貸では初期オフ）。")},
     };
     return Rules;
 }
@@ -69,11 +70,8 @@ const FArrangementRuleInfo *FindArrangementRule(const FString &Key)
 
 bool ArrangementRuleIsSetRule(const FString &Key)
 {
-    static const TCHAR *Keys[] = {TEXT("hue_harmony"), TEXT("one_off"), TEXT("colour_ratio"), TEXT("wood_tones"), TEXT("colour_material_limits"), TEXT("floor_third"),
-                                  TEXT("legs_preferred"), TEXT("round_furniture"), TEXT("plants"), TEXT("height_align"), TEXT("height_variety"), TEXT("taste_learned")};
-    for (const TCHAR *K : Keys)
-        if (Key == K) return true;
-    return false;
+    const FArrangementRuleInfo *Info = FindArrangementRule(Key);
+    return Info && Info->bSetRule;
 }
 bool ArrangementRuleUsedInSelect(const FString &Key)
 {
@@ -116,10 +114,7 @@ void FArrangementSettings::ResetOnOff()
 }
 bool FArrangementSettings::HeightRulesConflict() const { return IsOn(OppositeA) && IsOn(OppositeB); }
 
-FString FArrangementSettings::DefaultPath()
-{
-    return FPaths::ConvertRelativePathToFull(FString(FPlatformProcess::UserSettingsDir()) / TEXT("Yohaku/Preferences/arrangement-rules.json"));
-}
+FString FArrangementSettings::DefaultPath() { return PreferencesPath(TEXT("arrangement-rules.json")); }
 
 FString FArrangementSettings::ToJson() const
 {
@@ -145,11 +140,9 @@ bool FArrangementSettings::FromJson(const FString &Json, FString &Error)
 {
     *this = FArrangementSettings();
     TSharedPtr<FJsonObject> Root;
-    if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root.IsValid()) { Error = TEXT("not JSON"); return false; }
-    double Schema = 0;
     FString Hand_;
     const TSharedPtr<FJsonObject> *Rules = nullptr;
-    if (!Root->TryGetNumberField(TEXT("schema"), Schema) || Schema != 1) { Error = TEXT("schema 1 expected"); return false; }
+    if (!ParseSchema1Root(Json, Root, Error)) return false;
     if (!Root->TryGetStringField(TEXT("handedness"), Hand_) || (Hand_ != TEXT("right") && Hand_ != TEXT("left"))) { Error = TEXT("handedness"); return false; }
     if (!Root->TryGetObjectField(TEXT("rules"), Rules) || !Rules) { Error = TEXT("rules"); return false; }
     FArrangementSettings Read;
@@ -173,27 +166,11 @@ bool FArrangementSettings::FromJson(const FString &Json, FString &Error)
 bool FArrangementSettings::Load(const FString &Path, FString &Error)
 {
     *this = FArrangementSettings();
-    Error.Reset();
-    if (!IFileManager::Get().FileExists(*Path)) return true;
     FString Json;
-    if (!FFileHelper::LoadFileToString(Json, *Path)) { Error = TEXT("unreadable"); return false; }
+    if (ReadStoreJson(Path, Json, Error) != EStoreRead::Loaded) return Error.IsEmpty();
     if (!FromJson(Json, Error)) { *this = FArrangementSettings(); return false; }
     return true;
 }
 
-bool FArrangementSettings::Save(const FString &Path, FString &Error) const
-{
-    IFileManager &Files = IFileManager::Get();
-    Files.MakeDirectory(*FPaths::GetPath(Path), true);
-    const FString Temp = Path + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
-    if (!FFileHelper::SaveStringToFile(ToJson(), *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)) { Error = TEXT("cannot write"); return false; }
-    if (!Files.Move(*Path, *Temp, true, true, false, true))
-    {
-        Files.Delete(*Temp, false, true, true);
-        Error = TEXT("cannot replace");
-        return false;
-    }
-    Error.Reset();
-    return true;
-}
+bool FArrangementSettings::Save(const FString &Path, FString &Error) const { return SaveStoreJson(Path, ToJson(), Error); }
 } // namespace Yohaku

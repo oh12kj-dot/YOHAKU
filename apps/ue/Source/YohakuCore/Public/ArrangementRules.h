@@ -16,6 +16,7 @@ struct FArrangementRuleInfo
     ERuleKind Kind;            // the "研究" / "経験則" mark
     bool bDefaultOn;
     bool bUsedInStage2;        // scored by the "今ある家具" mode (ADR-044 section 11, 2-1)
+    bool bSetRule;             // scored by the "家具も選ぶ" mode instead of placement (ADR-044 section 13/14)
     const TCHAR *Description;  // one line
 };
 

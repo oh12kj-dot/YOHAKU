@@ -1,4 +1,5 @@
 ﻿#include "Algo/Reverse.h"
+#include "SceneMath.h"
 #include "SceneDocument.h"
 namespace Yohaku
 {
@@ -8,10 +9,6 @@ constexpr double Eps = .001;
 bool Range(double V, double L, double H)
 {
     return FMath::IsFinite(V) && V >= L && V <= H;
-}
-double Cross(FVector2D A, FVector2D B)
-{
-    return A.X * B.Y - A.Y * B.X;
 }
 double Distance(FVector2D P, FVector2D A, FVector2D B)
 {
@@ -24,7 +21,7 @@ bool Touch(FVector2D A, FVector2D B, FVector2D C, FVector2D D)
     if (FMath::Max(A.X, B.X) + Eps < FMath::Min(C.X, D.X) || FMath::Max(C.X, D.X) + Eps < FMath::Min(A.X, B.X) ||
         FMath::Max(A.Y, B.Y) + Eps < FMath::Min(C.Y, D.Y) || FMath::Max(C.Y, D.Y) + Eps < FMath::Min(A.Y, B.Y))
         return false;
-    return Cross(B - A, C - A) * Cross(B - A, D - A) <= Eps && Cross(D - C, A - C) * Cross(D - C, B - C) <= Eps;
+    return Cross2D(B - A, C - A) * Cross2D(B - A, D - A) <= Eps && Cross2D(D - C, A - C) * Cross2D(D - C, B - C) <= Eps;
 }
 bool PolygonValid(const FRoom &R)
 {
@@ -38,9 +35,9 @@ bool PolygonValid(const FRoom &R)
     {
         auto A = R.Polygon[I], B = R.Polygon[(I + 1) % N], C = R.Polygon[(I + 2) % N];
         if (!Range(A.X, -30000, 30000) || !Range(A.Y, -30000, 30000) || (B - A).Size() < 100 ||
-            (FMath::Abs(Cross(B - A, C - B)) < Eps && FVector2D::DotProduct(B - A, C - B) <= 0))
+            (FMath::Abs(Cross2D(B - A, C - B)) < Eps && FVector2D::DotProduct(B - A, C - B) <= 0))
             return false;
-        Area += Cross(A, B);
+        Area += Cross2D(A, B);
         for (int32 J = I + 1; J < N; ++J)
             if (J != I + 1 && !(I == 0 && J == N - 1) && Touch(A, B, R.Polygon[J], R.Polygon[(J + 1) % N]))
                 return false;
@@ -67,8 +64,8 @@ bool RoomsOverlap(const FRoom &A, const FRoom &B)
             for (int32 J = 0; J < Second.Polygon.Num(); ++J)
             {
                 auto U = Second.Polygon[J], V = Second.Polygon[(J + 1) % Second.Polygon.Num()];
-                if (Cross(Q - P, U - P) * Cross(Q - P, V - P) < -Eps &&
-                    Cross(V - U, P - U) * Cross(V - U, Q - U) < -Eps)
+                if (Cross2D(Q - P, U - P) * Cross2D(Q - P, V - P) < -Eps &&
+                    Cross2D(V - U, P - U) * Cross2D(V - U, Q - U) < -Eps)
                     return true;
             }
         }
@@ -129,7 +126,7 @@ bool PointInBox(FVector2D P, const FBox2 &B, double Radius)
     for (int32 I = 0; I < 4; ++I)
     {
         auto A = B.Points[I], C = B.Points[(I + 1) % 4];
-        Inside &= Cross(C - A, P - A) >= -Eps;
+        Inside &= Cross2D(C - A, P - A) >= -Eps;
         Min = FMath::Min(Min, Distance(P, A, C));
     }
     return Inside || Min < Radius;
@@ -177,10 +174,10 @@ bool FirstWallOnRay(const TArray<FWallSegment> &Ws, const FVector &OriginMm, con
         const FVector2D T = E.GetSafeNormal();
         if (!bAllSides && W.RoomId.IsValid() && FVector2D::DotProduct(O - W.A, {-T.Y, T.X}) < 0)
             continue;
-        const double Denominator = Cross(R, E);
+        const double Denominator = Cross2D(R, E);
         if (FMath::Abs(Denominator) < 1e-9)
             continue;
-        const double S = Cross(W.A - O, E) / Denominator, U = Cross(W.A - O, R) / Denominator;
+        const double S = Cross2D(W.A - O, E) / Denominator, U = Cross2D(W.A - O, R) / Denominator;
         const double Z = OriginMm.Z + Direction.Z * S;
         if (S <= 0 || U < 0 || U > 1 || Z < 0 || Z > W.Height || S >= Best)
             continue;
@@ -264,10 +261,10 @@ bool ContainsFootprint(const FRoom &R, const TArray<FVector2D> &Foot)
         for (int32 I = 0; I < R.Polygon.Num(); ++I)
         {
             auto U = R.Polygon[I], V = R.Polygon[(I + 1) % R.Polygon.Num()], E = V - U;
-            double Den = Cross(D, E);
+            double Den = Cross2D(D, E);
             if (FMath::Abs(Den) <= Eps)
                 continue;
-            double T = Cross(U - A, E) / Den, S = Cross(U - A, D) / Den;
+            double T = Cross2D(U - A, E) / Den, S = Cross2D(U - A, D) / Den;
             if (T > 0 && T < 1 && S >= 0 && S <= 1)
                 Cuts.AddUnique(T);
         }
@@ -339,10 +336,10 @@ bool ValidateGeometry(const FScene &S, FString &Error)
             {
                 const auto A = Stroke.A, B = Stroke.B, C = Other.A, D = Other.B;
                 const auto U = B - A, V = D - C;
-                const double Den = Cross(U, V);
+                const double Den = Cross2D(U, V);
                 if (FMath::Abs(Den) > Eps)
                 {
-                    const double T = Cross(C - A, V) / Den, Q = Cross(C - A, U) / Den;
+                    const double T = Cross2D(C - A, V) / Den, Q = Cross2D(C - A, U) / Den;
                     if (T > Eps / U.Size() && T < 1 - Eps / U.Size() && Q > Eps / V.Size() && Q < 1 - Eps / V.Size())
                         return Fail(TEXT("交差する壁は端点で区切って作成してください"));
                 }

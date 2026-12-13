@@ -1,4 +1,5 @@
 #include "Arrangement.h"
+#include "SceneMath.h"
 #include "DeterministicRng.h"
 #include "ArrangementTaste.h"
 #include "FurnitureSupport.h"
@@ -98,7 +99,6 @@ double HueDistance(double A, double B)
     const double D = FMath::Fmod(FMath::Abs(A - B), 360.0);
     return D > 180 ? 360 - D : D;
 }
-double Clamp01(double V) { return FMath::Clamp(V, 0.0, 1.0); }
 // The name of a model as the cards show it: the product name without the colour / generation notes after " / ", on one line.
 FString ShortName(const FAsset &A)
 {
@@ -175,20 +175,10 @@ struct FRoomCtx
     TArray<TPair<FVector, double>> Walls; // colour, wall area
     bool bPlantAvailable = false, bRoundAvailable = false;
 };
-double PolygonArea(const TArray<FVector2D> &P)
-{
-    double A = 0;
-    for (int32 I = 0; I < P.Num(); ++I)
-    {
-        const FVector2D &Q = P[I], &R = P[(I + 1) % P.Num()];
-        A += Q.X * R.Y - R.X * Q.Y;
-    }
-    return FMath::Abs(A) / 2;
-}
 FRoomCtx MakeCtx(const FRoom &Room)
 {
     FRoomCtx C;
-    C.FloorArea = FMath::Max(PolygonArea(Room.Polygon), 1.0);
+    C.FloorArea = FMath::Max(PolygonArea2D(Room.Polygon), 1.0);
     C.FloorColour = FloorLab(Room.FloorFinish);
     C.bFloorWood = FloorIsWood(Room.FloorFinish);
     for (int32 I = 0; I < Room.Polygon.Num(); ++I)
@@ -216,8 +206,27 @@ struct FSetEval
     int32 FocalUnit = INDEX_NONE;                // the piece of the 1点外し type
     double HueClose = 1;
 };
+// Set-rule indices in SetKeys order (membership lives in FArrangementRuleInfo::bSetRule;
+// this enum names the positions EvalSet writes to, replacing magic Put(0..11) indices).
+enum ESetRule : int32
+{
+    SRHueHarmony,
+    SROneOff,
+    SRColourRatio,
+    SRWoodTones,
+    SRColourMaterialLimits,
+    SRFloorThird,
+    SRLegsPreferred,
+    SRRoundFurniture,
+    SRPlants,
+    SRHeightAlign,
+    SRHeightVariety,
+    SRTasteLearned,
+};
+// The one ordered set-rule key list; EvalSet/SetPoints index Rows by ESetRule above.
 const TCHAR *SetKeys[NumSetRules] = {TEXT("hue_harmony"), TEXT("one_off"), TEXT("colour_ratio"), TEXT("wood_tones"), TEXT("colour_material_limits"), TEXT("floor_third"),
                                      TEXT("legs_preferred"), TEXT("round_furniture"), TEXT("plants"), TEXT("height_align"), TEXT("height_variety"), TEXT("taste_learned")};
+static_assert(SRTasteLearned == NumSetRules - 1, "ESetRule must cover SetKeys exactly");
 
 // Resultant length of the hues (1: all the same hue, 0: spread all around), weighted.
 double HueCloseness(const TArray<const FSetUnit *> &Us, int32 Skip, double *MeanHue)
@@ -245,16 +254,8 @@ void AddToCluster(TArray<FCluster> &Cs, const FVector &Lab, double Mass, double 
         }
     Cs.Add({Lab, Mass});
 }
-bool IsHeightFurniture(EFurnitureCategory C)
-{
-    return C != EFurnitureCategory::Plant && C != EFurnitureCategory::Lamp && C != EFurnitureCategory::Rug && C != EFurnitureCategory::Tv && C != EFurnitureCategory::Appliance;
-}
-bool CanHaveLegs(EFurnitureCategory C)
-{
-    return C == EFurnitureCategory::Sofa || C == EFurnitureCategory::Armchair || C == EFurnitureCategory::Chair || C == EFurnitureCategory::Stool || C == EFurnitureCategory::DiningTable ||
-           C == EFurnitureCategory::CoffeeTable || C == EFurnitureCategory::SideTable || C == EFurnitureCategory::Desk || C == EFurnitureCategory::TvBoard ||
-           C == EFurnitureCategory::Bed || C == EFurnitureCategory::OpenShelf || C == EFurnitureCategory::Cabinet;
-}
+bool IsHeightFurniture(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bHeightFurniture; }
+bool CanHaveLegs(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bCanHaveLegs; }
 
 // Section 14: the look features of a set of furniture (the order of TasteFeatureNames()).
 TArray<double> SetFeatures(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx)
@@ -299,7 +300,7 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
             const double *V = Settings.TasteWeight.Find(Names[F]);
             if (V) Sum += *V * (Out.Feat[F] - (Base && Base->IsValidIndex(F) ? (*Base)[F] : Out.Feat[F]));
         }
-        Out.Rows[11] = {SetKeys[11], ERuleState::Scored, FMath::Clamp(Sum, -1.0, 1.0)};
+        Out.Rows[SRTasteLearned] = {SetKeys[SRTasteLearned], ERuleState::Scored, FMath::Clamp(Sum, -1.0, 1.0)};
     }
     Out.bFits[1] = Out.bFits[2] = Out.bFits[3] = false;
     Out.FocalUnit = INDEX_NONE;
@@ -320,7 +321,7 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
         double Var = 0;
         for (const int32 I : Coloured) Var += FMath::Square(Us[I]->Primary.X - Mean);
         const double Spread = Clamp01(FMath::Sqrt(Var / Coloured.Num()) / 14.0);
-        Put(0, 2 * (0.6 * HueClose + 0.4 * Spread) - 1);
+        Put(SRHueHarmony, 2 * (0.6 * HueClose + 0.4 * Spread) - 1);
         Out.bFits[1] = HueClose >= 0.85;
     }
     // one_off: one chromatic piece with a hue far from the others, which stay together
@@ -339,7 +340,7 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
                 const double Diff = HueDistance(Us[I]->Hue, Mean);
                 if (Diff > BestDiff) BestDiff = Diff, BestClose = Close, Best = I;
             }
-            Put(1, 2 * (0.5 * BestClose + 0.5 * Clamp01((BestDiff - 30) / 90.0)) - 1);
+            Put(SROneOff, 2 * (0.5 * BestClose + 0.5 * Clamp01((BestDiff - 30) / 90.0)) - 1);
             Out.FocalUnit = Best;
             Out.bFits[2] = BestClose >= 0.8 && BestDiff >= 60;
         }
@@ -362,7 +363,7 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
         const double Target[3] = {0.6, 0.3, 0.1};
         double L1 = 0;
         for (int32 I = 0; I < 3; ++I) L1 += FMath::Abs((I < Cs.Num() ? Cs[I].Mass / Sum : 0.0) - Target[I]);
-        Put(2, 1 - L1 / 0.6);
+        Put(SRColourRatio, 1 - L1 / 0.6);
     }
     // wood_tones: two or three wood colours, apart in lightness
     {
@@ -375,14 +376,14 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
         for (const int32 I : Coloured) bAnyFurniture |= Us[I]->Materials.Contains(TEXT("wood"));
         if (N > 0 && bAnyFurniture)
         {
-            if (N > 3) Put(3, 0.2 - 0.6 * (N - 3));
-            else if (N == 1) Put(3, 0.8);
+            if (N > 3) Put(SRWoodTones, 0.2 - 0.6 * (N - 3));
+            else if (N == 1) Put(SRWoodTones, 0.8);
             else
             {
                 double MinDL = 1e9;
                 for (int32 A = 0; A < N; ++A)
                     for (int32 B = A + 1; B < N; ++B) MinDL = FMath::Min(MinDL, FMath::Abs(Wood[A].Lab.X - Wood[B].Lab.X));
-                Put(3, 0.5 + 0.5 * Clamp01(MinDL / 10.0));
+                Put(SRWoodTones, 0.5 + 0.5 * Clamp01(MinDL / 10.0));
             }
         }
     }
@@ -402,21 +403,21 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
         }
         const int32 NC = Cs.Num(), NM = Materials.Num();
         const int32 Excess = FMath::Max(0, NC - 5) + FMath::Max(0, NM - 4);
-        Put(4, Excess == 0 ? FMath::Max(0.2, 1 - 0.08 * (NC - 1) - 0.08 * FMath::Max(NM - 1, 0)) : 0.2 - 0.4 * Excess);
+        Put(SRColourMaterialLimits, Excess == 0 ? FMath::Max(0.2, 1 - 0.08 * (NC - 1) - 0.08 * FMath::Max(NM - 1, 0)) : 0.2 - 0.4 * Excess);
     }
     // floor_third: furniture covers at most a third of the floor
     {
         double Area = 0;
         for (const FSetUnit *U : Us) Area += U->Area();
         const double Ratio = Area / Ctx.FloorArea;
-        Put(5, Ratio <= 1.0 / 3.0 ? 1.0 : 1 - (Ratio - 1.0 / 3.0) / (1.0 / 6.0) * 2);
+        Put(SRFloorThird, Ratio <= 1.0 / 3.0 ? 1.0 : 1 - (Ratio - 1.0 / 3.0) / (1.0 / 6.0) * 2);
     }
     // legs_preferred: legs let the floor show
     {
         int32 N = 0, Legs = 0;
         for (const FSetUnit *U : Us)
             if (U->bProfile && CanHaveLegs(U->Cat)) ++N, Legs += U->bLegs;
-        if (N > 0) Put(6, 2.0 * Legs / N - 1);
+        if (N > 0) Put(SRLegsPreferred, 2.0 * Legs / N - 1);
     }
     // round_furniture / plants: one round piece, a plant (only asked for when one could be added)
     {
@@ -426,10 +427,10 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
             Round += U->bRound && (U->Cat == EFurnitureCategory::DiningTable || U->Cat == EFurnitureCategory::CoffeeTable || U->Cat == EFurnitureCategory::SideTable || U->Cat == EFurnitureCategory::Stool || U->Cat == EFurnitureCategory::Rug);
             Plants += U->Cat == EFurnitureCategory::Plant;
         }
-        if (Round > 0) Put(7, Round == 1 ? 1.0 : 0.2);
-        else if (Ctx.bRoundAvailable) Put(7, -1.0);
-        if (Plants > 0) Put(8, 1.0);
-        else if (Ctx.bPlantAvailable) Put(8, -1.0);
+        if (Round > 0) Put(SRRoundFurniture, Round == 1 ? 1.0 : 0.2);
+        else if (Ctx.bRoundAvailable) Put(SRRoundFurniture, -1.0);
+        if (Plants > 0) Put(SRPlants, 1.0);
+        else if (Ctx.bPlantAvailable) Put(SRPlants, -1.0);
     }
     // height_align / height_variety (opposite rules): the spread of the heights of the pieces
     {
@@ -445,8 +446,8 @@ void EvalSet(const TArray<const FSetUnit *> &Us, const FRoomCtx &Ctx, FSetEval &
             for (const double H : Hs) Var += FMath::Square(H - Mean);
             const double Cv = FMath::Sqrt(Var / Hs.Num()) / FMath::Max(Mean, 1.0);
             const double Align = FMath::Clamp(1 - 2 * Cv / 0.4, -1.0, 1.0);
-            Put(9, Align);
-            Put(10, -Align);
+            Put(SRHeightAlign, Align);
+            Put(SRHeightVariety, -Align);
         }
     }
     // Mix: two tastes (each on two or more pieces) that share a colour or a material
@@ -506,73 +507,57 @@ TArray<FSlot> SlotsOf(ERoomUse Use, bool bSofaPossible)
 {
     TArray<FSlot> S;
     const auto Add = [&](const TCHAR *Name, std::initializer_list<EC> Cats, int32 Min, int32 Max) { FSlot X; X.Name = Name; X.Cats = TArray<EC>(Cats); X.Min = Min; X.Max = Max; S.Add(X); };
-    switch (Use)
-    {
-    case ERoomUse::Living:
+    // Shared blocks (the living seating was previously re-typed verbatim for LivingDining; the plant+lamp tail recurs in four uses).
+    const auto AddLivingSeating = [&]() {
         if (bSofaPossible) { Add(TEXT("ソファ"), {EC::Sofa}, 1, 1); Add(TEXT("アームチェア"), {EC::Armchair}, 0, 1); }
         else Add(TEXT("アームチェア"), {EC::Armchair}, 2, 2); // no sofa to be had: two armchairs instead
         Add(TEXT("センターテーブル"), {EC::CoffeeTable}, 0, 1);
         Add(TEXT("テレビ台"), {EC::TvBoard}, 0, 1);
-        Add(TEXT("棚・収納"), {EC::OpenShelf, EC::Cabinet}, 0, 2);
-        Add(TEXT("観葉植物"), {EC::Plant}, 0, 1);
-        Add(TEXT("照明"), {EC::Lamp}, 0, 1);
-        break;
-    case ERoomUse::Bedroom:
-        Add(TEXT("ベッド"), {EC::Bed}, 1, 1);
-        Add(TEXT("サイドテーブル"), {EC::SideTable}, 0, 2);
-        Add(TEXT("クローゼット・収納"), {EC::Wardrobe, EC::Cabinet}, 0, 2);
-        Add(TEXT("観葉植物"), {EC::Plant}, 0, 1);
-        Add(TEXT("照明"), {EC::Lamp}, 0, 1);
-        break;
-    case ERoomUse::Work:
-        Add(TEXT("机"), {EC::Desk}, 1, 1);
-        Add(TEXT("椅子"), {EC::Chair}, 1, 1);
-        Add(TEXT("棚・収納"), {EC::OpenShelf, EC::Cabinet}, 0, 2);
-        Add(TEXT("観葉植物"), {EC::Plant}, 0, 1);
-        Add(TEXT("照明"), {EC::Lamp}, 0, 1);
-        break;
-    case ERoomUse::LivingDining:
-    {
-        // the living room's slots and the dining slot; the shelf / cabinet slot is shared (0..2 in all), plant and lamp once
-        if (bSofaPossible) { Add(TEXT("ソファ"), {EC::Sofa}, 1, 1); Add(TEXT("アームチェア"), {EC::Armchair}, 0, 1); }
-        else Add(TEXT("アームチェア"), {EC::Armchair}, 2, 2);
-        Add(TEXT("センターテーブル"), {EC::CoffeeTable}, 0, 1);
-        Add(TEXT("テレビ台"), {EC::TvBoard}, 0, 1);
-        FSlot Dining;
-        Dining.Name = TEXT("ダイニングテーブルと椅子");
-        Dining.Cats = {EC::DiningTable, EC::Chair};
-        Dining.Min = 1, Dining.Max = 7;
-        Dining.bDining = true;
-        S.Add(Dining);
-        Add(TEXT("棚・収納"), {EC::OpenShelf, EC::Cabinet}, 0, 2);
-        Add(TEXT("観葉植物"), {EC::Plant}, 0, 1);
-        Add(TEXT("照明"), {EC::Lamp}, 0, 1);
-        break;
-    }
-    default:
-    {
+    };
+    const auto AddDining = [&]() {
         FSlot Dining;
         Dining.Name = TEXT("ダイニングテーブルと椅子");
         Dining.Cats = {EC::DiningTable, EC::Chair};
         Dining.Min = 1, Dining.Max = 7; // one table and two to six chairs
         Dining.bDining = true;
         S.Add(Dining);
+    };
+    const auto AddPlantLamp = [&]() { Add(TEXT("観葉植物"), {EC::Plant}, 0, 1); Add(TEXT("照明"), {EC::Lamp}, 0, 1); };
+    switch (Use)
+    {
+    case ERoomUse::Living:
+        AddLivingSeating();
+        Add(TEXT("棚・収納"), {EC::OpenShelf, EC::Cabinet}, 0, 2);
+        AddPlantLamp();
+        break;
+    case ERoomUse::Bedroom:
+        Add(TEXT("ベッド"), {EC::Bed}, 1, 1);
+        Add(TEXT("サイドテーブル"), {EC::SideTable}, 0, 2);
+        Add(TEXT("クローゼット・収納"), {EC::Wardrobe, EC::Cabinet}, 0, 2);
+        AddPlantLamp();
+        break;
+    case ERoomUse::Work:
+        Add(TEXT("机"), {EC::Desk}, 1, 1);
+        Add(TEXT("椅子"), {EC::Chair}, 1, 1);
+        Add(TEXT("棚・収納"), {EC::OpenShelf, EC::Cabinet}, 0, 2);
+        AddPlantLamp();
+        break;
+    case ERoomUse::LivingDining:
+        // the living room's slots and the dining slot; the shelf / cabinet slot is shared (0..2 in all), plant and lamp once
+        AddLivingSeating();
+        AddDining();
+        Add(TEXT("棚・収納"), {EC::OpenShelf, EC::Cabinet}, 0, 2);
+        AddPlantLamp();
+        break;
+    default:
+        AddDining();
         Add(TEXT("収納"), {EC::Cabinet}, 0, 1);
         Add(TEXT("観葉植物"), {EC::Plant}, 0, 1);
         break;
     }
-    }
     return S;
 }
-bool InAnyUse(EC C)
-{
-    switch (C)
-    {
-    case EC::Sofa: case EC::Armchair: case EC::Chair: case EC::DiningTable: case EC::CoffeeTable: case EC::SideTable: case EC::Desk: case EC::TvBoard: case EC::OpenShelf:
-    case EC::Cabinet: case EC::Wardrobe: case EC::Bed: case EC::Lamp: case EC::Plant: return true;
-    default: return false; // stools, TVs, rugs, appliances and the rest have no slot in any use: they are moved but never taken out
-    }
-}
+bool InAnyUse(EC C) { return FurnitureCategoryTraits(C).bInAnyUse; }
 int32 DiningChairs(double TableWidthMm) { return FMath::Clamp(2 * FMath::FloorToInt(TableWidthMm / 600.0), 2, 6); }
 
 

@@ -1,91 +1,117 @@
 ﻿#include "SceneDocument.h"
+#include "SceneMath.h"
 #include "FurnitureSupport.h"
 #include "TextFurniture.h"
 namespace Yohaku
 {
-FString WindowTypeName(EWindowType Type)
+namespace
 {
-    switch (Type)
-    {
-    case EWindowType::SlidingFullHeight: return TEXT("掃き出し引違い窓");
-    case EWindowType::SlidingWaist: return TEXT("腰高引違い窓");
-    case EWindowType::Fixed: return TEXT("FIX窓");
-    case EWindowType::Casement: return TEXT("縦すべり出し窓");
-    default: return TEXT("標準窓（従来）");
-    }
+// One traits table per classification enum: key, display name and defaults derive from
+// it, so adding a value means adding one row (count asserted against the enum size).
+struct FWindowTraits { EWindowType Type; const TCHAR *Key; const TCHAR *Name; double W, H, Sill; };
+constexpr FWindowTraits WindowTraits[] = {
+    {EWindowType::Generic, TEXT("generic"), TEXT("標準窓（従来）"), 800, 1200, 900},
+    {EWindowType::SlidingFullHeight, TEXT("sliding-full-height"), TEXT("掃き出し引違い窓"), 1800, 2000, 0},
+    {EWindowType::SlidingWaist, TEXT("sliding-waist"), TEXT("腰高引違い窓"), 1600, 1100, 900},
+    {EWindowType::Fixed, TEXT("fixed"), TEXT("FIX窓"), 900, 1200, 900},
+    {EWindowType::Casement, TEXT("casement"), TEXT("縦すべり出し窓"), 600, 900, 1200},
+};
+static_assert(UE_ARRAY_COUNT(WindowTraits) == 5, "WindowTraits must cover every EWindowType");
+struct FDoorTraits { EDoorType Type; const TCHAR *Key; const TCHAR *Name; double W, H, Sill; };
+constexpr FDoorTraits DoorTraits[] = {
+    {EDoorType::Hinged, TEXT("hinged"), TEXT("開き戸"), 800, 2000, 0},
+    {EDoorType::Sliding, TEXT("sliding"), TEXT("引き戸"), 800, 2000, 0},
+    {EDoorType::Closet, TEXT("closet"), TEXT("クローゼット（観音開き）"), 1200, 2000, 0},
+    {EDoorType::Entrance, TEXT("entrance"), TEXT("玄関ドア"), 900, 2200, 0},
+};
+static_assert(UE_ARRAY_COUNT(DoorTraits) == 4, "DoorTraits must cover every EDoorType");
+struct FPendantTraits { EPendantStyle Style; const TCHAR *Key; const TCHAR *Name; double Diameter; double ShadeHeight; };
+constexpr FPendantTraits PendantTraits[] = {
+    {EPendantStyle::Cone, TEXT("cone"), TEXT("円錐シェード"), 396, 230},
+    {EPendantStyle::Dome, TEXT("dome"), TEXT("ドームシェード"), 420, 170},
+    {EPendantStyle::Globe, TEXT("globe"), TEXT("大きい丸型（傘なし）"), 400, 400},
+    {EPendantStyle::Drum, TEXT("drum"), TEXT("ドラム（布シェード）"), 440, 250},
+};
+static_assert(UE_ARRAY_COUNT(PendantTraits) == 4, "PendantTraits must cover every EPendantStyle");
+template <typename Traits, typename E> const Traits *FindTraits(const Traits *Table, int32 Count, E Value)
+{
+    for (int32 I = 0; I < Count; ++I)
+        if (Table[I].Type == Value) return &Table[I];
+    return &Table[0];
 }
-FString WindowTypeKey(EWindowType Type)
+template <typename Traits> const Traits *FindTraitsByKey(const Traits *Table, int32 Count, const FString &Key)
 {
-    switch (Type)
-    {
-    case EWindowType::SlidingFullHeight: return TEXT("sliding-full-height");
-    case EWindowType::SlidingWaist: return TEXT("sliding-waist");
-    case EWindowType::Fixed: return TEXT("fixed");
-    case EWindowType::Casement: return TEXT("casement");
-    default: return TEXT("generic");
-    }
+    for (int32 I = 0; I < Count; ++I)
+        if (Key == Table[I].Key) return &Table[I];
+    return nullptr;
 }
-FString DoorTypeName(EDoorType Type)
+} // namespace
+
+FString WindowTypeName(EWindowType Type) { return FindTraits(WindowTraits, UE_ARRAY_COUNT(WindowTraits), Type)->Name; }
+FString WindowTypeKey(EWindowType Type) { return FindTraits(WindowTraits, UE_ARRAY_COUNT(WindowTraits), Type)->Key; }
+bool WindowTypeFromKey(const FString &Key, EWindowType &Out)
 {
-    switch (Type)
-    {
-    case EDoorType::Sliding: return TEXT("引き戸");
-    case EDoorType::Closet: return TEXT("クローゼット（観音開き）");
-    case EDoorType::Entrance: return TEXT("玄関ドア");
-    default: return TEXT("開き戸");
-    }
+    const auto *T = FindTraitsByKey(WindowTraits, UE_ARRAY_COUNT(WindowTraits), Key);
+    if (!T) return false;
+    Out = T->Type;
+    return true;
 }
-FString DoorTypeKey(EDoorType Type)
+FString DoorTypeName(EDoorType Type) { return FindTraits(DoorTraits, UE_ARRAY_COUNT(DoorTraits), Type)->Name; }
+FString DoorTypeKey(EDoorType Type) { return FindTraits(DoorTraits, UE_ARRAY_COUNT(DoorTraits), Type)->Key; }
+bool DoorTypeFromKey(const FString &Key, EDoorType &Out)
 {
-    switch (Type)
-    {
-    case EDoorType::Sliding: return TEXT("sliding");
-    case EDoorType::Closet: return TEXT("closet");
-    case EDoorType::Entrance: return TEXT("entrance");
-    default: return TEXT("hinged");
-    }
+    const auto *T = FindTraitsByKey(DoorTraits, UE_ARRAY_COUNT(DoorTraits), Key);
+    if (!T) return false;
+    Out = T->Type;
+    return true;
 }
 FString PendantStyleName(EPendantStyle Style)
 {
-    switch (Style)
-    {
-    case EPendantStyle::Dome: return TEXT("ドームシェード");
-    case EPendantStyle::Globe: return TEXT("大きい丸型（傘なし）");
-    case EPendantStyle::Drum: return TEXT("ドラム（布シェード）");
-    default: return TEXT("円錐シェード");
-    }
+    for (const auto &T : PendantTraits)
+        if (T.Style == Style) return T.Name;
+    return PendantTraits[0].Name;
 }
 FString PendantStyleKey(EPendantStyle Style)
 {
-    switch (Style)
-    {
-    case EPendantStyle::Dome: return TEXT("dome");
-    case EPendantStyle::Globe: return TEXT("globe");
-    case EPendantStyle::Drum: return TEXT("drum");
-    default: return TEXT("cone");
-    }
+    for (const auto &T : PendantTraits)
+        if (T.Style == Style) return T.Key;
+    return PendantTraits[0].Key;
+}
+bool PendantStyleFromKey(const FString &Key, EPendantStyle &Out)
+{
+    for (const auto &T : PendantTraits)
+        if (Key == T.Key) { Out = T.Style; return true; }
+    return false;
 }
 FOpening DoorDefaults(EDoorType Type)
 {
+    const auto *T = FindTraits(DoorTraits, UE_ARRAY_COUNT(DoorTraits), Type);
     FOpening O;
     O.Kind = EOpeningKind::Door;
     O.DoorType = Type;
-    O.Width = 800; O.Height = 2000; O.Sill = 0;
-    if (Type == EDoorType::Closet) O.Width = 1200;
-    if (Type == EDoorType::Entrance) { O.Width = 900; O.Height = 2200; }
+    O.Width = T->W; O.Height = T->H; O.Sill = T->Sill;
     return O;
 }
 FOpening WindowDefaults(EWindowType Type)
 {
+    const auto *T = FindTraits(WindowTraits, UE_ARRAY_COUNT(WindowTraits), Type);
     FOpening O;
     O.Kind = EOpeningKind::Window;
     O.WindowType = Type;
-    O.Width = 800; O.Height = 1200; O.Sill = 900;
-    if (Type == EWindowType::SlidingFullHeight) { O.Width = 1800; O.Height = 2000; O.Sill = 0; }
-    if (Type == EWindowType::SlidingWaist) { O.Width = 1600; O.Height = 1100; O.Sill = 900; }
-    if (Type == EWindowType::Fixed) { O.Width = 900; }
-    if (Type == EWindowType::Casement) { O.Width = 600; O.Height = 900; O.Sill = 1200; }
+    O.Width = T->W; O.Height = T->H; O.Sill = T->Sill;
     return O;
+}
+double PendantStyleDiameter(EPendantStyle Style)
+{
+    for (const auto &T : PendantTraits)
+        if (T.Style == Style) return T.Diameter;
+    return PendantTraits[0].Diameter;
+}
+double PendantStyleShadeHeight(EPendantStyle Style)
+{
+    for (const auto &T : PendantTraits)
+        if (T.Style == Style) return T.ShadeHeight;
+    return PendantTraits[0].ShadeHeight;
 }
 
 bool ValidateGeometry(const FScene &, FString &);
@@ -94,14 +120,48 @@ double Normalize(double V)
 {
     return FMath::RoundToDouble(V * 1000.0) / 1000.0;
 }
-static double Angle(double V)
+
+void NormalizeScene(FScene &Scene)
 {
-    double A = FMath::Fmod(V, UE_DOUBLE_TWO_PI);
-    if (A > UE_DOUBLE_PI)
-        A -= UE_DOUBLE_TWO_PI;
-    if (A < -UE_DOUBLE_PI)
-        A += UE_DOUBLE_TWO_PI;
-    return A;
+    for (auto &Room : Scene.Rooms)
+    {
+        Room.Height = Normalize(Room.Height);
+        for (auto &P : Room.Polygon)
+        {
+            P.X = Normalize(P.X);
+            P.Y = Normalize(P.Y);
+        }
+    }
+    for (auto &C : Scene.Columns)
+    {
+        C.X = Normalize(C.X);
+        C.Z = Normalize(C.Z);
+        C.Width = Normalize(C.Width);
+        C.Depth = Normalize(C.Depth);
+        C.Height = Normalize(C.Height);
+        C.Yaw = WrapPi(C.Yaw);
+    }
+    for (auto &L : Scene.Lights)
+    {
+        L.X = Normalize(L.X);
+        L.Z = Normalize(L.Z);
+        L.Height = Normalize(L.Height);
+        L.Yaw = WrapPi(L.Yaw);
+    }
+    for (auto &O : Scene.Openings)
+    {
+        O.Offset = Normalize(O.Offset);
+        O.Width = Normalize(O.Width);
+        O.Height = Normalize(O.Height);
+        O.Sill = Normalize(O.Sill);
+    }
+    for (auto &I : Scene.Items)
+    {
+        I.X = Normalize(I.X);
+        I.Z = Normalize(I.Z);
+        I.BaseHeight = Normalize(I.BaseHeight);
+        I.Yaw = WrapPi(I.Yaw);
+    }
 }
 static bool Range(double V, double L, double H)
 {
@@ -651,7 +711,7 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             FItem Placed = New;
             Placed.X = Normalize(New.X);
             Placed.Z = Normalize(New.Z);
-            Placed.Yaw = Angle(New.Yaw);
+            Placed.Yaw = WrapPi(New.Yaw);
             if (!ContainsFootprint(*Room, Footprint(Placed, *Asset)))
                 return Fail(TEXT("加える家具が部屋に収まる位置を選んでください"));
             Seen.Add(New.Id);
@@ -741,47 +801,12 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
     default:
         return Fail(TEXT("未知の編集コマンドです"));
     }
-    for (auto &Room : After.Rooms)
-    {
-        Room.Height = Normalize(Room.Height);
-        for (auto &P : Room.Polygon)
-        {
-            P.X = Normalize(P.X);
-            P.Y = Normalize(P.Y);
-        }
-    }
-    for (auto &C : After.Columns)
-    {
-        C.X = Normalize(C.X);
-        C.Z = Normalize(C.Z);
-        C.Width = Normalize(C.Width);
-        C.Depth = Normalize(C.Depth);
-        C.Height = Normalize(C.Height);
-        C.Yaw = Angle(C.Yaw);
-    }
-    for (auto &L : After.Lights)
-    {
-        L.X = Normalize(L.X);
-        L.Z = Normalize(L.Z);
-        L.Height = Normalize(L.Height);
-        L.Yaw = Angle(L.Yaw);
-    }
-    for (auto &O : After.Openings)
-    {
-        O.Offset = Normalize(O.Offset);
-        O.Width = Normalize(O.Width);
-        O.Height = Normalize(O.Height);
-        O.Sill = Normalize(O.Sill);
-    }
-    for (auto &I : After.Items)
+    for (const auto &I : After.Items)
     {
         if (!FMath::IsFinite(I.Yaw))
             return Fail(TEXT("角度が不正です"));
-        I.X = Normalize(I.X);
-        I.Z = Normalize(I.Z);
-        I.BaseHeight = Normalize(I.BaseHeight);
-        I.Yaw = Angle(I.Yaw);
     }
+    NormalizeScene(After);
     if (E.Type == EEditType::Room || E.Type == EEditType::SetPolygon || E.Type == EEditType::MoveWall ||
         E.Type == EEditType::MoveVertex)
         After.FloorCells.RemoveAll([&](const auto &C) {
