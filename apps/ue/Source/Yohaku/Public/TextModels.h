@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "SceneDocument.h"
 #include "HAL/PlatformProcess.h"
+#include "WorkerProcess.h"
 namespace Yohaku
 {
 class FTextModels
@@ -20,14 +21,11 @@ class FTextGeneration
     bool Start(const FString &Prompt, FString &Error);
     void Poll();
     void Cancel();
-    bool Busy() const { return Handle.IsValid(); }
+    bool Busy() const { return Worker.Busy(); }
     FString Status;
     TOptional<FAsset> Result;
   private:
-    void CloseProcessGroup();
-    void *ProcessGroup = nullptr;
-    FProcHandle Handle;
+    FYohakuWorkerProcess Worker;
     FString Directory;
-    double Started = 0;
 };
 }

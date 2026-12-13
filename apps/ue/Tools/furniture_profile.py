@@ -70,15 +70,9 @@ def classify_roles(parts,size_mm):
     return None
 
 def atomic_json(path,value):
-    """Same scheme as reconstruction_recipe.atomic_json (kept local so this tool needs no heavy imports)."""
-    path=Path(path);temp=path.with_suffix('.tmp')
-    temp.write_text(json.dumps(value,ensure_ascii=False,separators=(',',':'),allow_nan=False),encoding='utf-8')
-    for attempt in range(9):
-        try:
-            temp.replace(path);return
-        except PermissionError as error:
-            if getattr(error,'winerror',None) not in (5,32,33) or attempt==8:raise
-            time.sleep(min(.02*2**attempt,.25))
+    """Delegates to reconstruction_recipe.atomic_json (stdlib-only at import time, so no heavy-import concern)."""
+    from reconstruction_recipe import atomic_json as _atomic_json
+    return _atomic_json(Path(path),value)
 
 def sha256_file(path):
     h=hashlib.sha256()
@@ -88,10 +82,9 @@ def sha256_file(path):
 
 # ---------------------------------------------------------------- colour
 def srgb_to_lab(rgb):
-    c=np.asarray(rgb,float)/255.;lin=np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
-    xyz=lin@np.array([[.4124564,.2126729,.0193339],[.3575761,.7151522,.1191920],[.1804375,.0721750,.9503041]])
-    t=xyz/np.array([.95047,1.,1.08883]);f=np.where(t>216/24389,np.cbrt(t),(24389/27*t+16)/116)
-    return np.stack([116*f[...,1]-16,500*(f[...,0]-f[...,1]),200*(f[...,1]-f[...,2])],-1)
+    """0..255 sRGB -> Lab via the canonical multiview_photos.srgb_to_lab (0..1)."""
+    from multiview_photos import srgb_to_lab as _srgb_to_lab
+    return _srgb_to_lab(np.asarray(rgb,float)/255.)
 
 def lab_to_hex(lab):
     L,a,b=[float(x) for x in lab];fy=(L+16)/116;fx=fy+a/500;fz=fy-b/200

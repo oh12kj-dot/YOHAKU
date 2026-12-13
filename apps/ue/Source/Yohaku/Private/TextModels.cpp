@@ -1,4 +1,5 @@
 #include "TextModels.h"
+#include "FileJson.h"
 #include "ProductSource.h"
 #include "GenerationJobStorage.h"
 #include "Dom/JsonObject.h"
@@ -32,13 +33,7 @@ bool Vector(const Object &O, const TCHAR *Key, FVector &V, double Low, double Hi
 }
 bool File(const FString &Path, FString &Json, FString *Hash = nullptr)
 {
-    TArray<uint8> Bytes;
-    if (IFileManager::Get().FileSize(*Path) > 131072 || !FFileHelper::LoadFileToArray(Bytes, *Path) || Bytes.IsEmpty() || Bytes.Contains(0)) return false;
-    if (Hash) *Hash = Sha256(Bytes);
-    FUTF8ToTCHAR Decoded(reinterpret_cast<const ANSICHAR *>(Bytes.GetData()), Bytes.Num());
-    Json = FString(Decoded.Length(), Decoded.Get());
-    FTCHARToUTF8 Encoded(*Json);
-    return Encoded.Length() == Bytes.Num() && !FMemory::Memcmp(Encoded.Get(), Bytes.GetData(), Bytes.Num());
+    return ReadStrictUtf8File(Path, 131072, Json, Hash);
 }
 FString Profile() { return FString(FPlatformProcess::UserSettingsDir()) / TEXT("Yohaku/LocalGeneration/runtime.json"); }
 }
@@ -195,40 +190,28 @@ bool FTextGeneration::Start(const FString &Prompt, FString &Error)
         GenerationJobStorage::Finish(Directory, TEXT("failed"));
         return false;
     }
-    const auto Worker = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Tools/local-text-worker.py"));
+    const auto WorkerScript = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Tools/local-text-worker.py"));
     const FString GroupName = TEXT("Local\\YohakuTextGeneration-") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
-    ProcessGroup = ::CreateJobObjectW(nullptr, *GroupName);
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
-    Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if (!ProcessGroup || !::SetInformationJobObject(ProcessGroup, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits)))
-    {
-        CloseProcessGroup();
-        Error = TEXT("文章生成プロセスの終了管理を準備できません");
-        GenerationJobStorage::Finish(Directory, TEXT("failed"));
-        return false;
-    }
-    const auto Args = FString::Printf(TEXT("\"%s\" \"%s\" \"%s\" \"--process-group=%s\""), *Worker,
+    const auto Args = FString::Printf(TEXT("\"%s\" \"%s\" \"%s\" \"--process-group=%s\""), *WorkerScript,
                                      *(Directory / TEXT("job.json")), *Profile(), *GroupName);
-    Handle = FPlatformProcess::CreateProc(*Python, *Args, false, true, true, nullptr, 0, nullptr, nullptr);
-    if (!Handle.IsValid())
+    bool bJobFailed = false;
+    if (!Worker.Launch(*Python, Args, GroupName, nullptr, nullptr, &bJobFailed))
     {
-        CloseProcessGroup();
-        Error = TEXT("文章生成を起動できません");
+        Error = bJobFailed ? TEXT("文章生成プロセスの終了管理を準備できません") : TEXT("文章生成を起動できません");
         GenerationJobStorage::Finish(Directory, TEXT("failed"));
         return false;
     }
-    Result.Reset(); Started = FPlatformTime::Seconds(); Status = TEXT("ローカルAIで家具を生成しています…"); return true;
+    Result.Reset(); Status = TEXT("ローカルAIで家具を生成しています…"); return true;
 }
 void FTextGeneration::Poll()
 {
     if (!Busy()) return;
-    FString Json; Object O;
-    if (FFileHelper::LoadFileToString(Json, *(Directory / TEXT("status.json"))) && FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), O)) O->TryGetStringField(TEXT("message"), Status);
-    if (FPlatformProcess::IsProcRunning(Handle))
+    FString Message, State;
+    if (ReadWorkerStatus(Directory, Message, State) && !Message.IsEmpty()) Status = Message;
+    if (Worker.IsRunning())
     { // The worker waits while the AI keeps writing (45 s without a word, 3 min per answer); this is only the outer guard.
-    if (FPlatformTime::Seconds() - Started > 360) { Cancel(); Status = TEXT("生成が6分を超えたため中止しました。部屋は変更していません。"); } return; }
-    int32 Code = -1; FPlatformProcess::GetProcReturnCode(Handle, &Code); FPlatformProcess::CloseProc(Handle); Handle.Reset();
-    CloseProcessGroup();
+    if (FPlatformTime::Seconds() - Worker.Started > 360) { Cancel(); Status = TEXT("生成が6分を超えたため中止しました。部屋は変更していません。"); } return; }
+    const int32 Code = Worker.Reap();
     FAsset A; FString Error;
     if (Code == 0 && FTextModels::Publish(Directory / TEXT("recipe.json"), A, Error))
     {
@@ -243,22 +226,11 @@ void FTextGeneration::Poll()
         GenerationJobStorage::Finish(Directory, TEXT("failed"));
     }
 }
-void FTextGeneration::CloseProcessGroup()
-{
-    if (!ProcessGroup) return;
-    ::TerminateJobObject(ProcessGroup, 0);
-    ::CloseHandle(ProcessGroup);
-    ProcessGroup = nullptr;
-}
 void FTextGeneration::Cancel()
 {
-    if (Handle.IsValid())
+    if (Worker.Busy())
     {
-        FPlatformProcess::TerminateProc(Handle, false);
-        FPlatformProcess::WaitForProc(Handle);
-        CloseProcessGroup();
-        FPlatformProcess::CloseProc(Handle);
-        Handle.Reset();
+        Worker.Stop();
         GenerationJobStorage::Finish(Directory, TEXT("cancelled"));
     }
     Result.Reset(); Status = TEXT("文章生成を中止しました。部屋は変更していません。");

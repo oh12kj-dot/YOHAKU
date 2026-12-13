@@ -1,4 +1,5 @@
 #include "Arrangement.h"
+#include "DeterministicRng.h"
 #include "FurnitureSupport.h"
 #include "HAL/PlatformTime.h"
 
@@ -207,21 +208,6 @@ double Pearson(const TArray<double> &X, const TArray<double> &Y, bool &bOk)
     return Sxy / FMath::Sqrt(Sxx * Syy);
 }
 
-struct FRng // small deterministic generator, so a seed gives the same plans on every machine
-{
-    uint64 S;
-    explicit FRng(uint64 Seed) : S(Seed * 0x9E3779B97F4A7C15ull + 0x1234567ull) { for (int32 I = 0; I < 4; ++I) Next(); }
-    uint64 Next()
-    {
-        S ^= S >> 12;
-        S ^= S << 25;
-        S ^= S >> 27;
-        return S * 0x2545F4914F6CDD1Dull;
-    }
-    double U() { return double(Next() >> 11) * (1.0 / 9007199254740992.0); }
-    int32 I(int32 N) { return N <= 1 ? 0 : int32(U() * N) % N; }
-    double Range(double A, double B) { return A + (B - A) * U(); }
-};
 
 bool IsSeat(EFurnitureCategory C) { return C == EFurnitureCategory::Sofa || C == EFurnitureCategory::Armchair || C == EFurnitureCategory::Chair || C == EFurnitureCategory::Stool; }
 bool IsLightingRule(const FString &Key) { return Key == TEXT("pendant_over_table") || Key == TEXT("light_colour_temp") || Key == TEXT("light_wall_wash"); }

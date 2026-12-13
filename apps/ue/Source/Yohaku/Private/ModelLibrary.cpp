@@ -1,4 +1,5 @@
 #include "LocalModels.h"
+#include "FileJson.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
 #include "Misc/FileHelper.h"
@@ -77,9 +78,9 @@ bool FLocalModels::SetLibraryHidden(const TArray<FString> &Ids, bool Hidden, FSt
         for (const auto &Id : Sorted) Rows.Add(MakeShared<FJsonValueString>(Id));
         O->SetArrayField(TEXT("hidden"), Rows);
         FString Json; FJsonSerializer::Serialize(O, TJsonWriterFactory<>::Create(&Json));
-        const FString Dest = Root() / TEXT("library-state.json"), Temp = Root() / (TEXT("library-state-") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp"));
-        Ok = FFileHelper::SaveStringToFile(Json, *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) &&
-            ::MoveFileExW(*Temp, *Dest, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        const FString Dest = Root() / TEXT("library-state.json");
+        FString WriteError;
+        Ok = WriteAtomic(Dest, Json, WriteError);
         if (!Ok) Error = TEXT("家具一覧を保存できません。変更前の一覧を保持しました。");
     }
     ::ReleaseMutex(Mutex); ::CloseHandle(Mutex);

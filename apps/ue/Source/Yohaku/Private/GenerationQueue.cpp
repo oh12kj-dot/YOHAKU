@@ -1,4 +1,5 @@
 #include "GenerationQueue.h"
+#include "FileJson.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
@@ -135,10 +136,8 @@ bool FGenerationQueue::Commit(FString &Error)
     Root->SetArrayField(TEXT("jobs"), MoveTemp(Rows));
     FString Json;
     FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Json));
-    const FString Temp = Journal + TEXT(".pending");
-    if (FTCHARToUTF8(*Json).Length() > JournalLimit ||
-        !FFileHelper::SaveStringToFile(Json, *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) ||
-        !::MoveFileExW(*Temp, *Journal, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    FString WriteError;
+    if (FTCHARToUTF8(*Json).Length() > JournalLimit || !Yohaku::WriteAtomic(Journal, Json, WriteError))
     {
         Error = PersistenceError = TEXT("生成予約を保存できませんでした。保存先の空き容量とアクセス権を確認してください。");
         NextJournalAttempt = FPlatformTime::Seconds() + 2.;

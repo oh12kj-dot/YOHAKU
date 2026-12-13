@@ -18,10 +18,9 @@ SAMPLE_EDGE=96       # the photo is reduced to at most 96 x 96 before the colour
 CHROMA_FULL=80.      # Lab chroma that counts as fully saturated (the same scale as the app's "saturation" feature)
 
 def srgb_to_lab(rgb):
-    c=np.asarray(rgb,float)/255.;lin=np.where(c<=.04045,c/12.92,((c+.055)/1.055)**2.4)
-    xyz=lin@np.array([[.4124564,.2126729,.0193339],[.3575761,.7151522,.1191920],[.1804375,.0721750,.9503041]])
-    t=xyz/np.array([.95047,1.,1.08883]);f=np.where(t>216/24389,np.cbrt(t),(24389/27*t+16)/116)
-    return np.stack([116*f[...,1]-16,500*(f[...,0]-f[...,1]),200*(f[...,1]-f[...,2])],-1)
+    """0..255 sRGB -> Lab via the canonical multiview_photos.srgb_to_lab (0..1)."""
+    from multiview_photos import srgb_to_lab as _srgb_to_lab
+    return _srgb_to_lab(np.asarray(rgb,float)/255.)
 
 def name_hash(path):
     """Hash of the file NAME only (not the picture): what the app keeps to recognise a photo it has read."""

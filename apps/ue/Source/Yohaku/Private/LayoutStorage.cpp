@@ -1,4 +1,5 @@
 #include "LayoutStorage.h"
+#include "FileJson.h"
 #include "Misc/Paths.h"
 #include "Misc/FileHelper.h"
 #include "HAL/FileManager.h"
@@ -40,30 +41,6 @@ FString LayoutLockName()
     FPaths::NormalizeDirectoryName(Folder);
     FPaths::CollapseRelativeDirectories(Folder);
     return FString::Printf(TEXT("Yohaku.Layouts.%08x"), GetTypeHash(Folder.ToLower()));
-}
-
-bool WriteAtomic(const FString &Dest, const FString &Text, FString &Error, bool bReplace = true)
-{
-    const FString Temp = Dest + TEXT(".") + FGuid::NewGuid().ToString() + TEXT(".tmp");
-    IFileManager::Get().MakeDirectory(*FPaths::GetPath(Dest), true);
-    if (!FFileHelper::SaveStringToFile(Text, *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
-    {
-        Error = TEXT("一時ファイルへ保存できません");
-        return false;
-    }
-    bool Ok = false;
-#if PLATFORM_WINDOWS
-    Ok = ::MoveFileExW(*Temp, *Dest, (bReplace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH) != 0;
-#else
-    Ok = IFileManager::Get().Move(*Dest, *Temp, bReplace, true) == COPY_OK;
-#endif
-    if (!Ok)
-    {
-        IFileManager::Get().Delete(*Temp);
-        Error = TEXT("保存ファイルを置換できません。元ファイルは保持しました");
-        return false;
-    }
-    return true;
 }
 
 struct FIndex

@@ -1,4 +1,5 @@
 #include "LocalModels.h"
+#include "FileJson.h"
 #include "DesktopIntegration.h"
 #include "GenerationJobStorage.h"
 #include "DimensionFitValidation.h"
@@ -58,18 +59,7 @@ FString AnalyticProfile(const FProductSource &P, const FProductVariant &V)
 }
 bool ObjectFile(const FString &Path, int64 Max, TSharedPtr<FJsonObject> &Out, FString *Digest = nullptr)
 {
-    TArray<uint8> Bytes;
-    const int64 Size = IFileManager::Get().FileSize(*Path);
-    if (Size < 1 || Size > Max || !FFileHelper::LoadFileToArray(Bytes, *Path) || Bytes.Num() > Max || Bytes.Contains(0))
-        return false;
-    if (Digest)
-        *Digest = Sha256(Bytes);
-    FUTF8ToTCHAR Decoded(reinterpret_cast<const ANSICHAR *>(Bytes.GetData()), Bytes.Num());
-    FString S(Decoded.Length(), Decoded.Get());
-    FTCHARToUTF8 Encoded(*S);
-    if (Encoded.Length() != Bytes.Num() || FMemory::Memcmp(Encoded.Get(), Bytes.GetData(), Bytes.Num()))
-        return false;
-    return FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(S), Out) && Out.IsValid();
+    return ReadJsonObjectFile(Path, Max, Out, Digest);
 }
 // Verification cache (ADR-041). File digests are reused only while the file's full path, size, creation and
 // last-write times (100ns FILETIME) are unchanged; heavy checks (mesh parse/containment, PNG decode) are recorded
@@ -120,12 +110,9 @@ void SaveVerificationCache()
     O->SetArrayField(TEXT("passed"), Passed);
     FString Json;
     FJsonSerializer::Serialize(O, TJsonWriterFactory<>::Create(&Json));
-    const FString Temp = C.LoadedFrom + TEXT(".") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".tmp");
-    if (FFileHelper::SaveStringToFile(Json, *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) &&
-        ::MoveFileExW(*Temp, *C.LoadedFrom, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    FString WriteError;
+    if (WriteAtomic(C.LoadedFrom, Json, WriteError))
         C.Dirty = false;
-    else
-        IFileManager::Get().Delete(*Temp, false, true, true);
 }
 // Identity of the file's current content: path, size and NTFS times. ChangeTime is updated by the file system on
 // every content or metadata change (including copies over the file and SetFileTime), so it is not preserved by
@@ -1784,30 +1771,18 @@ bool FLocalGeneration::Start(const FProductSource &P, const FGuid &Candidate, co
         GenerationJobStorage::Finish(JobDirectory, TEXT("failed"));
         return false;
     }
-    const FString Worker = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Tools/local-3d-worker.py"));
+    const FString WorkerScript = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Tools/local-3d-worker.py"));
     const FString GroupName=TEXT("Local\\YohakuGeneration-")+FGuid::NewGuid().ToString(EGuidFormats::Digits);
-    ProcessGroup=::CreateJobObjectW(nullptr,*GroupName);
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
-    Limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    if(!ProcessGroup||!::SetInformationJobObject(ProcessGroup,JobObjectExtendedLimitInformation,&Limits,sizeof(Limits)))
-    {
-        if(ProcessGroup)::CloseHandle(ProcessGroup);ProcessGroup=nullptr;
-        Error=TEXT("生成プロセスの終了管理を準備できません");
-        GenerationJobStorage::Finish(JobDirectory, TEXT("failed"));
-        return false;
-    }
     const FString Args =
-        FString::Printf(TEXT("\"%s\" \"%s\" \"%s\" \"--process-group=%s\""), *Worker, *(JobDirectory / TEXT("job.json")), *Profile(),*GroupName);
-    Handle = FPlatformProcess::CreateProc(*Python, *Args, false, true, true, &ProcessId, 0, *Comfy, nullptr);
-    if (!Handle.IsValid())
+        FString::Printf(TEXT("\"%s\" \"%s\" \"%s\" \"--process-group=%s\""), *WorkerScript, *(JobDirectory / TEXT("job.json")), *Profile(),*GroupName);
+    bool bJobFailed = false;
+    if (!Worker.Launch(*Python, Args, GroupName, *Comfy, &ProcessId, &bJobFailed))
     {
-        CloseProcessGroup();
-        Error = TEXT("ローカル生成を起動できません");
+        Error = bJobFailed ? TEXT("生成プロセスの終了管理を準備できません") : TEXT("ローカル生成を起動できません");
         GenerationJobStorage::Finish(JobDirectory, TEXT("failed"));
         return false;
     }
     Result.Reset();
-    Started = FPlatformTime::Seconds();
     Status = TEXT("写真から形と色・表面の生成を開始しました");
     return true;
 }
@@ -1815,30 +1790,26 @@ void FLocalGeneration::Poll()
 {
     if (!Busy())
         return;
-    TSharedPtr<FJsonObject> O;
     FString WorkerFailure;
-    if (ObjectFile(JobDirectory / TEXT("status.json"), 16384, O))
     {
-        FString S;
-        if (O->TryGetStringField(TEXT("message"), S) && S.Len() <= 1000)
-            Status = S;
-        FString State;
-        if (O->TryGetStringField(TEXT("state"), State) && State == TEXT("failed") && !S.IsEmpty() && S.Len() <= 1000)
-            WorkerFailure = S;
+        FString S, State;
+        if (ReadWorkerStatus(JobDirectory, S, State))
+        {
+            if (S.Len() <= 1000)
+                Status = S;
+            if (State == TEXT("failed") && !S.IsEmpty() && S.Len() <= 1000)
+                WorkerFailure = S;
+        }
     }
-    if (FPlatformTime::Seconds() - Started > 1800)
+    if (FPlatformTime::Seconds() - Worker.Started > 1800)
     {
         Cancel();
         Status = TEXT("ローカル生成の制限時間を超えました。部屋は保持しました");
         return;
     }
-    if (FPlatformProcess::IsProcRunning(Handle))
+    if (Worker.IsRunning())
         return;
-    int32 Code = -1;
-    FPlatformProcess::GetProcReturnCode(Handle, &Code);
-    FPlatformProcess::CloseProc(Handle);
-    Handle.Reset();
-    CloseProcessGroup();
+    const int32 Code = Worker.Reap();
     FAsset A;
     FString E;
     if (Code == 0 && FLocalModels::Publish(JobDirectory, A, E))
@@ -1866,38 +1837,11 @@ void FLocalGeneration::Poll()
                                                             : TEXT("ローカル生成に失敗しました。部屋は保持しました。診断ログを確認してください。");
     }
 }
-void FLocalGeneration::CloseProcessGroup()
-{
-    if(!ProcessGroup)return;
-    // Membership precedes every worker child launch. This also contains children
-    // created during cancellation, unlike a one-time descendant PID snapshot.
-    // Windows removes a terminated CUDA process from Job accounting before its
-    // process handle signals (measured ~67ms). Retain member handles before the
-    // termination request and wait on the actual process objects as well.
-    TArray<FProcHandle> Members;
-    TArray<uint8> IdBuffer;IdBuffer.SetNumZeroed(65536);
-    auto *Ids=reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST *>(IdBuffer.GetData());
-    if(::QueryInformationJobObject(ProcessGroup,JobObjectBasicProcessIdList,Ids,IdBuffer.Num(),nullptr))
-        for(DWORD I=0;I<Ids->NumberOfProcessIdsInList;++I){auto Member=FPlatformProcess::OpenProcess(uint32(Ids->ProcessIdList[I]));if(Member.IsValid())Members.Add(Member);}
-    ::TerminateJobObject(ProcessGroup,0);
-    for(auto &Member:Members){FPlatformProcess::WaitForProc(Member);FPlatformProcess::CloseProc(Member);}
-    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION Accounting{};
-    while(::QueryInformationJobObject(ProcessGroup,JobObjectBasicAccountingInformation,&Accounting,sizeof(Accounting),nullptr)&&Accounting.ActiveProcesses)
-        FPlatformProcess::Sleep(.01f);
-    ::CloseHandle(ProcessGroup);ProcessGroup=nullptr;
-}
 void FLocalGeneration::Cancel()
 {
-    if (Handle.IsValid())
+    if (Worker.Busy())
     {
-        // Stop the sole external membership producer before draining the Job.
-        // A worker interrupted between OpenJobObject and AssignProcess cannot
-        // join after the zero-members check and start another child.
-        FPlatformProcess::TerminateProc(Handle, false);
-        FPlatformProcess::WaitForProc(Handle);
-        CloseProcessGroup();
-        FPlatformProcess::CloseProc(Handle);
-        Handle.Reset();
+        Worker.Stop();
         Status = TEXT("生成を中止しました。部屋は変更していません。");
         GenerationJobStorage::Finish(JobDirectory, TEXT("cancelled"));
     }

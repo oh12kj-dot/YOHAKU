@@ -21,13 +21,14 @@ SINGLE_WARNING='1方向の正面写真から生成。背面・側面の形状と
 STUDIO_BACKGROUND_DEVIATION=12.0
 
 def srgb_to_lab(rgb):
-    """sRGB (0..1, N x 3) to CIELAB, D65 white."""
+    """sRGB (0..1, any leading shape x 3) to CIELAB, D65 white. The one canonical implementation:
+    other tools import this instead of copying it (the copies drifted on the 0..255 input scale)."""
     import numpy as np
+    rgb=np.asarray(rgb,np.float64)
     c=np.where(rgb<=.04045,rgb/12.92,((rgb+.055)/1.055)**2.4)
     xyz=c@np.array([[.4124564,.2126729,.0193339],[.3575761,.7151522,.1191920],[.1804375,.0721750,.9503041]])
-    xyz/=np.array([.95047,1.,1.08883])
-    f=np.where(xyz>(6/29)**3,np.cbrt(xyz),xyz/(3*(6/29)**2)+4/29)
-    return np.column_stack([116*f[:,1]-16,500*(f[:,0]-f[:,1]),200*(f[:,1]-f[:,2])])
+    t=xyz/np.array([.95047,1.,1.08883]);f=np.where(t>216/24389,np.cbrt(t),(24389/27*t+16)/116)
+    return np.stack([116*f[...,1]-16,500*(f[...,0]-f[...,1]),200*(f[...,1]-f[...,2])],-1)
 
 def silhouette_measures(mask,rgb):
     """Deterministic foreground cues: framing aspect, left/right mirror overlap and background plainness."""

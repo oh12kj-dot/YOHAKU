@@ -115,11 +115,11 @@ TSharedRef<STextBlock> Text(const FString &Label, int32 Size = 12)
         .ColorAndOpacity(Size <= 10 ? Muted : Ink)
         .AutoWrapText(Size <= 11);
 }
-TSharedRef<SButton> Button(const FString &Label, TFunction<void()> Action, const FString &Hint = FString())
+// Style is explicit at the call site (danger/primary); it must never be inferred from the label text.
+TSharedRef<SButton> Button(const FString &Label, TFunction<void()> Action, const FString &Hint = FString(),
+                           const FButtonStyle *StyleArg = nullptr)
 {
-    const FButtonStyle *Style = Label == TEXT("保存")        ? &PrimaryButtonStyle()
-                                : Label.EndsWith(TEXT("削除")) ? &DangerButtonStyle()
-                                                               : &EditorButtonStyle();
+    const FButtonStyle *Style = StyleArg ? StyleArg : &EditorButtonStyle();
     return SNew(SButton)
         .ButtonStyle(Style)
         .IsFocusable(false)
@@ -1805,7 +1805,7 @@ void SRoomEditor::Construct(const FArguments &Args)
                 Row->AddSlot().AutoWidth().Padding(4, 0, 0, 0)[Button(TEXT("削除"), [C, Id]() {
                     FSlateApplication::Get().DismissAllMenus();
                     if (C.IsValid()) C->DeleteLayout(Id);
-                }, TEXT("このレイアウトをごみ箱へ移動します"))];
+                }, TEXT("このレイアウトをごみ箱へ移動します"), &DangerButtonStyle())];
             M->AddSlot().AutoHeight().Padding(2)[Row];
         }
         M->AddSlot().AutoHeight().Padding(2, 10, 2, 2)[Button(TEXT("保存した状態に戻す"), [C]() {
@@ -2549,7 +2549,7 @@ TSharedRef<SWidget> SRoomEditor::BuildRoomInspector()
     Box->AddSlot().AutoHeight().Padding(0, 16)[Button(TEXT("この部屋を削除"), [C]() {
         if (C.IsValid())
             C->RemoveRoom();
-    })];
+    }, FString(), &DangerButtonStyle())];
     return Box;
 }
 TSharedRef<SWidget> SRoomEditor::BuildFurnitureInspector()
@@ -2865,7 +2865,7 @@ TSharedRef<SWidget> SRoomEditor::BuildOpeningInspector()
     Box->AddSlot().AutoHeight().Padding(0, 18)[Button(TEXT("削除"), [C]() {
         if (C.IsValid())
             C->RemoveOpening();
-    })];
+    }, FString(), &DangerButtonStyle())];
     return Box;
 }
 TSharedRef<SWidget> SRoomEditor::BuildColumnInspector()
@@ -2919,7 +2919,7 @@ TSharedRef<SWidget> SRoomEditor::BuildColumnInspector()
     Box->AddSlot().AutoHeight().Padding(0, 14)[Button(TEXT("削除"), [C]() {
         if (C.IsValid())
             C->DeleteSelected();
-    })];
+    }, FString(), &DangerButtonStyle())];
     return Box;
 }
 TSharedRef<SWidget> SRoomEditor::BuildLightInspector()
@@ -3018,7 +3018,7 @@ TSharedRef<SWidget> SRoomEditor::BuildLightInspector()
     Box->AddSlot().AutoHeight().Padding(0, 14)[Button(TEXT("削除"), [C]() {
         if (C.IsValid())
             C->DeleteSelected();
-    })];
+    }, FString(), &DangerButtonStyle())];
     return Box;
 }
 TSharedRef<SWidget> SRoomEditor::BuildWarnings()

@@ -3,6 +3,7 @@
 #include "SceneDocument.h"
 #include "ProductSource.h"
 #include "HAL/PlatformProcess.h"
+#include "WorkerProcess.h"
 namespace Yohaku
 {
 struct FGeneratedMesh
@@ -48,17 +49,14 @@ class FLocalGeneration
                const FString &SurfaceModel = {}, const FString &SurfaceHash = {}, bool bFreshShape = false);
     void Poll();
     void Cancel();
-    bool Busy() const { return Handle.IsValid(); }
+    bool Busy() const { return Worker.Busy(); }
     const FString &JobDirectoryForDiagnostics() const { return JobDirectory; }
     FString Status;
     TOptional<FAsset> Result;
 
   private:
-    FProcHandle Handle;
-    void *ProcessGroup = nullptr;
-    void CloseProcessGroup();
+    FYohakuWorkerProcess Worker;
     FString JobDirectory;
     uint32 ProcessId = 0;
-    double Started = 0;
 };
 } // namespace Yohaku

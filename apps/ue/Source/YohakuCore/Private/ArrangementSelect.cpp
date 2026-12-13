@@ -1,4 +1,5 @@
 #include "Arrangement.h"
+#include "DeterministicRng.h"
 #include "ArrangementTaste.h"
 #include "FurnitureSupport.h"
 #include "HAL/PlatformTime.h"
@@ -574,13 +575,6 @@ bool InAnyUse(EC C)
 }
 int32 DiningChairs(double TableWidthMm) { return FMath::Clamp(2 * FMath::FloorToInt(TableWidthMm / 600.0), 2, 6); }
 
-struct FRng
-{
-    uint64 S;
-    explicit FRng(uint64 Seed) : S(Seed * 0x9E3779B97F4A7C15ull + 0x7777ull) { for (int32 I = 0; I < 4; ++I) Next(); }
-    uint64 Next() { S ^= S >> 12; S ^= S << 25; S ^= S >> 27; return S * 0x2545F4914F6CDD1Dull; }
-    int32 I(int32 N) { return N <= 1 ? 0 : int32((Next() >> 11) % uint64(N)); }
-};
 
 // One piece the sets are made of: a piece of the room (a group of the planner: the base and what stands on it) or a library model to be added.
 struct FUnit
@@ -1252,7 +1246,7 @@ FArrangeResult FSelector::Run()
         Seen.Add(Key);
         Combos.Add(C);
     };
-    FRng Rng(Opt.Arrange.Seed);
+    FRng Rng(Opt.Arrange.Seed, 0x7777ull, true); // selector stream, preserved bit-exactly (see DeterministicRng.h)
     TArray<int32> Pick;
     Pick.Init(0, Slots.Num());
     if (Total <= MaxCombos)

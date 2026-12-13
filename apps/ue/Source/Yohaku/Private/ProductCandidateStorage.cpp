@@ -1,4 +1,5 @@
 #include "ProductCandidateStorage.h"
+#include "FileJson.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
 #include "Misc/Paths.h"
@@ -79,18 +80,8 @@ bool FProductCandidateStorage::Read(TArray<FProductCandidate> &Out, FString &Err
         Out.Reset();
         return true;
     }
-    const int64 Size = Files.FileSize(*FilePath);
-    TArray<uint8> Bytes;
-    if (Size < 1 || Size > Limit || !FFileHelper::LoadFileToArray(Bytes, *FilePath) || Bytes.Num() > Limit ||
-        Bytes.Contains(0))
-        return Fail();
-    const FUTF8ToTCHAR Decoded(reinterpret_cast<const ANSICHAR *>(Bytes.GetData()), Bytes.Num());
-    const FString Json(Decoded.Length(), Decoded.Get());
-    const FTCHARToUTF8 Encoded(*Json);
-    if (Encoded.Length() != Bytes.Num() || FMemory::Memcmp(Encoded.Get(), Bytes.GetData(), Bytes.Num()))
-        return Fail();
     TSharedPtr<FJsonObject> O;
-    if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), O) || !O || O->Values.Num() != 3)
+    if (!ReadJsonObjectFile(*FilePath, Limit, O) || O->Values.Num() != 3)
         return Fail();
     FString Format;
     double Version;
