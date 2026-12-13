@@ -300,6 +300,15 @@ bool ARoomController::EscapeArrangement()
     return true;
 }
 
+void ARoomController::RecomputeArrangement()
+{
+    // 2026-12-13 review, item 3: "もう一度計算" searches again from another starting point, so it can give other plans for the same layout.
+    // RunArrangement itself keeps the seed (the smoke and the screenshots rely on the same layout giving the same plans).
+    if (ArrangeStage == EArrangeStage::Closed || ArrangeStage == EArrangeStage::Working || ArrangeJob) return RunArrangement();
+    ++ArrangeSeed;
+    RunArrangement();
+}
+
 void ARoomController::RunArrangement()
 {
     if (ArrangeStage == EArrangeStage::Closed || ArrangeStage == EArrangeStage::Working) return;
@@ -361,6 +370,7 @@ void ARoomController::RunArrangement()
         Options.Seed = Seed;
         Options.bLights = bLights;
         Options.bRemoveDuplicates = !bSelect; // ADR-044 section 16.3: "今ある家具" may take out a piece whose role another piece has
+        Options.bRelaxSmallRooms = !bSelect;  // 2026-12-13 (decision of the user): a small room may get plans with some conditions relaxed, each one shown
         Options.Choices = Choices;
         if (bSelect)
         {
@@ -403,6 +413,7 @@ void ARoomController::TickArrangement()
     {
         ArrangeStage = EArrangeStage::Failed;
         ArrangeMessage = !ArrangeResult->Message.IsEmpty() ? ArrangeResult->Message : FString(TEXT("案を作れませんでした"));
+        for (const FString &Hint : ArrangeResult->Hints) ArrangeMessage += TEXT("\n") + Hint; // 2026-12-13 review, item 1: what kept the room from getting a plan
         return;
     }
     ArrangeStage = EArrangeStage::Plans;

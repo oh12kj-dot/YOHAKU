@@ -122,6 +122,9 @@ void DumpResult(const Yohaku::FScene &Scene, const FRoom &Room, const FFurniture
             TArray<TSharedPtr<FJsonValue>> Rm;
             for (const FRemovedItem &X : R.Plans[PlanIndex].Removed) Rm.Add(MakeShared<FJsonValueString>(X.Name + TEXT(" : ") + X.Reason));
             St->SetArrayField(TEXT("removed"), Rm);
+            TArray<TSharedPtr<FJsonValue>> Rx; // 2026-12-13: the conditions a small-room plan relaxed (empty: the ADR's)
+            for (const FString &X : R.Plans[PlanIndex].Relaxed) Rx.Add(MakeShared<FJsonValueString>(X));
+            St->SetArrayField(TEXT("relaxed"), Rx);
             States.Add(MakeShared<FJsonValueObject>(St));
         }
     }
@@ -220,6 +223,9 @@ bool FYohakuArrangeRealLayout::RunTest(const FString &)
     FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeRoom="), OnlyRoom);
     // ADR-044 section 16.3: as in the application, "今ある家具" may take out a piece whose role another has (-YohakuArrangeNoRemove: not)
     Options.bRemoveDuplicates = !FParse::Param(FCommandLine::Get(), TEXT("YohakuArrangeNoRemove"));
+    // 2026-12-13: -YohakuArrangeRelaxSmall turns on the small-room fallback the application uses in this mode (off here so the dumps keep the ADR's conditions,
+    // which tools/check_arrangement.py checks; a relaxed plan says so in its "relaxed" lines of the report)
+    Options.bRelaxSmallRooms = FParse::Param(FCommandLine::Get(), TEXT("YohakuArrangeRelaxSmall"));
     // EXPERIMENTS: -YohakuArrangeRelax=<walk|storage|tvboard|seat|appliance|chairback|bedside|deskfront|chairwall|chairtable|tip|view|tuck|extrareach|all> scales one condition
     // (distances halved, the others switched off); -YohakuArrangeSweep=<n> runs seeds Seed..Seed+n-1 and only prints one line per seed
     FString RelaxName;

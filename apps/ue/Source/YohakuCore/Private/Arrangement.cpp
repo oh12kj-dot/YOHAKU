@@ -350,7 +350,21 @@ class FPlanner
     void Place(const FGroup &G, const FPose &P, int32 GroupIndex, TArray<FW> &Out) const;
     void World(const TArray<FPose> &Poses, TArray<FW> &Out) const;
     double RoomViolation(const FBoxO &B) const;
-    struct FViolationParts { double Room = 0, Fixed = 0, Pair = 0, Storage = 0, Seat = 0, Use = 0, Tip = 0, Reach = 0, View = 0; FString Worst; };
+    // 2026-12-13 review, item 1: every broken condition as one row (which condition, which piece, what is in the way, how much, how much space it needs),
+    // so the screen can say it in Japanese. Worst keeps the English summary for the logs.
+    enum class ECond : uint8 { Room, Fixed, Pair, Storage, TvBoardFront, Seat, Appliance, BedSide, DeskFront, ChairBack, ChairFacing, ArmchairWall, Tip, Reach, View };
+    struct FViolationItem
+    {
+        ECond Cond = ECond::Pair;
+        FString Name, Other;
+        double Amount = 0, NeedMm = 0;
+    };
+    struct FViolationParts { double Room = 0, Fixed = 0, Pair = 0, Storage = 0, Seat = 0, Use = 0, Tip = 0, Reach = 0, View = 0; FString Worst; TArray<FViolationItem> Items; };
+    static FString ConditionName(ECond C);
+    // The broken conditions as Japanese sentences, the largest first (the same condition of the same piece once), at most Max of them.
+    static TArray<FString> ProblemSentences(const FViolationParts &P, int32 Max);
+    // The conditions that keep the room from getting a plan (from the least-violating arrangement seen), as hints for the screen.
+    static TArray<FString> HintSentences(const FViolationParts &P);
     // ADR-044 section 15.2: conditions 5, 6 and 8 (space to use, chairs with somewhere to go, tipping furniture)
     double SpaceViolation(const TArray<FW> &W, FViolationParts &P, bool bNotes) const;
     int32 ChairTarget(const TArray<FW> &W, int32 Chair) const;
@@ -877,12 +891,12 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
         {
             const double Rv = RoomViolation(A.Box); // condition 1: walls
             V += Rv, P.Room += Rv;
-            if (Rv > 0 && Parts) P.Worst += A.M->Name + TEXT(" out of room; ");
+            if (Rv > 0 && Parts) P.Worst += A.M->Name + TEXT(" out of room; "), P.Items.Add({ECond::Room, A.M->Name, FString(), Rv, 0});
             for (const FBoxO &F : HardFixed)
             {
                 const double Pn = Penetration(A.Box, F, GapMm); // conditions 1 and 2: columns, free walls, door swings
                 V += Pn, P.Fixed += Pn;
-                if (Pn > 0 && Parts) P.Worst += A.M->Name + FString::Printf(TEXT(" in column/door swing (%.0f); "), Pn);
+                if (Pn > 0 && Parts) P.Worst += A.M->Name + FString::Printf(TEXT(" in column/door swing (%.0f); "), Pn), P.Items.Add({ECond::Fixed, A.M->Name, FString(), Pn, 0});
             }
         }
         for (int32 J = I + 1; J < N; ++J)
@@ -892,7 +906,7 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
             double Pn = Penetration(A.Box, B.Box, GapMm); // condition 1: furniture against furniture
             Pn = FMath::Max(0.0, Pn - TuckAllowanceMm(A, B)); // ADR-044 section 15: a chair may tuck under a dining table or desk only facing it, backrest side clear
             V += Pn, P.Pair += Pn;
-            if (Pn > 0 && Parts) P.Worst += A.M->Name + TEXT(" overlaps ") + B.M->Name + FString::Printf(TEXT(" (%.0f); "), Pn);
+            if (Pn > 0 && Parts) P.Worst += A.M->Name + TEXT(" overlaps ") + B.M->Name + FString::Printf(TEXT(" (%.0f); "), Pn), P.Items.Add({ECond::Pair, A.M->Name, B.M->Name, Pn, 0});
         }
         if (A.bBase && IsStorage(A.Cat))
         {
@@ -908,7 +922,9 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
                 if (W[J].Group == A.Group || (!A.bMovable && !W[J].bMovable)) continue;
                 const double Pn = Penetration(Region, W[J].Box, -FrontTolMm); // a fraction of a millimetre of tolerance on the front distance
                 V += Pn, P.Storage += Pn;
-                if (Pn > 0 && Parts) P.Worst += A.M->Name + TEXT(" front blocked by ") + W[J].M->Name + FString::Printf(TEXT(" (%.0f); "), Pn);
+                if (Pn > 0 && Parts)
+                    P.Worst += A.M->Name + TEXT(" front blocked by ") + W[J].M->Name + FString::Printf(TEXT(" (%.0f); "), Pn),
+                        P.Items.Add({A.Cat == EFurnitureCategory::TvBoard ? ECond::TvBoardFront : ECond::Storage, A.M->Name, W[J].M->Name, Pn, Front});
             }
         }
         if (A.bBase && (A.Cat == EFurnitureCategory::Sofa || A.Cat == EFurnitureCategory::Armchair || A.Cat == EFurnitureCategory::Appliance))
@@ -926,7 +942,9 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
                 if (A.Cat != EFurnitureCategory::Appliance && W[J].bBase && W[J].Cat == EFurnitureCategory::DiningTable && W[J].Box.Z1 < TuckMin()) continue; // a table under 550mm is a low table (section 16)
                 const double Pn = Penetration(Region, W[J].Box, -FrontTolMm);
                 V += Pn, P.Seat += Pn;
-                if (Pn > 0 && Parts) P.Worst += A.M->Name + TEXT(" front occupied by ") + W[J].M->Name + FString::Printf(TEXT(" (%.0f); "), Pn);
+                if (Pn > 0 && Parts)
+                    P.Worst += A.M->Name + TEXT(" front occupied by ") + W[J].M->Name + FString::Printf(TEXT(" (%.0f); "), Pn),
+                        P.Items.Add({A.Cat == EFurnitureCategory::Appliance ? ECond::Appliance : ECond::Seat, A.M->Name, W[J].M->Name, Pn, Front});
             }
         }
     }
@@ -939,6 +957,7 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
         if (Unreachable) *Unreachable = Un;
         if (Pairs) *Pairs = Pr;
         V += 300.0 * Un, P.Reach += 300.0 * Un;
+        if (Un > 0 && Parts) P.Items.Add({ECond::Reach, FString(), FString(), 300.0 * Un, WalkWidthMm * GRelax.Walk});
     }
     return V;
 }
@@ -962,6 +981,95 @@ int32 FPlanner::ChairTarget(const TArray<FW> &W, int32 Chair) const
 }
 // ADR-044 section 16.2 condition 12: the quadrilateral joining the two ends of the front edge of a sofa (an armchair when the room has no sofa) and the two
 // ends of the screen of the TV it faces holds nothing but a coffee table, a rug, a low table (under 550mm) and pieces up to 400mm high.
+FString FPlanner::ConditionName(ECond C)
+{
+    switch (C)
+    {
+    case ECond::Room: return TEXT("壁の内側に収まる");
+    case ECond::Fixed: return TEXT("柱やドアの開く範囲と重ならない");
+    case ECond::Pair: return TEXT("家具同士が重ならない");
+    case ECond::Storage: return TEXT("収納の前の空き");
+    case ECond::TvBoardFront: return TEXT("テレビ台の前の空き");
+    case ECond::Seat: return TEXT("ソファ・椅子の前の空き");
+    case ECond::Appliance: return TEXT("家電の前の空き");
+    case ECond::BedSide: return TEXT("ベッドの横の空き");
+    case ECond::DeskFront: return TEXT("机の前の空き");
+    case ECond::ChairBack: return TEXT("椅子を引く空き");
+    case ECond::ChairFacing: return TEXT("椅子の向き（テーブルに向かう・壁を向かない）");
+    case ECond::ArmchairWall: return TEXT("椅子と壁の間");
+    case ECond::Tip: return TEXT("背の高い家具が倒れる範囲");
+    case ECond::Reach: return TEXT("入口から歩いて行ける通り道");
+    case ECond::View: return TEXT("テレビを見る範囲");
+    }
+    return FString();
+}
+
+TArray<FString> FPlanner::ProblemSentences(const FViolationParts &P, int32 Max)
+{
+    // the same condition of the same pieces once, with the amounts added up; the largest first
+    TArray<FViolationItem> Rows;
+    for (const FViolationItem &It : P.Items)
+    {
+        FViolationItem *Same = Rows.FindByPredicate([&](const FViolationItem &R) { return R.Cond == It.Cond && R.Name == It.Name && R.Other == It.Other; });
+        if (Same) Same->Amount += It.Amount;
+        else Rows.Add(It);
+    }
+    Rows.StableSort([](const FViolationItem &A, const FViolationItem &B) { return A.Amount > B.Amount; });
+    TArray<FString> Out;
+    for (const FViolationItem &R : Rows)
+    {
+        if (Out.Num() >= Max) break;
+        const FString Need = FString::Printf(TEXT("%.0fmm"), R.NeedMm);
+        FString Line;
+        switch (R.Cond)
+        {
+        case ECond::Room: Line = R.Name + TEXT("が壁からはみ出しています"); break;
+        case ECond::Fixed: Line = R.Name + TEXT("が柱やドアの開く範囲に重なっています"); break;
+        case ECond::Pair: Line = R.Name + TEXT("と") + R.Other + TEXT("が重なっています"); break;
+        case ECond::Storage:
+        case ECond::TvBoardFront:
+        case ECond::Seat:
+        case ECond::Appliance: Line = R.Name + TEXT("の前の空き（") + Need + TEXT("）に") + R.Other + TEXT("があります"); break;
+        case ECond::BedSide: Line = R.Name + TEXT("の横に") + Need + TEXT("の空きがありません"); break;
+        case ECond::DeskFront: Line = R.Name + TEXT("の前に") + Need + TEXT("の空きがありません"); break;
+        case ECond::ChairBack: Line = R.Name + TEXT("の後ろに椅子を引く空き（") + Need + TEXT("）がありません"); break;
+        case ECond::ChairFacing: Line = R.Name + TEXT("が向かうテーブルがないか、前の壁まで") + Need + TEXT("ありません"); break;
+        case ECond::ArmchairWall: Line = R.Name + TEXT("の前の壁まで") + Need + TEXT("ありません"); break;
+        case ECond::Tip: Line = R.Name + TEXT("が倒れたとき、ベッド・ソファ・ドアにかかります"); break;
+        case ECond::Reach: Line = TEXT("入口から歩いて行けない家具があります（通り道の幅") + Need + TEXT("）"); break;
+        case ECond::View: Line = R.Other + TEXT("が、") + R.Name + TEXT("からテレビを見る範囲に入っています"); break;
+        }
+        Out.Add(Line);
+    }
+    return Out;
+}
+
+TArray<FString> FPlanner::HintSentences(const FViolationParts &P)
+{
+    // the two conditions that are broken the most in the closest arrangement found, with the pieces they concern
+    struct FSum { ECond Cond; double Amount = 0; TArray<FString> Names; };
+    TArray<FSum> Sums;
+    for (const FViolationItem &It : P.Items)
+    {
+        FSum *S = Sums.FindByPredicate([&](const FSum &X) { return X.Cond == It.Cond; });
+        if (!S) S = &Sums.Add_GetRef({It.Cond});
+        S->Amount += It.Amount;
+        if (!It.Name.IsEmpty()) S->Names.AddUnique(It.Name);
+        if (!It.Other.IsEmpty()) S->Names.AddUnique(It.Other);
+    }
+    Sums.StableSort([](const FSum &A, const FSum &B) { return A.Amount > B.Amount; });
+    TArray<FString> Out;
+    for (int32 I = 0; I < Sums.Num() && I < 2; ++I)
+    {
+        TArray<FString> Names = Sums[I].Names;
+        if (Names.Num() > 3) Names.SetNum(3);
+        Out.Add(TEXT("足りない条件: ") + ConditionName(Sums[I].Cond) + (Names.IsEmpty() ? FString() : TEXT("（") + FString::Join(Names, TEXT("・")) + TEXT("）")));
+    }
+    if (!Out.IsEmpty())
+        Out.Add(TEXT("関係する家具のロックを外す、「使わない」にする、または「もう一度計算」で別の探し方を試すと、案が出ることがあります"));
+    return Out;
+}
+
 double FPlanner::ViewViolation(const TArray<FW> &W, FViolationParts &P, bool bNotes) const
 {
     if (GRelax.bNoView) return 0;
@@ -996,7 +1104,7 @@ double FPlanner::ViewViolation(const TArray<FW> &W, FViolationParts &P, bool bNo
             if (!S.bMovable && !B.bMovable && !T.bMovable) continue;
             const double Pn = FMath::Max(0.0, PenetrationPoly(Q, B.Box) - 1.0);
             V += Pn, P.View += Pn;
-            if (Pn > 0 && bNotes) P.Worst += B.M->Name + TEXT(" stands in the viewing range of ") + S.M->Name + FString::Printf(TEXT(" (%.0f); "), Pn);
+            if (Pn > 0 && bNotes) P.Worst += B.M->Name + TEXT(" stands in the viewing range of ") + S.M->Name + FString::Printf(TEXT(" (%.0f); "), Pn), P.Items.Add({ECond::View, S.M->Name, B.M->Name, Pn, 0});
         }
     }
     return V;
@@ -1019,8 +1127,8 @@ double FPlanner::SpaceViolation(const TArray<FW> &W, FViolationParts &P, bool bN
         if (bRoom) Cst += RoomViolation(R);
     };
     auto Cost = [](const FW &A, double Mov, double Cst) { return A.bMovable ? Mov + Cst : Mov; };
-    auto Note = [&](const FW &A, const TCHAR *What, double Amount) {
-        if (bNotes && Amount > 0) P.Worst += A.M->Name + What + FString::Printf(TEXT(" (%.0f); "), Amount);
+    auto Note = [&](const FW &A, const TCHAR *What, double Amount, ECond Cond, double NeedMm) {
+        if (bNotes && Amount > 0) P.Worst += A.M->Name + What + FString::Printf(TEXT(" (%.0f); "), Amount), P.Items.Add({Cond, A.M->Name, FString(), Amount, NeedMm});
     };
     for (int32 I = 0; I < N; ++I)
     {
@@ -1042,14 +1150,14 @@ double FPlanner::SpaceViolation(const TArray<FW> &W, FViolationParts &P, bool bN
                 const double C = A.bMovable ? Mov + Cst : (Cst > 0 ? TNumericLimits<double>::Max() : Mov);
                 Best = FMath::Min(Best, C);
             }
-            if (Best < TNumericLimits<double>::Max()) V += Best, P.Use += Best, Note(A, TEXT(" has no free side"), Best);
+            if (Best < TNumericLimits<double>::Max()) V += Best, P.Use += Best, Note(A, TEXT(" has no free side"), Best, ECond::BedSide, BedSideMm * GRelax.BedSide);
         }
         else if (A.Cat == EFurnitureCategory::Desk)
         {
             // (5) 750mm in front of a desk; its chairs may stand there
             Scan(FrontBoxOf(A, DeskFrontMm * GRelax.DeskFront, A.M->SX), A, true, true, Mov, Cst);
             const double C = Cost(A, Mov, Cst);
-            V += C, P.Use += C, Note(A, TEXT(" desk front blocked"), C);
+            V += C, P.Use += C, Note(A, TEXT(" desk front blocked"), C, ECond::DeskFront, DeskFrontMm * GRelax.DeskFront);
         }
         else if (A.Cat == EFurnitureCategory::Chair)
         {
@@ -1059,7 +1167,7 @@ double FPlanner::SpaceViolation(const TArray<FW> &W, FViolationParts &P, bool bN
                 // (5) 300mm free behind a dining chair
                 Scan(BackBoxOf(A, DiningChairBackMm * GRelax.ChairBack, A.M->SX), A, false, true, Mov, Cst);
                 const double C = Cost(A, Mov, Cst);
-                V += C, P.Use += C, Note(A, TEXT(" no room to pull back"), C);
+                V += C, P.Use += C, Note(A, TEXT(" no room to pull back"), C, ECond::ChairBack, DiningChairBackMm * GRelax.ChairBack);
             }
             if (A.bMovable)
             {
@@ -1067,13 +1175,13 @@ double FPlanner::SpaceViolation(const TArray<FW> &W, FViolationParts &P, bool bN
                 double C = 0;
                 if (Tg == INDEX_NONE && bRoomHasTable && !GRelax.bNoChairNeedsTable) C += 300;
                 C += RoomViolation(FrontBoxOf(A, ChairWallMm * GRelax.ChairWall, A.M->SX));
-                V += C, P.Use += C, Note(A, TEXT(" chair has no table to face / faces a wall"), C);
+                V += C, P.Use += C, Note(A, TEXT(" chair has no table to face / faces a wall"), C, ECond::ChairFacing, ChairWallMm * GRelax.ChairWall);
             }
         }
         else if (A.Cat == EFurnitureCategory::Armchair && A.bMovable)
         {
             const double C = RoomViolation(FrontBoxOf(A, ChairWallMm * GRelax.ChairWall, A.M->SX)); // (6) not facing a wall
-            V += C, P.Use += C, Note(A, TEXT(" armchair faces a wall"), C);
+            V += C, P.Use += C, Note(A, TEXT(" armchair faces a wall"), C, ECond::ArmchairWall, ChairWallMm * GRelax.ChairWall);
         }
         if (!GRelax.bNoTip && A.M->H >= TallMm && A.M->Base <= 0)
         {
@@ -1089,7 +1197,7 @@ double FPlanner::SpaceViolation(const TArray<FW> &W, FViolationParts &P, bool bN
             }
             if (A.bMovable)
                 for (const FBoxO &Dz : DoorZones) C += Penetration(Zone, Dz, 0.0);
-            V += C, P.Tip += C, Note(A, TEXT(" tips onto a bed/sofa/door"), C);
+            V += C, P.Tip += C, Note(A, TEXT(" tips onto a bed/sofa/door"), C, ECond::Tip, 0);
         }
     }
     return V;
@@ -2939,7 +3047,11 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
         FViolationParts Parts;
         Result.bCurrentValid = Violation(Scratch, true, nullptr, nullptr, &Parts) <= 0;
         if (!Result.bCurrentValid)
-            Result.Notes.Add(FString::Printf(TEXT("今の配置が守れていない条件: 壁%.0f 固定物%.0f 家具同士%.0f 収納の前%.0f 座る家具・家電の前%.0f 使う場所・椅子%.0f 転倒%.0f 通り道%.0f テレビを見る範囲%.0f / %s"), Parts.Room, Parts.Fixed, Parts.Pair, Parts.Storage, Parts.Seat, Parts.Use, Parts.Tip, Parts.Reach, Parts.View, *Parts.Worst));
+        {
+            Result.Notes.Add(FString::Printf(TEXT("今の配置が守れていない条件: 壁%.0f 固定物%.0f 家具同士%.0f 収納の前%.0f 座る家具・家電の前%.0f 使う場所・椅子%.0f 転倒%.0f 通り道%.0f テレビを見る範囲%.0f"), Parts.Room, Parts.Fixed, Parts.Pair, Parts.Storage, Parts.Seat, Parts.Use, Parts.Tip, Parts.Reach, Parts.View));
+            Result.CurrentProblems = ProblemSentences(Parts, 5);
+            Result.Diagnostics = TEXT("current: ") + Parts.Worst + TEXT(" | ");
+        }
         Breakdown(Init, Result.Current);
         MakePoses(Init, Result.Current);
         ApplyLights(Init, false, Result.Current);
@@ -3102,8 +3214,9 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
         FViolationParts Parts;
         Violation(Scratch, true, nullptr, nullptr, &Parts);
         Least += FString::Printf(TEXT(" | least violation %.2f: walls %.2f fixed %.2f pairs %.2f storage %.2f seat %.2f use %.2f reach %.2f view %.2f / %s"), LeastViolation, Parts.Room, Parts.Fixed, Parts.Pair, Parts.Storage, Parts.Seat, Parts.Use, Parts.Reach, Parts.View, *Parts.Worst);
+        Result.Hints = HintSentences(Parts);
     }
-    Result.Diagnostics = Least + FString::Printf(TEXT("valid snapshots %d, refused by the existing checks %d (%s), %.2f s"), PoolSeen, Refused, *FirstWhy, FPlatformTime::Seconds() - Started);
+    Result.Diagnostics += Least + FString::Printf(TEXT("valid snapshots %d, refused by the existing checks %d (%s), %.2f s"), PoolSeen, Refused, *FirstWhy, FPlatformTime::Seconds() - Started);
     return Result;
 }
 } // namespace
@@ -3136,8 +3249,11 @@ const TCHAR *DuplicateRoleName(EFurnitureCategory Cat)
 }
 } // namespace
 
-FArrangeResult ArrangeRoom(const FScene &Scene, const FGuid &RoomId, const FFurnitureProfiles *Profiles, const FArrangementSettings &Settings,
-                           const FArrangeOptions &Options)
+namespace
+{
+// One search with one set of conditions (Options.Relax): the room as it is, then (16.3) the variants without a duplicate piece.
+FArrangeResult ArrangeRoomOnce(const FScene &Scene, const FGuid &RoomId, const FFurnitureProfiles *Profiles, const FArrangementSettings &Settings,
+                               const FArrangeOptions &Options)
 {
     FRelaxScope Relaxed(Options.Relax);
     FArrangeResult Result;
@@ -3177,7 +3293,8 @@ FArrangeResult ArrangeRoom(const FScene &Scene, const FGuid &RoomId, const FFurn
 
     // 1. the room as it is (plans that take nothing out are preferred); 2. one variant per removable piece, with what is left of the time
     const double Started = FPlatformTime::Seconds();
-    constexpr double TotalSeconds = 4.2, FirstSeconds = 2.4;
+    // 4.2 s and 2.4 s with the product value of PersistSeconds (3.5 s); shorter when the small-room fallback gives each step less time
+    const double TotalSeconds = FMath::Min(4.2, Options.PersistSeconds + 0.7), FirstSeconds = FMath::Min(2.4, Options.PersistSeconds);
     FArrangeOptions First = Options;
     First.PersistSeconds = FMath::Min(Options.PersistSeconds, FirstSeconds);
     First.StopAtSeconds = Started + FirstSeconds;
@@ -3223,6 +3340,101 @@ FArrangeResult ArrangeRoom(const FScene &Scene, const FGuid &RoomId, const FFurn
     if (Result.Plans.Num() < MaxPlans) Result.Message = TEXT("互いに違う案が3つ見つかりませんでした");
     else Result.Message.Reset();
     Result.Diagnostics += Variants;
+    return Result;
+}
+bool KeepsAll(const FArrangePlan &P) { return P.Removed.IsEmpty() && P.RemovedItemIds.IsEmpty(); }
+} // namespace
+
+double RoomFloorAreaM2(const FRoom &Room)
+{
+    double A = 0;
+    const int32 N = Room.Polygon.Num();
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector2D &P = Room.Polygon[I], &Q = Room.Polygon[(I + 1) % N];
+        A += P.X * Q.Y - Q.X * P.Y;
+    }
+    return FMath::Abs(A) / 2 / 1e6; // mm2 -> m2
+}
+
+FArrangeRelax ArrangeRelaxTier(int32 Tier)
+{
+    FArrangeRelax R;
+    if (Tier <= 0) return R;
+    if (Tier == 1)
+    {
+        R.Storage = 450.0 / StorageFrontMm, R.TvBoard = 200.0 / TvBoardFrontMm, R.ChairBack = 200.0 / DiningChairBackMm, R.ChairWall = 200.0 / ChairWallMm;
+        return R;
+    }
+    R.Storage = 300.0 / StorageFrontMm, R.TvBoard = 150.0 / TvBoardFrontMm, R.ChairBack = 150.0 / DiningChairBackMm, R.ChairWall = 150.0 / ChairWallMm;
+    R.bNoView = true;
+    return R;
+}
+
+TArray<FString> ArrangeRelaxLabels(const FArrangeRelax &R)
+{
+    TArray<FString> Out;
+    auto Distance = [&](const TCHAR *Name, double Base, double Scale) {
+        if (Scale != 1) Out.Add(FString::Printf(TEXT("%s %.0f→%.0fmm"), Name, Base, Base * Scale));
+    };
+    Distance(TEXT("通り道の幅"), WalkWidthMm, R.Walk);
+    Distance(TEXT("収納の前の空き"), StorageFrontMm, R.Storage);
+    Distance(TEXT("テレビ台の前の空き"), TvBoardFrontMm, R.TvBoard);
+    Distance(TEXT("ソファ・椅子の前の空き"), SeatFrontMm, R.Seat);
+    Distance(TEXT("家電の前の空き"), ApplianceFrontMm, R.Appliance);
+    Distance(TEXT("椅子を引く空き"), DiningChairBackMm, R.ChairBack);
+    Distance(TEXT("ベッドの横の空き"), BedSideMm, R.BedSide);
+    Distance(TEXT("机の前の空き"), DeskFrontMm, R.DeskFront);
+    Distance(TEXT("椅子と壁の間"), ChairWallMm, R.ChairWall);
+    if (R.bNoView) Out.Add(TEXT("テレビを見る範囲（ソファとテレビの間に物を置かない）を見ない"));
+    if (R.bNoChairNeedsTable) Out.Add(TEXT("椅子が向かうテーブルを求めない"));
+    if (R.bNoTip) Out.Add(TEXT("背の高い家具が倒れる範囲を見ない"));
+    if (R.bNoTuckHeight) Out.Add(TEXT("椅子を入れるテーブルの高さを見ない"));
+    if (R.bNoExtraReach) Out.Add(TEXT("ほかのドア・窓・家具の前まで歩けるかを見ない"));
+    return Out;
+}
+
+FArrangeResult ArrangeRoom(const FScene &Scene, const FGuid &RoomId, const FFurnitureProfiles *Profiles, const FArrangementSettings &Settings,
+                           const FArrangeOptions &Options)
+{
+    const FRoom *Room = Scene.Room(RoomId);
+    if (!Options.bRelaxSmallRooms || !Options.Relax.IsDefault() || !Room || RoomFloorAreaM2(*Room) > ArrangeSmallRoomM2)
+        return ArrangeRoomOnce(Scene, RoomId, Profiles, Settings, Options);
+    // A small room. 1. the conditions of the ADR (a little less time than usual, so the steps below fit); 2. when no plan keeps all the furniture,
+    // the same search with the conditions relaxed a little, then more (all the furniture is kept there: nothing is taken out to make room).
+    const int32 MaxPlans = FMath::Clamp(Options.Plans, 1, 3);
+    FArrangeOptions First = Options;
+    First.PersistSeconds = FMath::Min(Options.PersistSeconds, 2.4);
+    FArrangeResult Result = ArrangeRoomOnce(Scene, RoomId, Profiles, Settings, First);
+    if (!Result.bOk || Result.Plans.ContainsByPredicate(KeepsAll)) return Result;
+    for (int32 Tier = 1; Tier <= 2; ++Tier)
+    {
+        FArrangeOptions O = Options;
+        O.Relax = ArrangeRelaxTier(Tier);
+        O.bRemoveDuplicates = false;
+        O.PersistSeconds = FMath::Min(Options.PersistSeconds, 1.0);
+        O.StopAtSeconds = 0;
+        FArrangeResult R = ArrangeRoomOnce(Scene, RoomId, Profiles, Settings, O);
+        Result.Diagnostics += FString::Printf(TEXT(" | relaxed tier %d: %d plans"), Tier, R.Plans.Num());
+        if (R.Plans.IsEmpty()) continue;
+        const TArray<FString> Labels = ArrangeRelaxLabels(O.Relax);
+        // the relaxed plans first (they keep every piece), then the strict plans that take a piece out; the present arrangement stays judged by the ADR
+        TArray<FArrangePlan> Plans;
+        for (FArrangePlan &P : R.Plans)
+        {
+            P.Relaxed = Labels;
+            if (Plans.Num() < MaxPlans) Plans.Add(MoveTemp(P));
+        }
+        for (FArrangePlan &P : Result.Plans)
+            if (Plans.Num() < MaxPlans) Plans.Add(MoveTemp(P));
+        Result.Plans = MoveTemp(Plans);
+        Result.RelaxTier = Tier;
+        Result.Relaxed = Labels;
+        Result.Hints.Reset();
+        Result.Evaluations += R.Evaluations;
+        Result.Message = Result.Plans.Num() < MaxPlans ? FString(TEXT("互いに違う案が3つ見つかりませんでした")) : FString();
+        return Result;
+    }
     return Result;
 }
 

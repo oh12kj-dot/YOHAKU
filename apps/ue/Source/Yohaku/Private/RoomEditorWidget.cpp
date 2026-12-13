@@ -755,6 +755,13 @@ TSharedRef<SWidget> ArrangeCard(TWeakObjectPtr<ARoomController> C, int32 I)
                        SVerticalBox::Slot().AutoHeight()[LabelLambda([Plan]() { return Plan() ? Plan()->Reason : FString(); }, 10, &Ink, false, true)] +
                        SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
                            [LabelLambda([Plan]() { return Plan() ? Plan()->LightSummary : FString(); }, 9, &Muted, false, true)] +
+                       SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0) // 2026-12-13: a small-room plan that relaxed some conditions says which
+                           [SNew(STextBlock).Font(Font(9, true)).ColorAndOpacity(Color(TEXT("D9822B"))).AutoWrapText(true)
+                                .Visibility_Lambda([Plan]() { return Plan() && !Plan()->Relaxed.IsEmpty() ? EVisibility::Visible : EVisibility::Collapsed; })
+                                .Text_Lambda([Plan]() {
+                                    const auto *P = Plan();
+                                    return FText::FromString(P && !P->Relaxed.IsEmpty() ? TEXT("条件をゆるめた案：") + FString::Join(P->Relaxed, TEXT("、")) : FString());
+                                })] +
                        SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0) // ADR-044 15.2: the layout holds no outlets, switches or air conditioners
                            [LabelLambda([Plan]() { return Plan() ? FString(TEXT("コンセントやスイッチの位置はご自身で確かめてください")) : FString(); }, 9, &Muted, false, true)] +
                        SVerticalBox::Slot().AutoHeight().Padding(0, 3, 0, 0)
@@ -906,11 +913,25 @@ TSharedRef<SWidget> ArrangePlansView(TWeakObjectPtr<ARoomController> C)
            SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
                [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Danger).AutoWrapText(true)
                     .Visibility_Lambda([C]() { return C.IsValid() && C->ArrangeResult.IsValid() && !C->ArrangeResult->bCurrentValid ? EVisibility::Visible : EVisibility::Collapsed; })
-                    .Text(FText::FromString(TEXT("今の配置は、重ならない・ドアが開く・歩いて行けるなどの条件を一部満たしていません")))] +
+                    .Text_Lambda([C]() {
+                        // 2026-12-13 review, item 1: which conditions, and which furniture (at most five lines)
+                        FString Out = TEXT("今の配置は、重ならない・ドアが開く・歩いて行けるなどの条件を一部満たしていません");
+                        if (C.IsValid() && C->ArrangeResult.IsValid())
+                            for (const FString &L : C->ArrangeResult->CurrentProblems) Out += TEXT("\n・") + L;
+                        return FText::FromString(Out);
+                    })] +
            SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
                [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Muted).AutoWrapText(true)
                     .Visibility_Lambda([C]() { return C.IsValid() && C->ArrangeResult.IsValid() && C->ArrangeResult->Plans.Num() < 3 ? EVisibility::Visible : EVisibility::Collapsed; })
                     .Text_Lambda([C]() { return FText::FromString(C.IsValid() && C->ArrangeResult.IsValid() ? C->ArrangeResult->Message : FString()); })] +
+           SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
+               [SNew(STextBlock).Font(Font(10, true)).ColorAndOpacity(Color(TEXT("D9822B"))).AutoWrapText(true)
+                    .Visibility_Lambda([C]() { return C.IsValid() && C->ArrangeResult.IsValid() && C->ArrangeResult->RelaxTier > 0 ? EVisibility::Visible : EVisibility::Collapsed; })
+                    .Text_Lambda([C]() {
+                        if (!C.IsValid() || !C->ArrangeResult.IsValid()) return FText();
+                        return FText::FromString(TEXT("部屋が狭く、すべての条件を守ったまま全部の家具を置く案が見つからなかったため、次の条件を少しゆるめた案を先に出しています：\n・") +
+                                                 FString::Join(C->ArrangeResult->Relaxed, TEXT("\n・")));
+                    })] +
            SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 0)
                [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Muted).AutoWrapText(true)
                     .Visibility_Lambda([C]() { return C.IsValid() && C->ArrangeResult.IsValid() && C->ArrangeResult->Notes.ContainsByPredicate([](const FString &N) { return N.StartsWith(TEXT("家具の情報がありません")); }) ? EVisibility::Visible : EVisibility::Collapsed; })
@@ -943,7 +964,7 @@ TSharedRef<SWidget> ArrangePlansView(TWeakObjectPtr<ARoomController> C)
            SVerticalBox::Slot().AutoHeight()
                [SNew(SHorizontalBox) +
                 SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("規則の設定"), [C]() { if (C.IsValid()) C->OpenArrangeRules(FString()); })] +
-                SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("もう一度計算"), [C]() { if (C.IsValid()) C->RunArrangement(); })] +
+                SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("もう一度計算"), [C]() { if (C.IsValid()) C->RecomputeArrangement(); }, nullptr, TEXT("別の探し方で、ほかの案を探します"))] +
                 SHorizontalBox::Slot().FillWidth(1) +
                 SHorizontalBox::Slot().AutoWidth()[SmallButton(TEXT("やめる"), [C]() { if (C.IsValid()) C->CloseArrangement(); }, nullptr, TEXT("3D表示を元に戻して閉じます（Esc）"))]];
 }
@@ -1136,7 +1157,7 @@ TSharedRef<SWidget> ArrangePanel(TWeakObjectPtr<ARoomController> C)
                     SVerticalBox::Slot().AutoHeight().Padding(0, 10)[LabelLambda([C]() { return C.IsValid() ? C->ArrangeMessage : FString(); }, 11, &Ink, false, true)] +
                     SVerticalBox::Slot().AutoHeight().Padding(0, 6)
                         [SNew(SHorizontalBox) +
-                         SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("もう一度計算"), [C]() { if (C.IsValid()) C->RunArrangement(); }, &PrimaryButtonStyle())] +
+                         SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("もう一度計算"), [C]() { if (C.IsValid()) C->RecomputeArrangement(); }, &PrimaryButtonStyle(), TEXT("別の探し方で、もう一度探します"))] +
                          SHorizontalBox::Slot().AutoWidth().Padding(0, 0, 6, 0)[SmallButton(TEXT("設定に戻る"), [C]() { if (C.IsValid()) C->ChooseArrangeRoom(C->ArrangeRoomId); }, nullptr, TEXT("部屋・モード・使う／使わないの指定を変えます"))] +
                          SHorizontalBox::Slot().AutoWidth()[SmallButton(TEXT("やめる"), [C]() { if (C.IsValid()) C->CloseArrangement(); })]]];
     return SNew(SBorder).BorderImage(CardBrush()).BorderBackgroundColor(FLinearColor(1, 1, 1, .97f)).Padding(FMargin(16, 12, 12, 14))

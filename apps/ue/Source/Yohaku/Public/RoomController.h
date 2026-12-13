@@ -347,7 +347,7 @@ class YOHAKU_API ARoomController : public APlayerController
     TMap<FGuid, FArrangeLook> ArrangeLooks;
     Yohaku::FArrangementSettings ArrangeSettings;
     FString ArrangeSettingsError;
-    uint32 ArrangeSeed = 1;                  // fixed so the same layout gives the same plans; the smoke relies on it
+    uint32 ArrangeSeed = 1;                  // the same layout gives the same plans (the smoke relies on it); "もう一度計算" moves it on
     int32 ArrangePreview = -1;               // the plan shown in 3D (-1: the present layout)
     int32 ArrangeBreakdown = -2;             // -2: cards are shown; -1: breakdown of the present layout; 0..: of that plan
     bool bShowArrangeRules = false;
@@ -397,6 +397,7 @@ class YOHAKU_API ARoomController : public APlayerController
     bool EscapeArrangement();
     void ChooseArrangeRoom(const FGuid &Room);
     void RunArrangement();
+    void RecomputeArrangement(); // "もう一度計算": the next seed, then RunArrangement
     // Smoke tests: waits for the run started by RunArrangement (profiles, planner on another thread, result on this one).
     bool WaitForArrangement(double TimeoutSeconds);
     void TickArrangement();

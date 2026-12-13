@@ -1642,6 +1642,106 @@ bool FYohakuArrangementDuplicates::RunTest(const FString &)
     }
     return true;
 }
+// 2026-12-13 (decision of the user): in a small room, when the conditions of the ADR give no plan that keeps every piece, a few of them are relaxed in two
+// steps and the plan says which; the screen gets Japanese sentences for what the present arrangement breaks and, without a plan, for what is missing.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FYohakuArrangementSmallRoom, "Yohaku.Core.ArrangementSmallRoom", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FYohakuArrangementSmallRoom::RunTest(const FString &)
+{
+    FString Error;
+    // ---- the tiers and their labels
+    {
+        TestTrue(TEXT("Tier 0 is the ADR"), ArrangeRelaxTier(0).IsDefault() && ArrangeRelaxLabels(ArrangeRelaxTier(0)).IsEmpty());
+        const TArray<FString> One = ArrangeRelaxLabels(ArrangeRelaxTier(1));
+        TestEqual(TEXT("Tier 1 relaxes four distances"), One.Num(), 4);
+        TestTrue(TEXT("Tier 1: storage 600 -> 450"), One.Contains(TEXT("収納の前の空き 600→450mm")));
+        TestTrue(TEXT("Tier 1: TV board 300 -> 200"), One.Contains(TEXT("テレビ台の前の空き 300→200mm")));
+        TestTrue(TEXT("Tier 1: chair back 300 -> 200"), One.Contains(TEXT("椅子を引く空き 300→200mm")));
+        TestTrue(TEXT("Tier 1: chair-wall 300 -> 200"), One.Contains(TEXT("椅子と壁の間 300→200mm")));
+        const FArrangeRelax Two = ArrangeRelaxTier(2);
+        TestTrue(TEXT("Tier 2 also drops the viewing range"), Two.bNoView && ArrangeRelaxLabels(Two).Num() == 5);
+        TestTrue(TEXT("Never relaxed: the path, sofa / appliance fronts, bed side, desk front, tipping"),
+                 Two.Walk == 1 && Two.Seat == 1 && Two.Appliance == 1 && Two.BedSide == 1 && Two.DeskFront == 1 && !Two.bNoTip && !Two.bNoExtraReach);
+        FFixture F(false, false, false);
+        TestTrue(TEXT("The test room is 20 m2"), FMath::Abs(RoomFloorAreaM2(F.Doc.Get().Rooms[0]) - 20.0) < 1e-6);
+    }
+    auto Run = [&](const FFixture &F, bool bRelax)
+    {
+        const FScene Scene = F.Doc.Get();
+        FArrangeOptions O;
+        O.bRemoveDuplicates = true;
+        O.bRelaxSmallRooms = bRelax;
+        return ArrangeRoom(Scene, Scene.Rooms[0].Id, &F.Profiles, FArrangementSettings(), O);
+    };
+    // ---- a 1000 x 1350 room with two 800 x 400 cabinets: they fit only facing each other across a 550mm gap (600 asked, 450 after tier 1)
+    {
+        FFixture F(false, false, false);
+        FEdit Shape;
+        Shape.Type = EEditType::SetPolygon;
+        Shape.Room = F.Doc.Get().Rooms[0];
+        Shape.Room.Polygon = {{0, 0}, {1000, 0}, {1000, 1350}, {0, 1350}};
+        Shape.Room.Walls.SetNum(4);
+        check(F.Doc.Commit(Shape, Error));
+        const FGuid A = F.Add(TEXT("study-mv-test-cabinet"), 500, 300, 0);
+        const FGuid B = F.Add(TEXT("study-mv-test-cabinet"), 500, 600, UE_DOUBLE_PI); // the two overlap now
+
+        const FArrangeResult Strict = Run(F, false);
+        AddInfo(TEXT("strict: ") + Strict.Diagnostics);
+        TestTrue(TEXT("The ADR gives no plan that keeps both cabinets"), Strict.bOk && !Strict.Plans.ContainsByPredicate([](const FArrangePlan &P) { return P.RemovedItemIds.IsEmpty(); }));
+        TestEqual(TEXT("Without the fallback nothing is relaxed"), Strict.RelaxTier, 0);
+        TestFalse(TEXT("The present arrangement breaks the conditions"), Strict.bCurrentValid);
+        TestTrue(TEXT("...and the screen says so in Japanese"), Strict.CurrentProblems.ContainsByPredicate([](const FString &L) { return L.Contains(TEXT("が重なっています")); }));
+        TestTrue(TEXT("At most five sentences"), Strict.CurrentProblems.Num() <= 5);
+        if (Strict.Plans.IsEmpty())
+            TestTrue(TEXT("Without a plan the hints name what is missing"), !Strict.Hints.IsEmpty() && Strict.Hints[0].StartsWith(TEXT("足りない条件: ")));
+
+        const FArrangeResult Small = Run(F, true);
+        AddInfo(TEXT("small-room fallback: ") + Small.Diagnostics);
+        TestEqual(TEXT("Tier 1 is enough"), Small.RelaxTier, 1);
+        TestTrue(TEXT("The result says what was relaxed"), Small.Relaxed.Contains(TEXT("収納の前の空き 600→450mm")));
+        TestTrue(TEXT("Plans are found"), !Small.Plans.IsEmpty());
+        TestTrue(TEXT("No hint is left when there is a plan"), Small.Hints.IsEmpty());
+        TestFalse(TEXT("The present arrangement is still judged by the ADR"), Small.bCurrentValid);
+        if (!Small.Plans.IsEmpty())
+        {
+            const FArrangePlan &P = Small.Plans[0];
+            TestTrue(TEXT("The first plan keeps both cabinets"), P.RemovedItemIds.IsEmpty() && P.Poses.ContainsByPredicate([&](const FItem &I) { return I.Id == A; }) &&
+                                                                     P.Poses.ContainsByPredicate([&](const FItem &I) { return I.Id == B; }));
+            TestTrue(TEXT("...and carries the relaxed conditions"), P.Relaxed == Small.Relaxed);
+            FFixture G(false, false, false);
+            G.Doc = F.Doc;
+            FString Why;
+            TestTrue(TEXT("The relaxed plan applies as one edit"), G.Doc.Commit(ArrangementEdit(P), Why));
+        }
+        for (const FArrangePlan &P : Small.Plans)
+            TestTrue(TEXT("A plan is relaxed exactly when it keeps every piece"), P.Relaxed.IsEmpty() != P.RemovedItemIds.IsEmpty());
+    }
+    // ---- a room where the ADR finds plans: the fallback changes nothing
+    {
+        FFixture F(true, false);
+        F.Add(TEXT("study-mv-test-sofa"), 3300, 1200, 0);
+        F.Add(TEXT("study-mv-test-coffee"), 2500, 2500, 0.4);
+        F.Add(TEXT("study-mv-test-cabinet"), 4300, 3500, 0.3);
+        const FArrangeResult R = Run(F, true);
+        TestTrue(TEXT("Plans are found"), R.bOk && !R.Plans.IsEmpty());
+        TestEqual(TEXT("Nothing is relaxed"), R.RelaxTier, 0);
+        for (const FArrangePlan &P : R.Plans) TestTrue(TEXT("No plan is marked relaxed"), P.Relaxed.IsEmpty());
+    }
+    // ---- a room over 20 m2 is never relaxed
+    {
+        FFixture F(false, false, false);
+        FEdit Shape;
+        Shape.Type = EEditType::SetPolygon;
+        Shape.Room = F.Doc.Get().Rooms[0];
+        Shape.Room.Polygon = {{0, 0}, {1000, 0}, {1000, 1350}, {3000, 1350}, {3000, 8000}, {0, 8000}};
+        Shape.Room.Walls.SetNum(6);
+        check(F.Doc.Commit(Shape, Error));
+        TestTrue(TEXT("The room is over 20 m2"), RoomFloorAreaM2(F.Doc.Get().Rooms[0]) > ArrangeSmallRoomM2);
+        F.Add(TEXT("study-mv-test-cabinet"), 500, 300, 0);
+        F.Add(TEXT("study-mv-test-cabinet"), 500, 600, UE_DOUBLE_PI);
+        TestEqual(TEXT("A large room keeps the conditions of the ADR"), Run(F, true).RelaxTier, 0);
+    }
+    return true;
+}
 // ADR-044 section 16.3: "450mm" is 450mm. Passage() measures the true clearance (no half-diagonal slack of the lattice).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FYohakuPassageClearance, "Yohaku.Core.PassageClearance", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FYohakuPassageClearance::RunTest(const FString &)

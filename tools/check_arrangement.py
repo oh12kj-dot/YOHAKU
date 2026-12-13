@@ -9,7 +9,7 @@ Input: the JSON files written by the native test with -YohakuArrangeDump=<folder
 Prints, for every room, mode and state (the present layout and every plan), the violations of the conditions; exit code 1
 when a plan (not the present layout) has any. Pictures: <png-dir>/<prefix>-<mode>-<room>.png (top-down, all states).
 """
-import argparse, glob, json, math, os, sys
+import argparse, glob, json, math, os, re, sys
 import numpy as np
 from scipy import ndimage
 from matplotlib.path import Path as MPath
@@ -157,7 +157,23 @@ def stacked(a, ab, b, bb):
     return False
 
 
-def check(room, items, doors_only_note=None):
+# 2026-12-13: a small-room plan may relax a few conditions and says so in its "relaxed" lines ("収納の前の空き 600→450mm");
+# the check then uses the relaxed distances for those and the ADR's for everything else.
+RELAX_KEYS = {'収納の前の空き': 'storage', 'テレビ台の前の空き': 'tvboard', '椅子を引く空き': 'chair_back', '椅子と壁の間': 'chair_wall'}
+
+
+def relax_from(lines):
+    out = {}
+    for line in lines or []:
+        m = re.match(r'(.+?) (\d+)→(\d+)mm$', line)
+        if m and m.group(1) in RELAX_KEYS:
+            out[RELAX_KEYS[m.group(1)]] = float(m.group(3))
+        elif line.startswith('テレビを見る範囲'):
+            out['view'] = False
+    return out
+
+
+def check(room, items, doors_only_note=None, storage=600, tvboard=300, chair_back=300, chair_wall=300):
     out = []
     bx = [box(i) for i in items]
     cat = [i['cat'] for i in items]
@@ -200,7 +216,7 @@ def check(room, items, doors_only_note=None):
             continue
         # 4 storage fronts
         if c in ('cabinet', 'wardrobe', 'tv_board'):
-            for j in hits(front_box(b, 300 if c == 'tv_board' else 600), k):
+            for j in hits(front_box(b, tvboard if c == 'tv_board' else storage), k):
                 out.append('4 %s front blocked by %s' % (it['name'], items[j]['name']))
         # 15 (2) front of sofa / armchair, (3) of an appliance
         if c in ('sofa', 'armchair'):
@@ -240,11 +256,11 @@ def check(room, items, doors_only_note=None):
             if tgt is None and has_table and not it['locked']:
                 out.append('6 chair %s has no table or desk to face' % it['name'])
             if tgt is not None and cat[tgt] == 'dining_table':
-                r = back_box(b, 300)
+                r = back_box(b, chair_back)
                 if (room.violation(r) > 1.0 and not it['locked']) or hits(r, k):
-                    out.append('5 dining chair %s has no 300mm behind it' % it['name'])
-        if c in ('chair', 'armchair') and not it['locked'] and room.violation(front_box(b, 300)) > 1.0:
-            out.append('6 %s faces a wall within 300mm' % it['name'])
+                    out.append('5 dining chair %s has no %.0fmm behind it' % (it['name'], chair_back))
+        if c in ('chair', 'armchair') and not it['locked'] and room.violation(front_box(b, chair_wall)) > 1.0:
+            out.append('6 %s faces a wall within %.0fmm' % (it['name'], chair_wall))
         # 8 tipping
         if it['sz'] >= 1200:
             zone = front_box(b, it['sz'])
@@ -421,7 +437,7 @@ def room_edges(room):
     return out
 
 
-def check16(room, items, has_tv_in_room=False, mode='existing'):
+def check16(room, items, has_tv_in_room=False, mode='existing', view=True):
     """Returns (messages, status). status: sofa_tv, chairs, wall, diagonal, floating, fronts, view -> 'ok' / 'NG' / '-' (does not apply)"""
     msgs = []
     st = {k: '-' for k in ('sofa_tv', 'chairs', 'wall', 'diagonal', 'floating', 'fronts', 'view')}
@@ -649,7 +665,7 @@ def check16(room, items, has_tv_in_room=False, mode='existing'):
             if it['locked'] and items[sk]['locked'] and items[tk]['locked']:
                 continue
             d = poly_box_overlap(quad, bx[k])
-            if d > 1.0:
+            if d > 1.0 and view:
                 msgs.append('16-7 %s stands in the viewing range between the sofa and the TV (%.0fmm)' % (it['name'][:24], d))
                 st['view'] = 'NG'
     return msgs, st
@@ -771,9 +787,11 @@ def main():
         cur = next((x for x in states if x['name'] == 'current'), states[0])
         has_tv = any(i['cat'] in ('tv', 'tv_board') for i in cur['items'])
         for st in states:
-            st['violations'] = check(room, st['items'])
+            relax = relax_from(st.get('relaxed'))
+            view = relax.pop('view', True)
+            st['violations'] = check(room, st['items'], **relax)
             if st['name'] != 'current':
-                m16, st['s16'] = check16(room, st['items'], has_tv, d['mode'])
+                m16, st['s16'] = check16(room, st['items'], has_tv, d['mode'], view=view)
                 st['violations'] += m16
         tag = '%s %s (%s, %.2fs)' % (d['mode'], room.name, os.path.basename(f), d['seconds'])
         lines.append(tag)
@@ -785,6 +803,8 @@ def main():
                 lines.append('      ' + v)
             for r in st.get('removed', []):
                 lines.append('      - ' + r)
+            for r in st.get('relaxed', []):
+                lines.append('      relaxed: ' + r)
             if st['name'] != 'current' and st['violations']:
                 bad += 1
         if a.png_dir and len(states) > 0 and any(len(s['items']) for s in states):
