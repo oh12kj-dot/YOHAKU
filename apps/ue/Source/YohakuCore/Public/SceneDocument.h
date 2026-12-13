@@ -281,7 +281,6 @@ enum class EEditType : uint8
     Add,
     Move,
     Remove,
-    Duplicate,
     Variant,
     AddRoom,
     SetPolygon,

@@ -704,18 +704,6 @@ bool Apply(const FScene &Before, const FEdit &E, FScene &After, FString &Error)
             return false;
         After.Items.RemoveAt(At);
         break;
-    case EEditType::Duplicate:
-        if (At == INDEX_NONE)
-            return false;
-        {
-            auto I = After.Items[At];
-            I.Id = E.Item.Id;
-            I.bPositionLocked = false;
-            I.X = E.Item.X;
-            I.Z = E.Item.Z;
-            After.Items.Add(I);
-        }
-        break;
     case EEditType::Variant:
     case EEditType::Replace: {
         if (At == INDEX_NONE)

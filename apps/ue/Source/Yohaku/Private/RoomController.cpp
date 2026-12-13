@@ -1556,30 +1556,6 @@ void ARoomController::ChangeVariant(Yohaku::EVariant V)
     E.Item.AssetId = Yohaku::VariantId(V);
     Execute(E);
 }
-void ARoomController::Rotate()
-{
-    if (const auto *C = SelectedColumnData())
-    {
-        auto Next = *C;
-        Next.Yaw += UE_DOUBLE_PI / 4;
-        EditColumn(Next);
-        return;
-    }
-    if (const auto *L = SelectedLightData())
-    {
-        auto Next = *L;
-        Next.Yaw += UE_DOUBLE_PI / 4;
-        EditLight(Next);
-        return;
-    }
-    if (HoldingFurniture())
-    {
-        RotateFurniture(45);
-        return;
-    }
-    if (const auto *I = SelectedItem())
-        EditPose(I->X, I->Z, FMath::RadiansToDegrees(I->Yaw) + 45);
-}
 void ARoomController::Duplicate()
 {
     if (const auto *C = SelectedColumnData())
@@ -1885,19 +1861,6 @@ void ARoomController::DeleteLayout(const FString &Id, bool bConfirmed)
         return;
     FString Error;
     Notice = Yohaku::FLayoutStorage::Remove(Id, Error) ? FString::Printf(TEXT("「%s」をごみ箱へ移動しました"), *Name) : Error;
-}
-FString ARoomController::Status() const
-{
-    if (HoldingFurniture() && Preview.BaseHeight > 0)
-        return FString::Printf(TEXT("床から %.1f cm / %s / 左クリックで配置・Escで取消"), Preview.BaseHeight / 10,
-            PlacementSurfaceName.IsEmpty() ? TEXT("高さを保持") : *PlacementSurfaceName);
-    const auto &W = CachedWarnings;
-    const FString Message = !Notice.IsEmpty() ? Notice
-                            : W.IsEmpty()     ? TEXT("検証用レイアウト / 掲載値・形状・素材は正式採用前")
-                                              : W[0].Message;
-    return FString::Printf(TEXT("%s  |  %d点  |  %d件の形状警告（近似）\n%s"),
-                           Document.Dirty() ? TEXT("未保存") : TEXT("このPCに保存済み"), Document.Get().Items.Num(),
-                           W.Num(), *Message);
 }
 
 const Yohaku::FRoom &ARoomController::CurrentRoom() const

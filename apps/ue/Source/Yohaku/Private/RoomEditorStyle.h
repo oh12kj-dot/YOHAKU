@@ -107,12 +107,6 @@ inline const FButtonStyle &TileButtonStyle()
     static FButtonStyle Style = MakeButton(FieldBackground, AccentSoft, Color(TEXT("C6DDF6")), Ink, 12.f, Line);
     return Style;
 }
-inline const FButtonStyle &FlatButtonStyle()
-{
-    static FButtonStyle Style =
-        MakeButton(FLinearColor::Transparent, AccentSoft, Color(TEXT("C6DDF6")), Ink, 0.f);
-    return Style;
-}
 inline const FCheckBoxStyle &PlainToggleStyle()
 {
     static FCheckBoxStyle Style = []() {
@@ -163,11 +157,6 @@ inline const FEditableTextBoxStyle &EditorTextBoxStyle()
             .SetReadOnlyForegroundColor(Muted);
         Ready = true;
     }
-    return Style;
-}
-inline const FTableViewStyle &EditorListStyle()
-{
-    static FTableViewStyle Style = FTableViewStyle().SetBackgroundBrush(FSlateRoundedBoxBrush(Paper, 8.f));
     return Style;
 }
 inline TSharedRef<SWidget> MenuSurface(TSharedRef<SWidget> Content)

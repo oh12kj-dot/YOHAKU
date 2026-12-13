@@ -387,7 +387,6 @@ class FPlanner
     FEnergy Energy(const TArray<FPose> &Poses, const TArray<TArray<FPose>> *AvoidPlans);
     void Breakdown(const TArray<FPose> &Poses, FArrangePlan &Plan) const;
     void MakePoses(const TArray<FPose> &Poses, FArrangePlan &Plan) const;
-    FString ReasonOf(const FArrangePlan &Plan) const;
     double PlanDistance(const TArray<FPose> &A, const TArray<FPose> &B) const;
     bool VerifyPlan(const TArray<FPose> &Poses, FString &Why) const;
 
@@ -1898,7 +1897,6 @@ void FPlanner::MakePoses(const TArray<FPose> &Poses, FArrangePlan &Plan) const
 }
 
 // The one-sentence reason: the two rules that earned the most points, each with a fixed phrase.
-FString FPlanner::ReasonOf(const FArrangePlan &Plan) const { return ReasonFrom(Plan); }
 FString ReasonFrom(const FArrangePlan &Plan)
 {
     struct FPhrase { const TCHAR *Key, *Text; };
@@ -2834,7 +2832,7 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
         Breakdown(Init, Result.Current);
         MakePoses(Init, Result.Current);
         ApplyLights(Init, false, Result.Current);
-        Result.Current.Reason = ReasonOf(Result.Current);
+        Result.Current.Reason = ReasonFrom(Result.Current);
     }
 
     const int32 N = MovableClusters.Num();
@@ -2978,7 +2976,7 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
         Breakdown(P, Plan);
         MakePoses(P, Plan);
         ApplyLights(P, bLights, Plan);
-        Plan.Reason = ReasonOf(Plan);
+        Plan.Reason = ReasonFrom(Plan);
         Result.Plans.Add(Plan);
     }
     Result.Plans.Sort([](const FArrangePlan &A, const FArrangePlan &B) { return A.Total > B.Total; });

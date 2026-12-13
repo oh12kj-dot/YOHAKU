@@ -231,7 +231,6 @@ class YOHAKU_API ARoomController : public APlayerController
     void SetFinish(int32 Finish);
     void EditPose(double X, double Z, double YawDegrees);
     void ChangeVariant(Yohaku::EVariant Variant);
-    void Rotate();
     void RotateFurniture(double Degrees);
     bool BeginFurnitureMove(FGuid Id);
     bool DropFurniture(bool Repeat = false);
@@ -313,7 +312,6 @@ class YOHAKU_API ARoomController : public APlayerController
     void PrepareLegacyTextFurniture();
     void PlaceTextAsset(const Yohaku::FAsset &);
     const Yohaku::FItem *SelectedItem() const;
-    FString Status() const;
     bool IsInteracting() const
     {
         return OpeningDraft.IsSet() || bBuildingWall || bPaintingCells || bDragging || bMovingWall || bMovingColumn ||

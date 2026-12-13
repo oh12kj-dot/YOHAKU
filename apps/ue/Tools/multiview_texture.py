@@ -216,23 +216,6 @@ def _depth_buffer(projected_vertices,triangles,height,width):
                     if z>zbuffer[y,x]:zbuffer[y,x]=z
     return zbuffer
 
-def _depth_buffer_reference(px,py,depth,triangles,shape,perspective):
-    zbuffer=np.full(shape,-np.inf,np.float32)
-    projected_vertices=np.column_stack((px,py,1/depth if perspective else depth))
-    for tri in triangles:
-        a,b,c=projected_vertices[tri]
-        xmin=max(0,int(min(a[0],b[0],c[0])));xmax=min(shape[1]-1,int(np.ceil(max(a[0],b[0],c[0]))))
-        ymin=max(0,int(min(a[1],b[1],c[1])));ymax=min(shape[0]-1,int(np.ceil(max(a[1],b[1],c[1]))))
-        if xmin>xmax or ymin>ymax:continue
-        y,x=np.mgrid[ymin:ymax+1,xmin:xmax+1]
-        den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1])
-        if abs(den)<1e-9:continue
-        wa=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den
-        wb=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den;wc=1-wa-wb
-        region=zbuffer[ymin:ymax+1,xmin:xmax+1];inside=(wa>=0)&(wb>=0)&(wc>=0)
-        region[inside]=np.maximum(region[inside],(wa*a[2]+wb*b[2]+wc*c[2])[inside])
-    return zbuffer
-
 def bake(vertices,faces,photos,out,resolution=1024,single_view=False,alignment=None,dimensions=None,projection_vertices=None,texture_photos=None,material_plan=None,side_photos=None,fit_mesh=None,register=False,field=None,high=None,fixed_uv=None):
     """register: ADR-043 camera registration. Every photo is fitted to the finished mesh from any side; the shape photo
     prefers the front, and a photo that fits two sides alike is decided by the pattern it shares with the shape photo.
