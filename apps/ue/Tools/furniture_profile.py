@@ -6,6 +6,7 @@ Everything is deterministic except the optional local-AI step (materials / taste
 from pathlib import Path
 import argparse,hashlib,io,json,math,re,shutil,sys,tempfile,time
 import numpy as np
+sys.path.insert(0,str(Path(__file__).resolve().parent))  # packaged embeddable Python lacks the script dir on sys.path
 
 SCHEMA=1
 CATEGORIES=['sofa','armchair','chair','stool','dining_table','coffee_table','side_table','desk','tv_board','tv','open_shelf','cabinet',

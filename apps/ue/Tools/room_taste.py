@@ -6,6 +6,7 @@ are never copied or modified, and only the hash of each file NAME is kept (so th
 `--no-ai` (or no `--profile`) gives the colours only."""
 from pathlib import Path
 import argparse,hashlib,json,sys,time
+sys.path.insert(0,str(Path(__file__).resolve().parent))  # packaged embeddable Python lacks the script dir on sys.path
 import numpy as np
 
 SCHEMA=1
