@@ -170,6 +170,81 @@ def relax_from(lines):
             out[RELAX_KEYS[m.group(1)]] = float(m.group(3))
         elif line.startswith('テレビを見る範囲'):
             out['view'] = False
+        elif line.startswith('掃き出し窓の前の空き'):
+            out['exit_window'] = False
+    return out
+
+
+# ADR-046 section 4.2: in a room over 20 m2, a walk-through (balcony) window keeps min(900, width) of its width clear for 900mm in front of the
+# wall face (50mm inside the outline); rugs do not count, locked pieces are not moved (a window they alone block is not asked for).
+EXIT_WINDOW_MM = 900.0
+SMALL_ROOM_M2 = 20.0
+WALL_FACE_MM = 50.0
+
+
+def _clip_strip(pts, c, t, n, half, d0, d1):
+    """The part of the polygon pts inside the strip |(p-c).t| <= half, d0 <= (p-c).n <= d1, as (along, depth) points."""
+    poly = [((p[0] - c[0]) * t[0] + (p[1] - c[1]) * t[1], (p[0] - c[0]) * n[0] + (p[1] - c[1]) * n[1]) for p in pts]
+    for axis, lim, keep_below in ((0, half, True), (0, -half, False), (1, d1, True), (1, d0, False)):
+        src, poly = poly, []
+        for i in range(len(src)):
+            p, q = src[i], src[(i + 1) % len(src)]
+            pin = p[axis] <= lim if keep_below else p[axis] >= lim
+            qin = q[axis] <= lim if keep_below else q[axis] >= lim
+            if pin:
+                poly.append(p)
+            if pin != qin:
+                k = (lim - p[axis]) / (q[axis] - p[axis])
+                poly.append((p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k))
+        if not poly:
+            break
+    return poly
+
+
+def _item_corners(it):
+    import math as _m
+    ex, ey = (_m.cos(it['yaw']), -_m.sin(it['yaw'])), (_m.sin(it['yaw']), _m.cos(it['yaw']))
+    hx, hy = it['sx'] / 2, it['sy'] / 2
+    return [(it['x'] + ex[0] * a * hx + ey[0] * b * hy, it['z'] + ex[1] * a * hx + ey[1] * b * hy) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+
+def _largest_gap(width, spans):
+    half, best, at = width / 2, 0.0, -width / 2
+    for lo, hi in sorted(spans):
+        if lo > at:
+            best = max(best, lo - at)
+        at = max(at, hi)
+    return max(best, half - at)
+
+
+def exit_window_violations(room, items):
+    """room: the dump's room object; items: one state's items. One message per walk-through window that is not kept clear."""
+    poly = room['polygon']
+    area = abs(sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))) / 2 / 1e6
+    if area <= SMALL_ROOM_M2:
+        return []
+    out = []
+    for w in room.get('windows', []):
+        if not w.get('exit'):
+            continue
+        c, t, n, width = (w['x'], w['z']), (w['tx'], w['tz']), (w['nx'], w['nz']), w['w']
+        need = min(EXIT_WINDOW_MM, width)
+        spans = {True: [], False: []}  # locked only / every piece
+        for it in items:
+            if it['cat'] == 'rug':
+                continue
+            part = _clip_strip(_item_corners(it), c, t, n, width / 2, WALL_FACE_MM, WALL_FACE_MM + EXIT_WINDOW_MM)
+            if len(part) >= 3:
+                span = (min(p[0] for p in part), max(p[0] for p in part))
+                if span[1] - span[0] > 1.0:
+                    spans[False].append(span)
+                    if it['locked']:
+                        spans[True].append(span)
+        if _largest_gap(width, spans[True]) < need - 1.0:
+            continue  # the fixed pieces alone block it: not asked for
+        free = _largest_gap(width, spans[False])
+        if free < need - 1.0:
+            out.append('17 walk-through window: %.0fmm of %.0fmm clear in front (must-keep, ADR-046)' % (free, need))
     return out
 
 
@@ -187,7 +262,8 @@ def check(room, items, doors_only_note=None, storage=600, tvboard=300, chair_bac
             out.append('1 %s sticks out of the room/wall (%.0f)' % (items[k]['name'], v))
         for kind, z in room.zones:
             if kind == 'swing' and depth(bx[k], z) > GAP:
-                out.append('2 %s in a door swing' % items[k]['name'])
+                # ADR-046 section 4.1: a rug in a door swing is named on its own (it is not relaxed in small rooms either)
+                out.append(('2 rug %s in a door swing (must-keep, ADR-046)' if cat[k] == 'rug' else '2 %s in a door swing') % items[k]['name'])
     for a in range(n):
         for b in range(a + 1, n):
             if items[a]['locked'] and items[b]['locked']:
@@ -789,7 +865,10 @@ def main():
         for st in states:
             relax = relax_from(st.get('relaxed'))
             view = relax.pop('view', True)
+            exit_window = relax.pop('exit_window', True)
             st['violations'] = check(room, st['items'], **relax)
+            if exit_window and st['name'] != 'current':
+                st['violations'] += exit_window_violations(d['room'], st['items'])
             if st['name'] != 'current':
                 m16, st['s16'] = check16(room, st['items'], has_tv, d['mode'], view=view)
                 st['violations'] += m16
