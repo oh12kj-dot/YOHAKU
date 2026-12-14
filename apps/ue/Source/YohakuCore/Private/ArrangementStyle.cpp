@@ -1083,8 +1083,8 @@ double StyleMetricWeight(int32 Metric, bool bSelect)
 FString StyleMetricPhrase(int32 Metric)
 {
     static const TCHAR *const Phrases[StyleMetricCount] = {
-        TEXT("座る場所が見せ場を向いています"), TEXT("左右の重さがつり合っています"), TEXT("まとまった空きが残ります"), TEXT("中心線や前面がそろっています"),
-        TEXT("スタイルに合った対称さです"), TEXT("使い方ごとの場所がまとまっています"), TEXT("入口から奥まで見通せます"), TEXT("ラグと明かりが団らんをまとめます"),
+        TEXT("見せ場がはっきりしています"), TEXT("左右の重さがつり合っています"), TEXT("まとまった空きが残ります"), TEXT("中心線や前面がそろっています"),
+        TEXT("スタイルに合った対称さです"), TEXT("使い方ごとの場所がまとまっています"), TEXT("入口から奥まで見通せます"), TEXT("ラグと明かりが場所をまとめています"),
         TEXT("家具の高さにリズムがあります"), TEXT("色の配分が整っています"), TEXT("家具のテイストがそろっています")};
     return Metric >= 0 && Metric < StyleMetricCount ? FString(Phrases[Metric]) : FString();
 }
