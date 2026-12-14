@@ -3346,6 +3346,7 @@ FArrangeResult FPlanner::Run(const FArrangeOptions &Opt)
         MakePoses(P, Plan);
         ApplyLights(P, bLights, Plan);
         Plan.Reason = ReasonFrom(Plan);
+        Plan.Engine = TEXT("classic"); // ADR-046: which planner made it (the look is judged only where the caller asks for it)
         Result.Plans.Add(Plan);
     }
     Result.Plans.Sort([](const FArrangePlan &A, const FArrangePlan &B) { return A.Total > B.Total; });
@@ -4341,7 +4342,6 @@ FArrangeResult ArrangeRoomOnce(const FScene &Scene, const FGuid &RoomId, const F
         bool bFar = true;
         for (const FArrangePlan &Q : Result.Plans) bFar &= PlanItemsDistance(P, Q) >= PlanDistanceMm;
         if (!bFar) continue;
-        P.Engine = TEXT("classic");
         Composer.Judge(Options, P);
         Result.Plans.Add(MoveTemp(P));
     }
