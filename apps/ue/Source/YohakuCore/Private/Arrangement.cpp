@@ -4137,10 +4137,13 @@ void FPlanner::Compose(const FArrangeOptions &Opt, double Deadline, FArrangeResu
         C.Plan.LayoutName = LayoutTypeName(C.Seen);
         C.Plan.Reason = ComposedReason(C.Seen, C.Plan, Opt.bStyleSelect);
     }
-    // ADR-046 section 5.6: past the comfort gate, the best J first, then the best 0.7 J - 0.3 (most similar), 500mm apart, two types at least
+    // ADR-046 section 5.6: past the comfort gate, the best J first, then the best 0.7 J - 0.3 (most similar), 500mm apart, two types at least.
+    // The gate is max(0.6, best C - 0.15); a room of ArrangeSmallRoomM2 or less has no floor of 0.6, only best C - 0.15 (KJ, 2026-12-14: few
+    // composed plans reach 0.6 in a small room, and the search that fills in gave plans below it anyway)
     double BestC = 0;
     for (const FComposedCandidate &C : Cands) BestC = FMath::Max(BestC, C.Plan.Comfort);
-    const double Gate = FMath::Max(0.6, BestC - 0.15);
+    const bool bSmallRoom = RoomFloorAreaM2(Room) <= ArrangeSmallRoomM2;
+    const double Gate = bSmallRoom ? BestC - 0.15 : FMath::Max(0.6, BestC - 0.15);
     TArray<int32> Open;
     for (int32 I = 0; I < Cands.Num(); ++I)
         if (Cands[I].Plan.Comfort >= Gate - 1e-9) Open.Add(I);
@@ -4188,8 +4191,8 @@ void FPlanner::Compose(const FArrangeOptions &Opt, double Deadline, FArrangeResu
     Result.Evaluations = Evaluations;
     if (Result.Plans.IsEmpty()) Result.Message = TEXT("必ず守る条件を満たす配置が見つかりませんでした");
     else if (Result.Plans.Num() < MaxPlans) Result.Message = TEXT("互いに違う案が3つ見つかりませんでした");
-    Result.Diagnostics += FString::Printf(TEXT("composed: %d of %d seeds, %d kept, %d past the comfort gate %.2f, refused by the existing checks %d (%s), %.2f s"),
-                                          Tried, Seeds.Num(), Cands.Num(), Passed, Gate, Refused, *FirstWhy, FPlatformTime::Seconds() - Started);
+    Result.Diagnostics += FString::Printf(TEXT("composed: %d of %d seeds, %d kept, %d past the comfort gate %.2f%s, refused by the existing checks %d (%s), %.2f s"),
+                                          Tried, Seeds.Num(), Cands.Num(), Passed, Gate, bSmallRoom ? TEXT(" (small room, no floor)") : TEXT(""), Refused, *FirstWhy, FPlatformTime::Seconds() - Started);
 }
 } // namespace
 

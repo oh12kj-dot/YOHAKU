@@ -211,6 +211,7 @@ void ExpectComposedPlans(FAutomationTestBase &Test, const FComposedRoom &F, cons
 {
     const FScene &Scene = F.Doc.Get();
     const auto RunOf = [](const FArrangePlan &P) { return FString::Join(P.Relaxed, TEXT("|")); };
+    const bool bSmallRoom = RoomFloorAreaM2(Scene.Rooms[0]) <= ArrangeSmallRoomM2;
     TMap<FString, double> BestC; // the best C of the composed plans of each search
     for (const FArrangePlan &P : R.Plans)
         if (P.Engine == TEXT("composed"))
@@ -279,10 +280,11 @@ void ExpectComposedPlans(FAutomationTestBase &Test, const FComposedRoom &F, cons
         if (bComposed && !P.Layout.IsEmpty())
             Test.TestTrue(FString::Printf(TEXT("%s plan %d: the reason starts with the sentence of the type"), Where, I + 1),
                           P.Reason.Contains(TEXT("配置です。")) && P.Reason.EndsWith(TEXT("。")));
-        // ADR-046 section 5.6: past the comfort gate max(0.6, best C - 0.15) (the best C of the kept plans is no more than that of all candidates)
+        // ADR-046 section 5.6: past the comfort gate max(0.6, best C - 0.15), in a room of 20 m2 or less best C - 0.15 alone (the best C of the
+        // kept plans is no more than that of all candidates)
         if (bComposed && !bSelect)
             Test.TestTrue(FString::Printf(TEXT("%s plan %d: past the comfort gate (C %.3f)"), Where, I + 1, P.Comfort),
-                          P.Comfort >= 0.6 - 1e-9 && P.Comfort >= BestC.FindRef(RunOf(P)) - 0.15 - 1e-9);
+                          (bSmallRoom || P.Comfort >= 0.6 - 1e-9) && P.Comfort >= BestC.FindRef(RunOf(P)) - 0.15 - 1e-9);
     }
     if (bSelect) return;
     for (int32 A = 0; A < R.Plans.Num(); ++A)
@@ -476,7 +478,11 @@ bool FYohakuArrangementComposedSmallRoom::RunTest(const FString &)
     FArrangeOptions Od = O;
     Od.ComposedSeconds = 60;
     const FArrangeResult D1 = F.Arrange(Od), D2 = F.Arrange(Od);
-    TestTrue(TEXT("The small room gets a composed plan"), D1.Plans.ContainsByPredicate([](const FArrangePlan &P) { return P.Engine == TEXT("composed"); }));
+    // ADR-046 section 5.6: no floor of 0.6 in a room of 20 m2 or less, so the composed planner gives most of the plans here (2026-12-14, stub build:
+    // 8 of 18 kept seeds past the gate, three composed plans; with the floor it was 1 of 18 and two plans from the search that fills in)
+    int32 ComposedCount = 0;
+    for (const FArrangePlan &P : D1.Plans) ComposedCount += P.Engine == TEXT("composed") ? 1 : 0;
+    TestTrue(*FString::Printf(TEXT("The small room gets two composed plans at least (%d)"), ComposedCount), ComposedCount >= 2);
     TestTrue(TEXT("The same seed gives the same composed plans"), ComposedSamePlans(D1, D2, true));
     return true;
 }
