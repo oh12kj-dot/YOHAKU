@@ -27,8 +27,9 @@ constexpr double StorageFrontMm = 600.0; // section 3, condition 4
 constexpr double TvBoardFrontMm = 300.0; // ADR-044 11.2: the user accepts a narrow space in front of a TV board
 constexpr double TuckMinTableMm = 550.0;   // ADR-044 section 15: a chair goes under a table only when the top is at least this high (550mm, section 15 condition 1 as amended by the user)
 // EXPERIMENTS ONLY: one condition scaled or switched off (FArrangeRelax); ArrangeRoom sets it for the duration of one call. The default is the ADR.
-FArrangeRelax GRelax;
-double TuckMin() { return GRelax.bNoTuckHeight ? 0.0 : TuckMinTableMm; }
+// The experiment switches and the small-room relaxations (FArrangeOptions::Relax) are state of each planner (ADR-046: no global, so that
+// planners can run side by side); TuckMinOf gives the table height under which nothing is tucked for one set of them.
+double TuckMinOf(const FArrangeRelax &R) { return R.bNoTuckHeight ? 0.0 : TuckMinTableMm; }
 constexpr double TuckFacingDot = 0.7;      // ... and only facing it (dot product of the chair's front and the direction to the table's centre)
 constexpr double TuckBackShare = 0.45;     // ... and its rear (backrest) 45% of the depth stays out of the table
 constexpr double FrontTolMm = 0.45;       // the clear space in front of a piece may be short by this much (the plan checker counts overlaps deeper than 0.5mm)
@@ -284,7 +285,8 @@ struct FRuleVal;
 class FPlanner
 {
   public:
-    FPlanner(const FScene &S, const FRoom &R, const FFurnitureProfiles *P, const FArrangementSettings &St) : Scene(S), Room(R), Profiles(P), Settings(St) {}
+    FPlanner(const FScene &S, const FRoom &R, const FFurnitureProfiles *P, const FArrangementSettings &St, const FArrangeRelax &InRelax = FArrangeRelax())
+        : Scene(S), Room(R), Profiles(P), Settings(St), Relax(InRelax) {}
     bool Init(FString &Why, bool bAllowNoMovable = false);
     void Describe(TArray<FArrangeGroupInfo> &Out) const;
     FArrangeResult Run(const FArrangeOptions &O);
@@ -295,6 +297,8 @@ class FPlanner
     const FFurnitureProfiles *Profiles;
     const FArrangementSettings &Settings;
     bool bLights = false; // section 12: "照明も提案する"
+    const FArrangeRelax Relax; // the conditions of this planner (FArrangeOptions::Relax); was a global (GRelax) until ADR-046
+    double TuckMin() const { return TuckMinOf(Relax); }
 
     // room
     TArray<FEdge> Edges;
@@ -665,7 +669,7 @@ bool FPlanner::Init(FString &Why, bool bAllowNoMovable)
         for (const FW &M : W)
             if (!M.bMovable && M.Box.Z0 < 1800 && M.Box.Z1 > 0) StaticBoxes.Add(M.Box);
     }
-    const double R450 = WalkWidthMm * GRelax.Walk / 2 + WalkSlackMm, R600 = WalkSoftWidthMm / 2 + WalkSlackMm;
+    const double R450 = WalkWidthMm * Relax.Walk / 2 + WalkSlackMm, R600 = WalkSoftWidthMm / 2 + WalkSlackMm;
     for (int32 J = 0; J < NY; ++J)
         for (int32 I = 0; I < NX; ++I)
         {
@@ -814,13 +818,13 @@ void FPlanner::World(const TArray<FPose> &Poses, TArray<FW> &Out) const
 // side) stays out of the table; the front 55% may then overlap freely. A stool has no front: it keeps the old limit of half its depth.
 bool IsTuckSeat(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bTuckSeat; }
 bool IsTuckTop(EFurnitureCategory C) { return FurnitureCategoryTraits(C).bTuckTop; }
-double TuckAllowanceMm(const FW &A, const FW &B)
+double TuckAllowanceMm(const FW &A, const FW &B, double TuckMinMm)
 {
     if (!A.bBase || !B.bBase) return 0;
     const FW *Seat = IsTuckSeat(A.Cat) && IsTuckTop(B.Cat) ? &A : (IsTuckSeat(B.Cat) && IsTuckTop(A.Cat) ? &B : nullptr);
     if (!Seat) return 0;
     const FW &Top = Seat == &A ? B : A;
-    if (Top.Box.Z1 < TuckMin()) return 0; // a low table: nothing goes under it
+    if (Top.Box.Z1 < TuckMinMm) return 0; // a low table: nothing goes under it
     if (Seat->Cat == EFurnitureCategory::Stool) return Seat->M->SY / 2 + GapMm; // Penetration() counts the 1mm gap as overlap too
     const FV ToTable = Top.Box.C - Seat->Box.C;
     if (ToTable.SizeSquared() > 1e-9 && Dot(Seat->Front, ToTable.GetSafeNormal()) < TuckFacingDot) return 0; // not facing the table
@@ -904,7 +908,7 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
             const FW &B = W[J];
             if (A.Group == B.Group || (!A.bMovable && !B.bMovable)) continue;
             double Pn = Penetration(A.Box, B.Box, GapMm); // condition 1: furniture against furniture
-            Pn = FMath::Max(0.0, Pn - TuckAllowanceMm(A, B)); // ADR-044 section 15: a chair may tuck under a dining table or desk only facing it, backrest side clear
+            Pn = FMath::Max(0.0, Pn - TuckAllowanceMm(A, B, TuckMin())); // ADR-044 section 15: a chair may tuck under a dining table or desk only facing it, backrest side clear
             V += Pn, P.Pair += Pn;
             if (Pn > 0 && Parts) P.Worst += A.M->Name + TEXT(" overlaps ") + B.M->Name + FString::Printf(TEXT(" (%.0f); "), Pn), P.Items.Add({ECond::Pair, A.M->Name, B.M->Name, Pn, 0});
         }
@@ -912,7 +916,7 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
         {
             // condition 4: nothing stands in front of a storage door (600mm; a TV board 300mm, ADR-044 11.2)
             const double Fs = A.M->bFrontPositiveY ? 1.0 : -1.0;
-            const double Front = A.Cat == EFurnitureCategory::TvBoard ? TvBoardFrontMm * GRelax.TvBoard : StorageFrontMm * GRelax.Storage;
+            const double Front = A.Cat == EFurnitureCategory::TvBoard ? TvBoardFrontMm * Relax.TvBoard : StorageFrontMm * Relax.Storage;
             FBoxO Region = A.Box;
             Region.C = A.Box.C + A.Box.Ey * (Fs * (A.M->SY / 2 + Front / 2));
             Region.Hy = Front / 2;
@@ -931,7 +935,7 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
         {
             // ADR-044 section 15: clear space in front of a sofa / armchair (600mm) and of an appliance (900mm from 1200mm wide, else 600mm)
             const double Fs = A.M->bFrontPositiveY ? 1.0 : -1.0;
-            const double Front = A.Cat == EFurnitureCategory::Appliance ? (A.M->SX >= ApplianceWideMm ? ApplianceWideFrontMm : ApplianceFrontMm) * GRelax.Appliance : SeatFrontMm * GRelax.Seat;
+            const double Front = A.Cat == EFurnitureCategory::Appliance ? (A.M->SX >= ApplianceWideMm ? ApplianceWideFrontMm : ApplianceFrontMm) * Relax.Appliance : SeatFrontMm * Relax.Seat;
             FBoxO Region = A.Box;
             Region.C = A.Box.C + A.Box.Ey * (Fs * (A.M->SY / 2 + Front / 2));
             Region.Hy = Front / 2;
@@ -957,7 +961,7 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
         if (Unreachable) *Unreachable = Un;
         if (Pairs) *Pairs = Pr;
         V += 300.0 * Un, P.Reach += 300.0 * Un;
-        if (Un > 0 && Parts) P.Items.Add({ECond::Reach, FString(), FString(), 300.0 * Un, WalkWidthMm * GRelax.Walk});
+        if (Un > 0 && Parts) P.Items.Add({ECond::Reach, FString(), FString(), 300.0 * Un, WalkWidthMm * Relax.Walk});
     }
     return V;
 }
@@ -1072,7 +1076,7 @@ TArray<FString> FPlanner::HintSentences(const FViolationParts &P)
 
 double FPlanner::ViewViolation(const TArray<FW> &W, FViolationParts &P, bool bNotes) const
 {
-    if (GRelax.bNoView) return 0;
+    if (Relax.bNoView) return 0;
     const int32 N = W.Num();
     int32 Tv = INDEX_NONE;
     bool bSofa = false;
@@ -1144,20 +1148,20 @@ double FPlanner::SpaceViolation(const TArray<FW> &W, FViolationParts &P, bool bN
             {
                 FBoxO R = A.Box;
                 R.Z0 = 0, R.Z1 = 2500;
-                if (bLongX) R.C = A.Box.C + A.Box.Ey * (Side * (A.Box.Hy + BedSideMm * GRelax.BedSide / 2)), R.Hy = BedSideMm * GRelax.BedSide / 2;
-                else R.C = A.Box.C + A.Box.Ex * (Side * (A.Box.Hx + BedSideMm * GRelax.BedSide / 2)), R.Hx = BedSideMm * GRelax.BedSide / 2;
+                if (bLongX) R.C = A.Box.C + A.Box.Ey * (Side * (A.Box.Hy + BedSideMm * Relax.BedSide / 2)), R.Hy = BedSideMm * Relax.BedSide / 2;
+                else R.C = A.Box.C + A.Box.Ex * (Side * (A.Box.Hx + BedSideMm * Relax.BedSide / 2)), R.Hx = BedSideMm * Relax.BedSide / 2;
                 Scan(R, A, false, true, Mov, Cst);
                 const double C = A.bMovable ? Mov + Cst : (Cst > 0 ? TNumericLimits<double>::Max() : Mov);
                 Best = FMath::Min(Best, C);
             }
-            if (Best < TNumericLimits<double>::Max()) V += Best, P.Use += Best, Note(A, TEXT(" has no free side"), Best, ECond::BedSide, BedSideMm * GRelax.BedSide);
+            if (Best < TNumericLimits<double>::Max()) V += Best, P.Use += Best, Note(A, TEXT(" has no free side"), Best, ECond::BedSide, BedSideMm * Relax.BedSide);
         }
         else if (A.Cat == EFurnitureCategory::Desk)
         {
             // (5) 750mm in front of a desk; its chairs may stand there
-            Scan(FrontBoxOf(A, DeskFrontMm * GRelax.DeskFront, A.M->SX), A, true, true, Mov, Cst);
+            Scan(FrontBoxOf(A, DeskFrontMm * Relax.DeskFront, A.M->SX), A, true, true, Mov, Cst);
             const double C = Cost(A, Mov, Cst);
-            V += C, P.Use += C, Note(A, TEXT(" desk front blocked"), C, ECond::DeskFront, DeskFrontMm * GRelax.DeskFront);
+            V += C, P.Use += C, Note(A, TEXT(" desk front blocked"), C, ECond::DeskFront, DeskFrontMm * Relax.DeskFront);
         }
         else if (A.Cat == EFurnitureCategory::Chair)
         {
@@ -1165,25 +1169,25 @@ double FPlanner::SpaceViolation(const TArray<FW> &W, FViolationParts &P, bool bN
             if (Tg != INDEX_NONE && W[Tg].Cat == EFurnitureCategory::DiningTable)
             {
                 // (5) 300mm free behind a dining chair
-                Scan(BackBoxOf(A, DiningChairBackMm * GRelax.ChairBack, A.M->SX), A, false, true, Mov, Cst);
+                Scan(BackBoxOf(A, DiningChairBackMm * Relax.ChairBack, A.M->SX), A, false, true, Mov, Cst);
                 const double C = Cost(A, Mov, Cst);
-                V += C, P.Use += C, Note(A, TEXT(" no room to pull back"), C, ECond::ChairBack, DiningChairBackMm * GRelax.ChairBack);
+                V += C, P.Use += C, Note(A, TEXT(" no room to pull back"), C, ECond::ChairBack, DiningChairBackMm * Relax.ChairBack);
             }
             if (A.bMovable)
             {
                 // (6) a chair with nowhere to go, or facing a wall
                 double C = 0;
-                if (Tg == INDEX_NONE && bRoomHasTable && !GRelax.bNoChairNeedsTable) C += 300;
-                C += RoomViolation(FrontBoxOf(A, ChairWallMm * GRelax.ChairWall, A.M->SX));
-                V += C, P.Use += C, Note(A, TEXT(" chair has no table to face / faces a wall"), C, ECond::ChairFacing, ChairWallMm * GRelax.ChairWall);
+                if (Tg == INDEX_NONE && bRoomHasTable && !Relax.bNoChairNeedsTable) C += 300;
+                C += RoomViolation(FrontBoxOf(A, ChairWallMm * Relax.ChairWall, A.M->SX));
+                V += C, P.Use += C, Note(A, TEXT(" chair has no table to face / faces a wall"), C, ECond::ChairFacing, ChairWallMm * Relax.ChairWall);
             }
         }
         else if (A.Cat == EFurnitureCategory::Armchair && A.bMovable)
         {
-            const double C = RoomViolation(FrontBoxOf(A, ChairWallMm * GRelax.ChairWall, A.M->SX)); // (6) not facing a wall
-            V += C, P.Use += C, Note(A, TEXT(" armchair faces a wall"), C, ECond::ArmchairWall, ChairWallMm * GRelax.ChairWall);
+            const double C = RoomViolation(FrontBoxOf(A, ChairWallMm * Relax.ChairWall, A.M->SX)); // (6) not facing a wall
+            V += C, P.Use += C, Note(A, TEXT(" armchair faces a wall"), C, ECond::ArmchairWall, ChairWallMm * Relax.ChairWall);
         }
-        if (!GRelax.bNoTip && A.M->H >= TallMm && A.M->Base <= 0)
+        if (!Relax.bNoTip && A.M->H >= TallMm && A.M->Base <= 0)
         {
             // (8) the zone it covers when it tips forwards (as long as it is tall): not over a bed / sofa / armchair, a door swing or the space before a door
             const FBoxO Zone = FrontBoxOf(A, A.M->H, A.M->SX);
@@ -1222,7 +1226,7 @@ bool FPlanner::StaticCellOk(const FV &P, double Radius, const TArray<FBoxO> &Box
 void FPlanner::StampDynamic(const TArray<FW> &W, bool bMovableOnly) const
 {
     FMemory::Memzero(Dyn.GetData(), Dyn.Num());
-    const double R450 = WalkWidthMm * GRelax.Walk / 2 + WalkSlackMm, R600 = WalkSoftWidthMm / 2 + WalkSlackMm;
+    const double R450 = WalkWidthMm * Relax.Walk / 2 + WalkSlackMm, R600 = WalkSoftWidthMm / 2 + WalkSlackMm;
     for (const FW &M : W)
     {
         if (bMovableOnly && !M.bMovable) continue;
@@ -1291,7 +1295,7 @@ bool FPlanner::TargetReached(const FBoxO &Target, int32 Stamp, double Reach) con
 void FPlanner::ExtraTargets(const TArray<FW> &W, TArray<FExtra> &Out) const
 {
     Out.Reset();
-    if (GRelax.bNoExtraReach) return;
+    if (Relax.bNoExtraReach) return;
     for (int32 D = 0; D < Doors.Num(); ++D)
         if (Doors[D].bUsable)
         {
@@ -2983,7 +2987,7 @@ bool FPlanner::VerifyPlan(const TArray<FPose> &Poses, FString &Why) const
         const bool bMine = Moved.Contains(W.First) || Moved.Contains(W.Second);
         if (!bMine) continue;
         const FW *const *FA = WorldOf.Find(W.First), *const *FB = W.Second.IsValid() ? WorldOf.Find(W.Second) : nullptr;
-        if (FA && FB && Penetration((*FA)->Box, (*FB)->Box, GapMm) - TuckAllowanceMm(**FA, **FB) <= 0) continue;
+        if (FA && FB && Penetration((*FA)->Box, (*FB)->Box, GapMm) - TuckAllowanceMm(**FA, **FB, TuckMin()) <= 0) continue;
         const bool bOld = Before.ContainsByPredicate([&](const FWarning &B) { return B.First == W.First && B.Second == W.Second && B.Message == W.Message; });
         if (bOld && Moved.Contains(W.First) && Moved.Contains(W.Second)) continue; // a piece and the piece on it, both moved together
         Why = W.Message + (FA ? TEXT(" [") + (*FA)->M->Name.Left(14) + TEXT("]") : FString());
@@ -3015,7 +3019,7 @@ bool FPlanner::VerifyPlan(const TArray<FPose> &Poses, FString &Why) const
             for (const auto &C : Candidates)
             {
                 if (Tries++ >= 40) break;
-                const FPassageResult R = Passage(Applied, Doors[D].Start, C.Value, WalkWidthMm * GRelax.Walk);
+                const FPassageResult R = Passage(Applied, Doors[D].Start, C.Value, WalkWidthMm * Relax.Walk);
                 if (R.bFound) { bOk = true; break; }
                 LastMessage = FString::Printf(TEXT("door %d start (%.0f,%.0f) end (%.0f,%.0f): "), D, Doors[D].Start.X, Doors[D].Start.Y, C.Value.X, C.Value.Y) + R.Message;
                 if (R.bValid && R.Path.IsEmpty() && R.Message.Contains(TEXT("始点"))) continue; // an end point that does not have room itself: try the next
@@ -3230,12 +3234,6 @@ FVector2D FurnitureFront(const FItem &Item, bool bFrontPositiveY)
 
 namespace
 {
-struct FRelaxScope // sets the experiment switches for one call
-{
-    FArrangeRelax Saved;
-    explicit FRelaxScope(const FArrangeRelax &R) : Saved(GRelax) { GRelax = R; }
-    ~FRelaxScope() { GRelax = Saved; }
-};
 // ADR-044 section 16.3: the roles of which a second piece may be taken out
 const TCHAR *DuplicateRoleName(EFurnitureCategory Cat)
 {
@@ -3255,11 +3253,10 @@ namespace
 FArrangeResult ArrangeRoomOnce(const FScene &Scene, const FGuid &RoomId, const FFurnitureProfiles *Profiles, const FArrangementSettings &Settings,
                                const FArrangeOptions &Options)
 {
-    FRelaxScope Relaxed(Options.Relax);
     FArrangeResult Result;
     const FRoom *Room = Scene.Room(RoomId);
     if (!Room) { Result.Message = TEXT("部屋が見つかりません"); return Result; }
-    FPlanner Planner(Scene, *Room, Profiles, Settings);
+    FPlanner Planner(Scene, *Room, Profiles, Settings, Options.Relax);
     FString Why;
     if (!Planner.Init(Why)) { Result.Message = Why; return Result; }
 
@@ -3312,7 +3309,7 @@ FArrangeResult ArrangeRoomOnce(const FScene &Scene, const FGuid &RoomId, const F
         Sub.Items.RemoveAll([&](const FItem &I) { return D.Group.MemberIds.Contains(I.Id); });
         const FRoom *SubRoom = Sub.Room(RoomId);
         if (!SubRoom) continue;
-        FPlanner Variant(Sub, *SubRoom, Profiles, Settings);
+        FPlanner Variant(Sub, *SubRoom, Profiles, Settings, Options.Relax);
         FString VariantWhy;
         if (!Variant.Init(VariantWhy)) continue;
         FArrangeOptions O = Options;
