@@ -2,6 +2,7 @@
 #include "SceneMath.h"
 #include "DeterministicRng.h"
 #include "ArrangementTaste.h"
+#include "ArrangementStyle.h"
 #include "FurnitureSupport.h"
 #include "HAL/PlatformTime.h"
 
@@ -10,6 +11,8 @@
 //   2. the set rules (colour, material, floor, legs, round, plant, height) and the three types, scored on a list of furniture
 //   3. the slots of each room use and the candidate sets
 //   4. the calculation: candidate sets -> ArrangeRoom on a copy of the scene -> three plans, one per type where one fits
+// ADR-046 (Opt.Arrange.Engine Composed): the sets are tried with the short search of ADR-044 as before; the picked sets are arranged by the composed
+// planner in the longer pass at the end, and the look S of every plan (M10, M11 weighed as in this mode) counts like one more rule in their order.
 namespace Yohaku
 {
 FString RoomUseName(ERoomUse Use)
@@ -480,6 +483,7 @@ double SetPoints(const FSetEval &E, ESetType Type, const FArrangementSettings &S
     {
         FRuleScore R;
         R.Key = SetKeys[K];
+        R.Weight = S.EffectiveWeight(R.Key);
         if (!S.IsOn(R.Key)) R.State = ERuleState::Off;
         else if (E.Rows[K].State != ERuleState::Scored || (K == 1 && Type != ESetType::OneOff)) R.State = ERuleState::NoTarget;
         else
@@ -631,6 +635,8 @@ class FSelector
     FArrangeResult Stage2Of; // the "今ある家具" result of the present arrangement (the present plan is scored again once the taste baseline is known)
     TArray<double> TasteBase; // section 14: the mean look features of the candidate sets of this run (empty until they are made)
     FString LastWhy; // why the last arrangement failed (for the diagnostics)
+    bool bComposed = false; // ADR-046: Opt.Arrange.Engine is Composed
+    FString StyleTarget;    // ADR-046 M11: the primary style nearest to the furniture of the room as it is (one for the whole run)
 
     double Elapsed() const { return FPlatformTime::Seconds() - Started; }
     void BuildUnits();
@@ -639,7 +645,10 @@ class FSelector
     TArray<TArray<int32>> OptionsFor(int32 SlotIndex) const;
     TArray<const FSetUnit *> SetOf(const FCombo &C) const;
     void Realise(const FCombo &C, FEvaluated &E, FScene &Hyp) const;
-    bool Arrange(FEvaluated &E, int32 Restarts, int32 Iterations, bool bLights);
+    // bFinal: the longer pass over the picked sets (the composed planner when bComposed); every other pass is the short search of ADR-044
+    bool Arrange(FEvaluated &E, int32 Restarts, int32 Iterations, bool bLights, bool bFinal = false);
+    // ADR-046: the look counted like one rule (PointsPerRule at S = 1, minus it at S = 0); 0 with the classic engine
+    double LookPoints(const FArrangePlan &P) const { return bComposed && P.Style >= 0 ? PointsPerRule * 2.0 * (P.Style - 0.5) : 0.0; }
     void Repair(FCombo &C, const TCHAR *Why, bool bAllowRequired = false) const;
     FString RemovalReason(int32 UnitIndex, const FCombo &C) const;
     FArrangePlan Assemble(const FEvaluated &E, ESetType Type) const;
@@ -971,7 +980,7 @@ void FSelector::Realise(const FCombo &C, FEvaluated &E, FScene &Hyp) const
     }
 }
 
-bool FSelector::Arrange(FEvaluated &E, int32 Restarts, int32 Iterations, bool bLights)
+bool FSelector::Arrange(FEvaluated &E, int32 Restarts, int32 Iterations, bool bLights, bool bFinal)
 {
     // ADR-044 15.2 (6): a chair needs a table or desk to face. When the set has none, the room's own chairs go (the user's "必ず使う" ones stay).
     {
@@ -1002,11 +1011,16 @@ bool FSelector::Arrange(FEvaluated &E, int32 Restarts, int32 Iterations, bool bL
     O.bLights = bLights;
     if (Restarts > 0) O.Restarts = Restarts;
     if (Iterations > 0) O.Iterations = Iterations;
+    O.Engine = bFinal && bComposed ? EArrangeEngine::Composed : EArrangeEngine::Classic;
+    O.bStyleSelect = true;
+    O.StyleTarget = StyleTarget;
+    if (O.Engine == EArrangeEngine::Composed) O.StopAtSeconds = Started + Opt.TimeBudgetSeconds * 0.95; // the seeds and a fill-in stay inside the budget
     const FArrangeResult R = ArrangeRoom(Hyp, Room.Id, Profiles, Settings, O);
     E.bOk = R.bOk && !R.Plans.IsEmpty();
     if (!E.bOk) { LastWhy = R.Message + TEXT(" | ") + R.Diagnostics; return false; }
     E.Plan = R.Plans[0];
     E.Notes = R.Notes;
+    if (bComposed && E.Plan.Style < 0) JudgePlanStyle(Hyp, Room, Profiles, true, StyleTarget, E.Plan); // a plan of the short search
     return true;
 }
 
@@ -1103,7 +1117,8 @@ FArrangePlan FSelector::Assemble(const FEvaluated &E, ESetType Type) const
         *Slot = Rows[K];
         P.Total += Slot->Points;
     }
-    P.Reason = ArrangementReason(P);
+    RescorePlanStyle(P, true); // the learned taste (T) is one of the rows just replaced
+    if (P.Engine != TEXT("composed")) P.Reason = ArrangementReason(P); // a composed plan keeps the reason that names its layout type
     return P;
 }
 
@@ -1142,6 +1157,7 @@ FArrangePlan FSelector::CurrentPlan(const FArrangeResult &Stage2) const
         }
     P.bSelect = true;
     P.Reason = ArrangementReason(P);
+    if (bComposed) JudgePlanStyle(Scene, Room, Profiles, true, StyleTarget, P);
     return P;
 }
 
@@ -1156,6 +1172,8 @@ FArrangeResult FSelector::Run()
     }
     Use = Opt.bUseGiven ? Opt.Use : InferRoomUse(Scene, Room.Id, Profiles);
     Result.Use = Use;
+    bComposed = Opt.Arrange.Engine == EArrangeEngine::Composed;
+    if (bComposed) StyleTarget = StyleTargetOf(MakeStyleScene(Scene, Room, Profiles));
     Result.bUseInferred = !Opt.bUseGiven;
     Ctx = MakeCtx(Room);
     BuildUnits();
@@ -1174,6 +1192,7 @@ FArrangeResult FSelector::Run()
     {
         FArrangeOptions Quick = Opt.Arrange;
         Quick.Restarts = 1, Quick.Iterations = 8, Quick.Plans = 1;
+        Quick.Engine = EArrangeEngine::Classic; // only the score of the present arrangement is needed
         const FArrangeResult Stage2 = ArrangeRoom(Scene, Room.Id, Profiles, Settings, Quick);
         Result.bCurrentValid = Stage2.bOk ? Stage2.bCurrentValid : true;
         Result.Notes = Stage2.Notes;
@@ -1369,7 +1388,7 @@ FArrangeResult FSelector::Run()
     // One plan per type where a set fits; the types that no set fits are filled with the best of what is left (labelled by the type it fits, if any)
     struct FPicked { int32 Done; ESetType Type; };
     TArray<FPicked> Picks;
-    const auto Final = [&](const FEvaluated &E, ESetType T) { return E.Plan.Total + E.SetPts[int32(T)]; };
+    const auto Final = [&](const FEvaluated &E, ESetType T) { return E.Plan.Total + E.SetPts[int32(T)] + LookPoints(E.Plan); };
     for (const ESetType T : {ESetType::Align, ESetType::OneOff, ESetType::Mix})
     {
         int32 Top = INDEX_NONE;
@@ -1398,13 +1417,15 @@ FArrangeResult FSelector::Run()
         Picks.Add({Top, TopType});
     }
 
-    // The picked sets once more with a longer search (the same sets, so only the places can get better)
+    // The picked sets once more with a longer search (the same sets, so only the places can get better). ADR-046: the composed planner, whose
+    // plan is taken when it ranks (J) at least as high as the plan of the short search.
     for (const FPicked &P : Picks)
     {
         if (Elapsed() > Opt.TimeBudgetSeconds * 0.85) break;
         FEvaluated Again;
         Again.Combo = Done[P.Done].Combo;
-        if (Arrange(Again, Opt.Arrange.Restarts > 0 ? 0 : 4, 0, Opt.Arrange.bLights) && Again.Plan.Total >= Done[P.Done].Plan.Total)
+        if (Arrange(Again, Opt.Arrange.Restarts > 0 ? 0 : 4, 0, Opt.Arrange.bLights, true) &&
+            (bComposed ? Again.Plan.Rank >= Done[P.Done].Plan.Rank : Again.Plan.Total >= Done[P.Done].Plan.Total))
         {
             Again.Eval = Done[P.Done].Eval;
             for (int32 T = 0; T < 4; ++T) Again.SetPts[T] = Done[P.Done].SetPts[T];
@@ -1412,7 +1433,7 @@ FArrangeResult FSelector::Run()
         }
     }
     for (const FPicked &P : Picks) Result.Plans.Add(Assemble(Done[P.Done], P.Type));
-    Result.Plans.Sort([](const FArrangePlan &A, const FArrangePlan &B) { return A.Total > B.Total; });
+    Result.Plans.Sort([&](const FArrangePlan &A, const FArrangePlan &B) { return A.Total + LookPoints(A) > B.Total + LookPoints(B); });
     Result.bOk = true;
     if (Result.Plans.Num() < 3) Result.Message = TEXT("互いに違う案が3つ見つかりませんでした");
     if (!Picks.IsEmpty()) Result.Notes = Done[Picks[0].Done].Notes;

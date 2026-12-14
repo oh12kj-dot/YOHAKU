@@ -122,13 +122,15 @@ bool RunProfiler(const FString &Python, const FString &ModelId)
 
 bool LoadProfiles(Yohaku::FFurnitureProfiles &Profiles, const Yohaku::FFurnitureProfiles *Override = nullptr)
 {
-    if (Override)
+    if (Override) // smoke tests: exactly the information they give
     {
         Profiles = *Override;
         return true;
     }
     FString Json, Error;
-    return FFileHelper::LoadFileToString(Json, *ProfilesFile()) && Profiles.Parse(Json, Error);
+    const bool bRead = FFileHelper::LoadFileToString(Json, *ProfilesFile()) && Profiles.Parse(Json, Error);
+    Yohaku::AddBuiltinFurnitureProfiles(Profiles); // ADR-046 section 6: the built-in sofa is known without the file
+    return bRead || Profiles.Num() > 0;
 }
 
 FArrangeLook LookOf(const Yohaku::FAsset &Asset, const Yohaku::FFurnitureProfiles *Profiles)
@@ -372,6 +374,7 @@ void ARoomController::RunArrangement()
         Options.bRemoveDuplicates = !bSelect; // ADR-044 section 16.3: "今ある家具" may take out a piece whose role another piece has
         Options.bRelaxSmallRooms = !bSelect;  // 2026-12-13 (decision of the user): a small room may get plans with some conditions relaxed, each one shown
         Options.Choices = Choices;
+        Options.Engine = Yohaku::EArrangeEngine::Composed; // ADR-046: layout types ranked by their look; the search of ADR-044 fills in
         if (bSelect)
         {
             SelectOptions.Arrange = Options;
@@ -585,8 +588,21 @@ TArray<Yohaku::FAsset> ARoomController::ArrangeLibraryModels() const
 {
     if (ArrangeLibraryOverride.IsSet()) return ArrangeLibraryOverride.GetValue();
     TArray<Yohaku::FAsset> Out = ModelLibrary;
+    const auto Missing = [&](const FString &Id) { return !Out.ContainsByPredicate([&](const Yohaku::FAsset &A) { return A.Id == Id; }); };
     for (const Yohaku::FAsset &Text : FTextModels::List())
-        if (!Out.ContainsByPredicate([&](const Yohaku::FAsset &A) { return A.Id == Text.Id; })) Out.Add(Text);
+        if (Missing(Text.Id)) Out.Add(Text);
+    // ADR-046 section 6: every model with a 3D model that can be placed: the built-in sofa of the catalog (revision 4, both colours, with the bounds
+    // of its mesh as when it is placed by hand) and the models the layout already uses
+    for (const FString &Id : {FString(TEXT("study-psf-v4-brown")), FString(TEXT("study-psf-v4-blue-gray"))})
+    {
+        Yohaku::FAsset Builtin;
+        FString Error;
+        if (Missing(Id) && (Projection ? Projection->ResolveBuiltin(Id, TEXT("builtin-v4"), Builtin, Error) : Yohaku::BuiltinAsset(Id, TEXT("builtin-v4"), Builtin, Error)))
+            Out.Add(Builtin);
+    }
+    const Yohaku::FScene &Scene = Document.Get();
+    for (const Yohaku::FAsset &Used : Scene.Assets)
+        if (Scene.UsesAsset(Used.Id) && Missing(Used.Id)) Out.Add(Used);
     return Out;
 }
 void ARoomController::ShowArrangeScene(const Yohaku::FArrangePlan &Plan)
