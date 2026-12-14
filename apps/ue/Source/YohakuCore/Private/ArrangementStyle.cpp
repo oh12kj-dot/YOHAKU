@@ -1089,6 +1089,28 @@ FString StyleMetricPhrase(int32 Metric)
     return Metric >= 0 && Metric < StyleMetricCount ? FString(Phrases[Metric]) : FString();
 }
 
+namespace
+{
+// C: the comfort rules that were scored, (q + 1) / 2 averaged with their weights (1 when none was scored); T: 0.1 q of the learned taste rule
+// ("家具も選ぶ" only, the first scored row)
+void ComfortAndTaste(const TArray<FRuleScore> &Rules, bool bSelect, double &C, double &T)
+{
+    double CNum = 0, CDen = 0;
+    bool bLearned = false;
+    T = 0;
+    for (const FRuleScore &R : Rules)
+    {
+        bool bComfort = false;
+        for (const TCHAR *K : ComfortKeys) bComfort |= R.Key == K;
+        if (bComfort && R.State == ERuleState::Scored && R.Weight > 0)
+            CNum += R.Weight * (FMath::Clamp(R.Raw / 10.0, -1.0, 1.0) + 1.0) / 2.0, CDen += R.Weight;
+        if (bSelect && !bLearned && R.Key == TEXT("taste_learned") && R.State == ERuleState::Scored)
+            T = 0.1 * FMath::Clamp(R.Raw / 10.0, -1.0, 1.0), bLearned = true;
+    }
+    C = CDen > 0 ? CNum / CDen : 1.0;
+}
+} // namespace
+
 FStyleScore ScoreStyle(const FStyleScene &Scene, bool bSelect, const FString &Target, const TArray<FRuleScore> &Rules)
 {
     FStyleScore Out;
@@ -1103,18 +1125,7 @@ FStyleScore ScoreStyle(const FStyleScene &Scene, bool bSelect, const FString &Ta
         if (Ms[K].bHas && W > 0) Num += W * Ms[K].V, Den += W;
     }
     Out.S = Den > 0 ? Num / Den : 0.5;
-    double CNum = 0, CDen = 0;
-    bool bLearned = false;
-    for (const FRuleScore &R : Rules)
-    {
-        bool bComfort = false;
-        for (const TCHAR *K : ComfortKeys) bComfort |= R.Key == K;
-        if (bComfort && R.State == ERuleState::Scored && R.Weight > 0)
-            CNum += R.Weight * (FMath::Clamp(R.Raw / 10.0, -1.0, 1.0) + 1.0) / 2.0, CDen += R.Weight;
-        if (bSelect && !bLearned && R.Key == TEXT("taste_learned") && R.State == ERuleState::Scored)
-            Out.T = 0.1 * FMath::Clamp(R.Raw / 10.0, -1.0, 1.0), bLearned = true;
-    }
-    Out.C = CDen > 0 ? CNum / CDen : 1.0;
+    ComfortAndTaste(Rules, bSelect, Out.C, Out.T);
     Out.J = Out.S + 0.3 * Out.C + Out.T;
     return Out;
 }
@@ -1124,5 +1135,24 @@ void SetPlanStyle(FArrangePlan &Plan, const FStyleScore &Score)
     Plan.Style = Score.S, Plan.Comfort = Score.C, Plan.Rank = Score.J, Plan.StyleTarget = Score.Target;
     Plan.Metrics.SetNum(StyleMetricCount);
     for (int32 K = 0; K < StyleMetricCount; ++K) Plan.Metrics[K] = Score.bHas[K] ? Score.M[K] : -1.0;
+}
+
+void JudgePlanStyle(const FScene &Scene, const FRoom &Room, const FFurnitureProfiles *Profiles, bool bSelect, const FString &Target, FArrangePlan &Plan)
+{
+    FScene After = Scene;
+    After.Items.RemoveAll([&](const FItem &I) { return Plan.RemovedItemIds.Contains(I.Id); });
+    for (const FItem &P : Plan.Poses)
+        if (FItem *It = After.Items.FindByPredicate([&](const FItem &I) { return I.Id == P.Id; })) It->X = P.X, It->Z = P.Z, It->Yaw = P.Yaw;
+    ApplyArrangementLights(After, Plan);
+    SetPlanStyle(Plan, ScoreStyle(MakeStyleScene(After, Room, Profiles), bSelect, Target, Plan.Breakdown));
+}
+
+void RescorePlanStyle(FArrangePlan &Plan, bool bSelect)
+{
+    if (Plan.Style < 0) return;
+    double C = 1, T = 0;
+    ComfortAndTaste(Plan.Breakdown, bSelect, C, T);
+    Plan.Comfort = C;
+    Plan.Rank = Plan.Style + 0.3 * C + T;
 }
 } // namespace Yohaku

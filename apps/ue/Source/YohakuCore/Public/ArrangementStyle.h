@@ -58,4 +58,10 @@ YOHAKUCORE_API FStyleScore ScoreStyle(const FStyleScene &Scene, bool bSelect, co
 YOHAKUCORE_API double StyleMetricWeight(int32 Metric, bool bSelect);
 YOHAKUCORE_API FString StyleMetricPhrase(int32 Metric); // e.g. "左右の重さがつり合っています"
 YOHAKUCORE_API void SetPlanStyle(FArrangePlan &Plan, const FStyleScore &Score);
+// The look of a plan of Scene with the furniture and the lights where the plan puts them (the plan's pieces taken out are left out): S, C, J and
+// M1..M11 into the plan. Its layout type is not read here (only the planner knows the groups).
+YOHAKUCORE_API void JudgePlanStyle(const FScene &Scene, const FRoom &Room, const FFurnitureProfiles *Profiles, bool bSelect, const FString &Target,
+                                   FArrangePlan &Plan);
+// C, T and J once more from the plan's breakdown (after rows of it were replaced), S and the metrics kept; nothing when the plan has no look yet.
+YOHAKUCORE_API void RescorePlanStyle(FArrangePlan &Plan, bool bSelect);
 } // namespace Yohaku

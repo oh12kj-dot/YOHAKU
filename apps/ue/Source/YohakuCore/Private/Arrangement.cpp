@@ -4081,12 +4081,7 @@ bool FPlanner::PosesOf(const FArrangePlan &Plan, TArray<FPose> &Out) const
 // ADR-046 section 3: the look of a plan of this room (S, C, J, M1..M11) with the furniture and lights where the plan puts them, and its type.
 void FPlanner::Judge(const FArrangeOptions &O, FArrangePlan &Plan) const
 {
-    FScene After = Scene;
-    After.Items.RemoveAll([&](const FItem &I) { return Plan.RemovedItemIds.Contains(I.Id); });
-    for (const FItem &P : Plan.Poses)
-        if (FItem *It = After.Items.FindByPredicate([&](const FItem &I) { return I.Id == P.Id; })) It->X = P.X, It->Z = P.Z, It->Yaw = P.Yaw;
-    ApplyArrangementLights(After, Plan);
-    SetPlanStyle(Plan, ScoreStyle(MakeStyleScene(After, Room, Profiles), O.bStyleSelect, O.StyleTarget, Plan.Breakdown));
+    JudgePlanStyle(Scene, Room, Profiles, O.bStyleSelect, O.StyleTarget, Plan);
     TArray<FPose> Poses;
     if (!PosesOf(Plan, Poses)) return;
     const ELayoutType Seen = Classify(Poses, MainCluster());
