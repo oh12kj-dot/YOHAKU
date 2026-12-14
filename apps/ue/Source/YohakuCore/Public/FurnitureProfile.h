@@ -75,6 +75,9 @@ private:
 };
 
 YOHAKUCORE_API FString FurnitureCategoryName(EFurnitureCategory);
+// ADR-046 section 6: the furniture information of the built-in models (the PSF sofa, revisions 3 and 4, brown and blue-gray), which the profiler
+// does not write (their version hash is not a file digest). A model that already has an entry for its version keeps it.
+YOHAKUCORE_API void AddBuiltinFurnitureProfiles(FFurnitureProfiles &Profiles);
 // Category traits in enum order (see FurnitureProfile.cpp): the seat/storage/walk/tuck/
 // lounge/height/legs/in-any-use classifications that were previously hand-written
 // predicates scattered across Arrangement.cpp and ArrangementSelect.cpp.

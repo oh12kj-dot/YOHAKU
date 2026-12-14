@@ -741,7 +741,9 @@ TSharedRef<SWidget> ArrangeCard(TWeakObjectPtr<ARoomController> C, int32 I)
                       [SNew(SHorizontalBox) +
                        SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)[LabelLambda([Plan, I]() {
                            const auto *P = Plan();
-                           return P && P->bSelect ? FString::Printf(TEXT("案%d・%s"), I + 1, *P->TypeName) : FString::Printf(TEXT("案%d"), I + 1); }, 13, &Ink, true)] +
+                           FString Title = P && P->bSelect ? FString::Printf(TEXT("案%d・%s"), I + 1, *P->TypeName) : FString::Printf(TEXT("案%d"), I + 1);
+                           if (P && !P->LayoutName.IsEmpty()) Title += TEXT("・") + P->LayoutName; // ADR-046: the layout type of the plan
+                           return Title; }, 13, &Ink, true)] +
                        SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)[LabelLambda([Plan]() { return ScoreText(Plan()); }, 13, &Accent, true)]] +
                   SVerticalBox::Slot().AutoHeight().Padding(0, 1, 0, 0)
                       [SNew(STextBlock).Font(Font(10)).ColorAndOpacity(Muted).Text_Lambda([C, Plan]() {

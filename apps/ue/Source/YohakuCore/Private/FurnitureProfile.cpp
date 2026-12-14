@@ -228,6 +228,39 @@ bool ReadEntry(const FString &Id, const FJsonObject &O, FFurnitureProfile &P, FS
 }
 
 FString FurnitureCategoryName(EFurnitureCategory C) { return CategoryNames[static_cast<int32>(C)]; }
+
+void AddBuiltinFurnitureProfiles(FFurnitureProfiles &Profiles)
+{
+    // the size of SceneDocument's built-in asset (FAsset::Size), the front of the photo models (RoomSeating: the cushion is on the +Y side), and
+    // the base colour of the upholstery material (tools/study/ue_material_v4.py, linear RGB) as CIE Lab (D65) and sRGB; no tastes are known
+    struct FBuiltin
+    {
+        const TCHAR *Id, *Hash, *Hex;
+        double L, A, B;
+    };
+    static const FBuiltin Builtins[] = {{TEXT("study-psf-v4-brown"), TEXT("builtin-v4"), TEXT("#73462A"), 34.28, 16.19, 24.71},
+                                        {TEXT("study-psf-v4-blue-gray"), TEXT("builtin-v4"), TEXT("#3C4952"), 30.31, -2.92, -7.16},
+                                        {TEXT("study-psf-v3-brown"), TEXT("builtin-v3"), TEXT("#73462A"), 34.28, 16.19, 24.71},
+                                        {TEXT("study-psf-v3-blue-gray"), TEXT("builtin-v3"), TEXT("#3C4952"), 30.31, -2.92, -7.16}};
+    for (const FBuiltin &B : Builtins)
+    {
+        if (Profiles.Find(B.Id, B.Hash)) continue;
+        FFurnitureProfile P;
+        P.ModelId = B.Id;
+        P.VersionHash = B.Hash;
+        P.Category = EFurnitureCategory::Sofa;
+        P.Placement = DefaultPlacement(P.Category);
+        P.bFrontPositiveY = true;
+        P.SizeMm = FVector(1500, 870, 820);
+        FFurnitureColour Colour;
+        Colour.L = B.L, Colour.A = B.A, Colour.B = B.B, Colour.Hex = B.Hex, Colour.Share = 1.0;
+        P.Colours.Add(Colour);
+        P.Materials.Add(TEXT("fabric"));
+        P.CategorySource = P.ColoursSource = TEXT("builtin");
+        P.RulesVersion = FurnitureProfileRulesVersion;
+        Profiles.Add(P);
+    }
+}
 const FFurnitureCategoryTraits &FurnitureCategoryTraits(EFurnitureCategory C) { return CategoryTraits[static_cast<int32>(C)]; }
 
 bool FFurnitureProfiles::Parse(const FString &Json, FString &Error, TArray<FString> *Rejected)

@@ -389,7 +389,7 @@ class YOHAKU_API ARoomController : public APlayerController
     Yohaku::ERoomUse EffectiveArrangeUse() const { return bArrangeUseGiven ? ArrangeUse : ArrangeInferredUse; }
     void CycleArrangeItemChoice(const FGuid &Item);
     void CycleArrangeModelChoice(const FString &Model);
-    TArray<Yohaku::FAsset> ArrangeLibraryModels() const; // the library (photo models and text models) the plans may add from
+    TArray<Yohaku::FAsset> ArrangeLibraryModels() const; // the models the plans may add from: photo and text models, the built-in sofa, the models the layout uses
     FString ArrangeChoicesPath() const;
     void OpenArrangement();
     void CloseArrangement(bool bRestoreView = true);
