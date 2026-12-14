@@ -1,4 +1,5 @@
 #include "Arrangement.h"
+#include "ArrangementStyle.h"
 #include "LocalModels.h"
 #include "TextModels.h"
 #include "Dom/JsonObject.h"
@@ -16,7 +17,9 @@ namespace
 {
 using namespace Yohaku;
 // -YohakuArrangeDump=<folder>: for the independent checker (tools/check_arrangement.py) and the top-down pictures, the room, its openings and, for the
-// present layout and for every plan applied to a copy, the furniture of the room with its kind, size and pose.
+// present layout and for every plan applied to a copy, the furniture of the room with its kind, size and pose. ADR-046: also what the look of a layout
+// is measured from (the colours and tastes of the furniture, the floor and wall colours) and the planner's own values (engine, layout type, M1..M11,
+// S, C, J, the rules), which tools/style_metrics.py --check recomputes.
 TSharedRef<FJsonObject> DumpState(const Yohaku::FScene &S, const FRoom &Room, const FFurnitureProfiles *Profiles, const FString &Name, double Total)
 {
     const TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
@@ -39,6 +42,17 @@ TSharedRef<FJsonObject> DumpState(const Yohaku::FScene &S, const FRoom &Room, co
         J->SetNumberField(TEXT("sx"), A->Size.X), J->SetNumberField(TEXT("sy"), A->Size.Y), J->SetNumberField(TEXT("sz"), A->Size.Z);
         J->SetNumberField(TEXT("base"), I.BaseHeight);
         J->SetBoolField(TEXT("frontPositiveY"), P ? P->bFrontPositiveY : !I.AssetId.StartsWith(TEXT("text-")));
+        TArray<TSharedPtr<FJsonValue>> Labs;
+        const TSharedRef<FJsonObject> Tastes = MakeShared<FJsonObject>();
+        if (P)
+        {
+            for (const FFurnitureColour &C : P->Colours)
+                Labs.Add(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueNumber>(C.L), MakeShared<FJsonValueNumber>(C.A),
+                                                                                    MakeShared<FJsonValueNumber>(C.B), MakeShared<FJsonValueNumber>(C.Share)}));
+            for (const FFurnitureTaste &T : P->Tastes) Tastes->SetNumberField(T.Name, T.Confidence);
+        }
+        J->SetArrayField(TEXT("lab"), Labs);
+        J->SetObjectField(TEXT("tastes"), Tastes);
         Items.Add(MakeShared<FJsonValueObject>(J));
     }
     O->SetArrayField(TEXT("items"), Items);
@@ -53,7 +67,48 @@ TSharedRef<FJsonObject> DumpState(const Yohaku::FScene &S, const FRoom &Room, co
     O->SetArrayField(TEXT("lights"), Lights);
     return O;
 }
-TSharedRef<FJsonObject> DumpRoom(const Yohaku::FScene &S, const FRoom &Room)
+// ADR-046: what the planner made of a plan (or of the present layout): the engine, the layout type, the look and the rules it was judged with
+void DumpLook(const TSharedRef<FJsonObject> &St, const FArrangePlan &P)
+{
+    const auto RuleState = [](ERuleState X) {
+        switch (X)
+        {
+        case ERuleState::Scored: return TEXT("scored");
+        case ERuleState::Unchanged: return TEXT("unchanged");
+        case ERuleState::NoTarget: return TEXT("notarget");
+        default: return TEXT("off");
+        }
+    };
+    St->SetStringField(TEXT("engine"), P.Engine);
+    St->SetStringField(TEXT("layout"), P.Layout);
+    St->SetStringField(TEXT("layoutName"), P.LayoutName);
+    St->SetStringField(TEXT("reason"), P.Reason);
+    TArray<TSharedPtr<FJsonValue>> Rules;
+    for (const FRuleScore &R : P.Breakdown)
+    {
+        const TSharedRef<FJsonObject> J = MakeShared<FJsonObject>();
+        J->SetStringField(TEXT("key"), R.Key);
+        J->SetStringField(TEXT("state"), RuleState(R.State));
+        J->SetNumberField(TEXT("raw"), R.Raw);
+        J->SetNumberField(TEXT("weight"), R.Weight);
+        J->SetNumberField(TEXT("points"), R.Points);
+        Rules.Add(MakeShared<FJsonValueObject>(J));
+    }
+    St->SetArrayField(TEXT("rules"), Rules);
+    if (P.Style < 0) return; // not judged (the classic engine of the "今ある家具" mode)
+    St->SetStringField(TEXT("target"), P.StyleTarget);
+    St->SetNumberField(TEXT("style"), P.Style);
+    St->SetNumberField(TEXT("comfort"), P.Comfort);
+    St->SetNumberField(TEXT("rank"), P.Rank);
+    TArray<TSharedPtr<FJsonValue>> Metrics;
+    for (const double M : P.Metrics)
+    {
+        if (M < 0) Metrics.Add(MakeShared<FJsonValueNull>()); // not measured (no rug, no window ...)
+        else Metrics.Add(MakeShared<FJsonValueNumber>(M));
+    }
+    St->SetArrayField(TEXT("metrics"), Metrics);
+}
+TSharedRef<FJsonObject> DumpRoom(const Yohaku::FScene &S, const FRoom &Room, const FFurnitureProfiles *Profiles)
 {
     const TSharedRef<FJsonObject> O = MakeShared<FJsonObject>();
     O->SetStringField(TEXT("id"), Room.Id.ToString());
@@ -102,6 +157,17 @@ TSharedRef<FJsonObject> DumpRoom(const Yohaku::FScene &S, const FRoom &Room)
     }
     O->SetArrayField(TEXT("doors"), Doors);
     O->SetArrayField(TEXT("windows"), Windows);
+    // ADR-046: the floor and wall colours the look is measured against, exactly as the planner reads them
+    const FStyleScene Look = MakeStyleScene(S, Room, Profiles);
+    if (Look.bFloorLab)
+        O->SetArrayField(TEXT("floorLab"), TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueNumber>(Look.FloorLab.X), MakeShared<FJsonValueNumber>(Look.FloorLab.Y),
+                                                                          MakeShared<FJsonValueNumber>(Look.FloorLab.Z)});
+    O->SetBoolField(TEXT("floorWood"), Look.bFloorWood);
+    TArray<TSharedPtr<FJsonValue>> WallColours;
+    for (const FVector4 &W : Look.Walls)
+        WallColours.Add(MakeShared<FJsonValueArray>(TArray<TSharedPtr<FJsonValue>>{MakeShared<FJsonValueNumber>(W.X), MakeShared<FJsonValueNumber>(W.Y),
+                                                                                   MakeShared<FJsonValueNumber>(W.Z), MakeShared<FJsonValueNumber>(W.W)}));
+    O->SetArrayField(TEXT("walls"), WallColours);
     return O;
 }
 void DumpResult(const Yohaku::FScene &Scene, const FRoom &Room, const FFurnitureProfiles *Profiles, const FArrangeResult &R, const TCHAR *Mode, double Seconds)
@@ -109,7 +175,9 @@ void DumpResult(const Yohaku::FScene &Scene, const FRoom &Room, const FFurniture
     FString Dir;
     if (!FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeDump="), Dir)) return;
     TArray<TSharedPtr<FJsonValue>> States;
-    States.Add(MakeShared<FJsonValueObject>(DumpState(Scene, Room, Profiles, TEXT("current"), R.Current.Total)));
+    const TSharedRef<FJsonObject> Current = DumpState(Scene, Room, Profiles, TEXT("current"), R.Current.Total);
+    DumpLook(Current, R.Current);
+    States.Add(MakeShared<FJsonValueObject>(Current));
     for (int32 PlanIndex = 0; PlanIndex < R.Plans.Num(); ++PlanIndex)
     {
         FDocument Doc;
@@ -125,12 +193,13 @@ void DumpResult(const Yohaku::FScene &Scene, const FRoom &Room, const FFurniture
             TArray<TSharedPtr<FJsonValue>> Rx; // 2026-12-13: the conditions a small-room plan relaxed (empty: the ADR's)
             for (const FString &X : R.Plans[PlanIndex].Relaxed) Rx.Add(MakeShared<FJsonValueString>(X));
             St->SetArrayField(TEXT("relaxed"), Rx);
+            DumpLook(St, R.Plans[PlanIndex]);
             States.Add(MakeShared<FJsonValueObject>(St));
         }
     }
     const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
     Root->SetStringField(TEXT("mode"), Mode);
-    Root->SetObjectField(TEXT("room"), DumpRoom(Scene, Room));
+    Root->SetObjectField(TEXT("room"), DumpRoom(Scene, Room, Profiles));
     Root->SetNumberField(TEXT("seconds"), Seconds);
     Root->SetArrayField(TEXT("states"), States);
     FString Out;
@@ -169,8 +238,10 @@ bool FYohakuArrangeRealLayout::RunTest(const FString &)
     FFurnitureProfiles Profiles;
     FString ProfileJson;
     TArray<FString> Rejected;
-    const bool bProfiles = FFileHelper::LoadFileToString(ProfileJson, *(FLocalModels::Root() / TEXT("furniture-profiles.json"))) && Profiles.Parse(ProfileJson, Error, &Rejected);
-    AddInfo(FString::Printf(TEXT("%d rooms, %d items, %d assets, profiles %s (%d), seed %d"), Scene.Rooms.Num(), Scene.Items.Num(), Scene.Assets.Num(), bProfiles ? TEXT("loaded") : TEXT("MISSING"), Profiles.Num(), Seed));
+    const bool bRead = FFileHelper::LoadFileToString(ProfileJson, *(FLocalModels::Root() / TEXT("furniture-profiles.json"))) && Profiles.Parse(ProfileJson, Error, &Rejected);
+    AddBuiltinFurnitureProfiles(Profiles); // ADR-046 section 6: the built-in sofa, as in the application
+    const bool bProfiles = bRead || Profiles.Num() > 0;
+    AddInfo(FString::Printf(TEXT("%d rooms, %d items, %d assets, profiles %s (%d), seed %d"), Scene.Rooms.Num(), Scene.Items.Num(), Scene.Assets.Num(), bRead ? TEXT("loaded") : TEXT("MISSING"), Profiles.Num(), Seed));
 
     // EXPERIMENTS on the copy: -YohakuArrangeSofa=<W>x<D> resizes every sofa (mm, the height stays); -YohakuArrangePoses=<json file> sets item poses by hand:
     // [{"asset":"<part of the model name>","nth":0,"x":..,"z":..,"yaw":..}, ...] (nth counts the items of that name in layout order)
@@ -217,6 +288,10 @@ bool FYohakuArrangeRealLayout::RunTest(const FString &)
     FArrangementSettings Settings;
     FArrangeOptions Options;
     Options.Seed = static_cast<uint32>(Seed);
+    // ADR-046: -YohakuArrangeEngine=classic runs the search of ADR-044 alone (default: composed, as the application)
+    FString EngineName;
+    FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeEngine="), EngineName);
+    Options.Engine = EngineName == TEXT("classic") ? EArrangeEngine::Classic : EArrangeEngine::Composed;
     FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeRestarts="), Options.Restarts); // experiments only; 0 = automatic
     FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeIterations="), Options.Iterations);
     FString OnlyRoom;
@@ -275,7 +350,8 @@ bool FYohakuArrangeRealLayout::RunTest(const FString &)
         const FArrangeResult R = ArrangeRoom(Scene, Room.Id, bProfiles ? &Profiles : nullptr, Settings, Options);
         const double Seconds = FPlatformTime::Seconds() - Start;
         FString Totals;
-        for (const FArrangePlan &P : R.Plans) Totals += FString::Printf(TEXT("%s%.1f"), Totals.IsEmpty() ? TEXT("") : TEXT(", "), P.Total);
+        for (const FArrangePlan &P : R.Plans) // ADR-046: with the layout type of the plan (the classic plans of the "今ある家具" mode have one too)
+            Totals += FString::Printf(TEXT("%s%.1f%s%s"), Totals.IsEmpty() ? TEXT("") : TEXT(", "), P.Total, P.Layout.IsEmpty() ? TEXT("") : TEXT(" "), *P.Layout);
         for (const FArrangePlan &P : R.Plans) for (const FRemovedItem &X : P.Removed) Totals += TEXT(" -") + X.Name.Left(10);
         const FString Line = FString::Printf(TEXT("room '%s': %d items, %d movable (+%d fixed), %.2f s, %d evaluations, %d plans [%s], current %.1f (%s), %s | %s"),
                                              *Room.Name, Items, R.MovableItemIds.Num(), R.FixedItemCount, Seconds, R.Evaluations, R.Plans.Num(), *Totals,
@@ -317,6 +393,16 @@ bool FYohakuArrangeRealLayout::RunTest(const FString &)
         TArray<TSharedPtr<FJsonValue>> PlanTotals;
         for (const FArrangePlan &P : R.Plans) PlanTotals.Add(MakeShared<FJsonValueNumber>(P.Total));
         Row->SetArrayField(TEXT("planTotals"), PlanTotals);
+        TArray<TSharedPtr<FJsonValue>> PlanEngines, PlanLayouts, PlanRanks;
+        for (const FArrangePlan &P : R.Plans)
+        {
+            PlanEngines.Add(MakeShared<FJsonValueString>(P.Engine));
+            PlanLayouts.Add(MakeShared<FJsonValueString>(P.Layout));
+            PlanRanks.Add(MakeShared<FJsonValueNumber>(P.Rank));
+        }
+        Row->SetArrayField(TEXT("planEngines"), PlanEngines);
+        Row->SetArrayField(TEXT("planLayouts"), PlanLayouts);
+        Row->SetArrayField(TEXT("planRanks"), PlanRanks);
         Row->SetStringField(TEXT("message"), R.Message);
         Row->SetStringField(TEXT("diagnostics"), R.Diagnostics);
         TArray<TSharedPtr<FJsonValue>> Notes;
@@ -364,10 +450,24 @@ bool FYohakuArrangeRealLayoutSelect::RunTest(const FString &)
     if (!TestTrue(*FString::Printf(TEXT("Layout decodes (%s)"), *Error), Decode(Json, Scene, Error, Resolver))) return false;
     FFurnitureProfiles Profiles;
     FString ProfileJson;
-    const bool bProfiles = FFileHelper::LoadFileToString(ProfileJson, *(FLocalModels::Root() / TEXT("furniture-profiles.json"))) && Profiles.Parse(ProfileJson, Error);
+    const bool bRead = FFileHelper::LoadFileToString(ProfileJson, *(FLocalModels::Root() / TEXT("furniture-profiles.json"))) && Profiles.Parse(ProfileJson, Error);
+    AddBuiltinFurnitureProfiles(Profiles); // ADR-046 section 6: the built-in sofa, as in the application
+    const bool bProfiles = bRead || Profiles.Num() > 0;
     TArray<FAsset> Library = FLocalModels::List(false);
     Library.Append(FTextModels::List());
-    AddInfo(FString::Printf(TEXT("%d rooms, %d items, %d library models, profiles %s (%d), seed %d"), Scene.Rooms.Num(), Scene.Items.Num(), Library.Num(), bProfiles ? TEXT("loaded") : TEXT("MISSING"), Profiles.Num(), Seed));
+    // ADR-046 section 6, as ARoomController::ArrangeLibraryModels: the built-in sofa (revision 4) and the models the layout uses are candidates too
+    const auto Missing = [&](const FString &Id) { return !Library.ContainsByPredicate([&](const FAsset &A) { return A.Id == Id; }); };
+    for (const FString &Id : {FString(TEXT("study-psf-v4-brown")), FString(TEXT("study-psf-v4-blue-gray"))})
+    {
+        FAsset Builtin;
+        FString BuiltinError;
+        if (Missing(Id) && BuiltinAsset(Id, TEXT("builtin-v4"), Builtin, BuiltinError)) Library.Add(Builtin);
+    }
+    for (const FAsset &Used : Scene.Assets)
+        if (Scene.UsesAsset(Used.Id) && Missing(Used.Id)) Library.Add(Used);
+    AddInfo(FString::Printf(TEXT("%d rooms, %d items, %d library models, profiles %s (%d), seed %d"), Scene.Rooms.Num(), Scene.Items.Num(), Library.Num(), bRead ? TEXT("loaded") : TEXT("MISSING"), Profiles.Num(), Seed));
+    FString EngineName; // ADR-046: -YohakuArrangeEngine=classic (default: composed, as the application)
+    FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeEngine="), EngineName);
     FArrangementSettings Settings;
     FString OnlyRoom, UseText;
     FParse::Value(FCommandLine::Get(), TEXT("YohakuArrangeRoom="), OnlyRoom);
@@ -381,6 +481,7 @@ bool FYohakuArrangeRealLayoutSelect::RunTest(const FString &)
         if (Items == 0) continue;
         FSelectOptions Options;
         Options.Arrange.Seed = static_cast<uint32>(Seed);
+        Options.Arrange.Engine = EngineName == TEXT("classic") ? EArrangeEngine::Classic : EArrangeEngine::Composed;
         Options.Library = Library;
         if (!UseText.IsEmpty())
         {
@@ -398,7 +499,8 @@ bool FYohakuArrangeRealLayoutSelect::RunTest(const FString &)
         for (int32 PlanIndex = 0; PlanIndex < R.Plans.Num(); ++PlanIndex)
         {
             const FArrangePlan &Plan = R.Plans[PlanIndex];
-            FString Line = FString::Printf(TEXT("   plan %d [%s] %.1f pts, moved %d, +%d -%d, lights %d+%d"), PlanIndex + 1, *Plan.TypeName, Plan.Total, Plan.Poses.Num(), Plan.AddedItems.Num(), Plan.Removed.Num(), Plan.ChangedLights.Num(), Plan.AddedLights.Num());
+            FString Line = FString::Printf(TEXT("   plan %d [%s] %.1f pts, moved %d, +%d -%d, lights %d+%d, %s %s S %.3f C %.3f J %.3f"), PlanIndex + 1, *Plan.TypeName, Plan.Total, Plan.Poses.Num(),
+                                           Plan.AddedItems.Num(), Plan.Removed.Num(), Plan.ChangedLights.Num(), Plan.AddedLights.Num(), *Plan.Engine, *Plan.Layout, Plan.Style, Plan.Comfort, Plan.Rank);
             for (const FString &Name : Plan.AddedNames) Line += TEXT(" +") + Name;
             Lines.Add(Line);
             for (const FRemovedItem &Removed : Plan.Removed) Lines.Add(TEXT("      - ") + Removed.Name + TEXT(" : ") + Removed.Reason);
