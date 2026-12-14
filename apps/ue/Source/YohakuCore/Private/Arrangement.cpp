@@ -2178,6 +2178,7 @@ void FPlanner::Breakdown(const TArray<FPose> &Poses, FArrangePlan &Plan) const
         S.State = ERuleState(Out.State[I]);
         S.Points = Out.Points[I];
         S.Raw = Out.Raw[I];
+        S.Weight = Settings.EffectiveWeight(S.Key);
         Plan.Total += S.Points;
         Plan.Breakdown.Add(S);
     }
@@ -2465,6 +2466,7 @@ void FPlanner::ApplyLights(const TArray<FPose> &Poses, bool bPropose, FArrangePl
         S->State = bApplies ? ERuleState::Scored : ERuleState::NoTarget;
         S->Raw = bApplies ? PointsPerRule * Q + 0.0 : 0.0;
         S->Points = bApplies ? S->Raw * Settings.EffectiveWeight(Key) + 0.0 : 0.0;
+        S->Weight = Settings.EffectiveWeight(Key);
         Plan.Total += S->Points;
     };
     {

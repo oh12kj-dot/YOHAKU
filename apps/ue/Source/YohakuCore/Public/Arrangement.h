@@ -22,6 +22,8 @@ struct FRuleScore
     double Points = 0; // 0 unless Scored; the Points of all rules add up to the plan's Total
     // ADR-044 section 14: the points before the weight and the learned multiplier (10 x Q; 0 unless Scored). The learning compares these.
     double Raw = 0;
+    // ADR-046: the weight the rule had (weight x learned multiplier) when the plan was made; the comfort gate C averages with it.
+    double Weight = 0;
 };
 // ADR-044 section 13 ("家具も選ぶ"): the use of a room, the user's choice per piece of furniture / per model, and the three kinds of set.
 enum class EUseChoice : uint8 { Auto, Must, Never }; // おまかせ, 必ず使う, 使わない
@@ -74,6 +76,12 @@ struct FArrangePlan
     // 2026-12-13 (small rooms): the must-keep conditions this plan was allowed to break a little, one line each ("収納の前の空き 600→450mm").
     // Empty for a plan that keeps every condition of the ADR.
     TArray<FString> Relaxed;
+    // ADR-046: which planner made the plan ("composed" or "classic"), the layout type seen in it ("L1" ..., empty when none) and its Japanese name,
+    // the primary style the look was judged against, the look S, the comfort C, the rank J = S + 0.3 C + T (S and C are -1 when not judged), and
+    // M1..M11 (-1 where not measured). Total and Breakdown stay the points of the rules, as before.
+    FString Engine, Layout, LayoutName, StyleTarget;
+    double Style = -1, Comfort = -1, Rank = 0;
+    TArray<double> Metrics;
 };
 // EXPERIMENTS ONLY (never set by the application): scales or switches off ONE condition of ADR-044 sections 3, 15, 15.2 and 16.2 to see which ones keep a
 // room from getting plans. The defaults reproduce the values of the ADR exactly. A distance is multiplied by its scale (0.5 = half).

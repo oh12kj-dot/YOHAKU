@@ -480,6 +480,7 @@ double SetPoints(const FSetEval &E, ESetType Type, const FArrangementSettings &S
     {
         FRuleScore R;
         R.Key = SetKeys[K];
+        R.Weight = S.EffectiveWeight(R.Key);
         if (!S.IsOn(R.Key)) R.State = ERuleState::Off;
         else if (E.Rows[K].State != ERuleState::Scored || (K == 1 && Type != ESetType::OneOff)) R.State = ERuleState::NoTarget;
         else
