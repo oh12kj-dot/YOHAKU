@@ -83,6 +83,9 @@ struct FArrangePlan
     double Style = -1, Comfort = -1, Rank = 0;
     TArray<double> Metrics;
 };
+// ADR-046: the planner. Classic: the search of ADR-044 (simulated annealing on the rule points). Composed: layout types fitted to the room, repaired
+// to keep every condition, ranked by the look and the comfort gate, three of different types (Classic fills in when it finds fewer than three).
+enum class EArrangeEngine : uint8 { Classic, Composed };
 // EXPERIMENTS ONLY (never set by the application): scales or switches off ONE condition of ADR-044 sections 3, 15, 15.2 and 16.2 to see which ones keep a
 // room from getting plans. The defaults reproduce the values of the ADR exactly. A distance is multiplied by its scale (0.5 = half).
 struct FArrangeRelax
@@ -134,6 +137,11 @@ struct FArrangeOptions
     // The small-room fallback above (the application sets it in the "今ある家具" mode; off by default so the tests see the conditions of the ADR).
     // Ignored when Relax is not the default (an experiment).
     bool bRelaxSmallRooms = false;
+    // ADR-046. Classic by default so that the tests of ADR-044 keep seeing the search they were written for; the application asks for Composed.
+    EArrangeEngine Engine = EArrangeEngine::Classic;
+    bool bStyleSelect = false; // weigh the look as in "家具も選ぶ" (M10, M11); set by SelectAndArrange
+    FString StyleTarget;       // the primary style to judge the look against; empty: the one nearest to the furniture of the scene
+    double ComposedSeconds = 2.0; // the longest the composed seeds and repairs may take before Classic fills in (a safety net; normally all seeds are done)
 };
 struct FArrangeResult
 {
