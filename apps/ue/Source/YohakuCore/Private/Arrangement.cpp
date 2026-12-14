@@ -55,6 +55,7 @@ constexpr double SideTableGapMm = 30.0;    // a side table beside a sofa or a be
 constexpr int32 RelaxDistances = 5;
 constexpr double TvDistanceMm[RelaxDistances] = {1500.0, 1800.0, 2200.0, 2600.0, 3000.0}; // from the front of the sofa to the front of the TV board (1500-3000)
 constexpr double CoffeeGapMm[2] = {400.0, 450.0};                                         // from the front of the sofa to the coffee table (400-450)
+constexpr double ExitWindowFrontMm = 900; // ADR-046 section 4.2: clear in front of a walk-through window (rooms over ArrangeSmallRoomM2)
 constexpr double PlanDistanceMm = 500.0; // plans differ when the furniture moves 500mm or more on average
 constexpr double PointsPerRule = 10.0;   // a rule that is fully satisfied (or fully violated) is worth +-10 points before its weight
 
@@ -356,14 +357,14 @@ class FPlanner
     double RoomViolation(const FBoxO &B) const;
     // 2026-12-13 review, item 1: every broken condition as one row (which condition, which piece, what is in the way, how much, how much space it needs),
     // so the screen can say it in Japanese. Worst keeps the English summary for the logs.
-    enum class ECond : uint8 { Room, Fixed, Pair, Storage, TvBoardFront, Seat, Appliance, BedSide, DeskFront, ChairBack, ChairFacing, ArmchairWall, Tip, Reach, View };
+    enum class ECond : uint8 { Room, Fixed, Pair, Storage, TvBoardFront, Seat, Appliance, BedSide, DeskFront, ChairBack, ChairFacing, ArmchairWall, Tip, Reach, View, RugDoor, ExitWindow };
     struct FViolationItem
     {
         ECond Cond = ECond::Pair;
         FString Name, Other;
         double Amount = 0, NeedMm = 0;
     };
-    struct FViolationParts { double Room = 0, Fixed = 0, Pair = 0, Storage = 0, Seat = 0, Use = 0, Tip = 0, Reach = 0, View = 0; FString Worst; TArray<FViolationItem> Items; };
+    struct FViolationParts { double Room = 0, Fixed = 0, Pair = 0, Storage = 0, Seat = 0, Use = 0, Tip = 0, Reach = 0, View = 0, Exit = 0; FString Worst; TArray<FViolationItem> Items; };
     static FString ConditionName(ECond C);
     // The broken conditions as Japanese sentences, the largest first (the same condition of the same piece once), at most Max of them.
     static TArray<FString> ProblemSentences(const FViolationParts &P, int32 Max);
@@ -374,6 +375,11 @@ class FPlanner
     int32 ChairTarget(const TArray<FW> &W, int32 Chair) const;
     // ADR-044 section 16.2, condition 12: the viewing range from the sofa (the armchair when there is no sofa) to the TV it faces stays clear
     double ViewViolation(const TArray<FW> &W, FViolationParts &P, bool bNotes) const;
+    // ADR-046 section 4.2: the walk-through windows that must keep min(900, width) of their width clear for 900mm (rooms over 20 m2; not the
+    // windows the fixed pieces alone block). ExitWindowGap is the widest clear stretch in front of one window, given the pieces of W.
+    TArray<int32> HardExitWindows;
+    double ExitWindowGap(const FWindow &Wn, const TArray<FW> &W, bool bFixedOnly, FString *Blocker) const;
+    double ExitWindowViolation(const TArray<FW> &W, FViolationParts &P, bool bNotes) const;
     // condition 7: more places that must be walked to
     struct FExtra
     {
@@ -700,6 +706,11 @@ bool FPlanner::Init(FString &Why, bool bAllowNoMovable)
         for (const FGroup &G : Groups) Init.Add(G.Init);
         TArray<FW> W;
         World(Init, W);
+        // ADR-046 section 4.2: the walk-through windows that must be kept clear (a room over 20 m2; not a window the locked pieces alone block)
+        HardExitWindows.Reset();
+        if (!Relax.bNoExitWindow && RoomFloorAreaM2(Room) > ArrangeSmallRoomM2)
+            for (int32 I = 0; I < Windows.Num(); ++I)
+                if (Windows[I].bExit && ExitWindowGap(Windows[I], W, true, nullptr) >= FMath::Min(ExitWindowFrontMm, Windows[I].Width)) HardExitWindows.Add(I);
         Waived.SetNum(Doors.Num());
         for (int32 D = 0; D < Doors.Num(); ++D)
         {
@@ -900,7 +911,8 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
             {
                 const double Pn = Penetration(A.Box, F, GapMm); // conditions 1 and 2: columns, free walls, door swings
                 V += Pn, P.Fixed += Pn;
-                if (Pn > 0 && Parts) P.Worst += A.M->Name + FString::Printf(TEXT(" in column/door swing (%.0f); "), Pn), P.Items.Add({ECond::Fixed, A.M->Name, FString(), Pn, 0});
+                // ADR-046 section 4.1: a rug in a door swing is a condition of its own name (never relaxed, like the swings of every piece)
+                if (Pn > 0 && Parts) P.Worst += A.M->Name + FString::Printf(TEXT(" in column/door swing (%.0f); "), Pn), P.Items.Add({A.Cat == EFurnitureCategory::Rug ? ECond::RugDoor : ECond::Fixed, A.M->Name, FString(), Pn, 0});
             }
         }
         for (int32 J = I + 1; J < N; ++J)
@@ -954,6 +966,7 @@ double FPlanner::Violation(const TArray<FW> &W, bool bReach, int32 *Unreachable,
     }
     V += SpaceViolation(W, P, Parts != nullptr);
     V += ViewViolation(W, P, Parts != nullptr);
+    V += ExitWindowViolation(W, P, Parts != nullptr);
     if (bReach && V <= 0)
     {
         int32 Un = 0, Pr = 0;
@@ -1004,6 +1017,8 @@ FString FPlanner::ConditionName(ECond C)
     case ECond::Tip: return TEXT("背の高い家具が倒れる範囲");
     case ECond::Reach: return TEXT("入口から歩いて行ける通り道");
     case ECond::View: return TEXT("テレビを見る範囲");
+    case ECond::RugDoor: return TEXT("ラグがドアの開く範囲に掛からない");
+    case ECond::ExitWindow: return TEXT("掃き出し窓の前の空き");
     }
     return FString();
 }
@@ -1042,6 +1057,8 @@ TArray<FString> FPlanner::ProblemSentences(const FViolationParts &P, int32 Max)
         case ECond::Tip: Line = R.Name + TEXT("が倒れたとき、ベッド・ソファ・ドアにかかります"); break;
         case ECond::Reach: Line = TEXT("入口から歩いて行けない家具があります（通り道の幅") + Need + TEXT("）"); break;
         case ECond::View: Line = R.Other + TEXT("が、") + R.Name + TEXT("からテレビを見る範囲に入っています"); break;
+        case ECond::RugDoor: Line = R.Name + TEXT("（ラグ）がドアの開く範囲か柱に掛かっています"); break;
+        case ECond::ExitWindow: Line = TEXT("掃き出し窓の前（奥行900mm、幅") + Need + TEXT("）に") + R.Name + TEXT("があります"); break;
         }
         Out.Add(Line);
     }
@@ -1072,6 +1089,70 @@ TArray<FString> FPlanner::HintSentences(const FViolationParts &P)
     if (!Out.IsEmpty())
         Out.Add(TEXT("関係する家具のロックを外す、「使わない」にする、または「もう一度計算」で別の探し方を試すと、案が出ることがあります"));
     return Out;
+}
+
+// ADR-046 section 4.2. The strip in front of the window: along its width, from the wall face (50mm inside the outline) 900mm into the room. Each
+// piece (rugs aside) that reaches into it blocks the stretch of the width it covers there; the widest stretch left is the gap.
+double FPlanner::ExitWindowGap(const FWindow &Wn, const TArray<FW> &W, bool bFixedOnly, FString *Blocker) const
+{
+    const FV T(-Wn.Inward.Y, Wn.Inward.X);
+    const double Half = Wn.Width / 2, D0 = WallFaceMm, D1 = WallFaceMm + ExitWindowFrontMm;
+    TArray<TPair<double, double>> Spans;
+    double Biggest = 0;
+    auto AddBox = [&](const FBoxO &B, const FString *Name) {
+        FV Cs[4];
+        B.Corners(Cs);
+        TArray<FV, TInlineAllocator<12>> Poly;
+        for (const FV &C : Cs) Poly.Add(FV(Dot(C - Wn.Centre, T), Dot(C - Wn.Centre, Wn.Inward)));
+        // clip to the strip: along <= Half, along >= -Half, depth <= D1, depth >= D0 (Sutherland-Hodgman, as tools/check_arrangement.py)
+        for (int32 Side = 0; Side < 4 && Poly.Num() > 0; ++Side)
+        {
+            const int32 Axis = Side < 2 ? 0 : 1;
+            const double Lim = Side == 0 ? Half : Side == 1 ? -Half : Side == 2 ? D1 : D0;
+            const bool bBelow = Side == 0 || Side == 2;
+            TArray<FV, TInlineAllocator<12>> In = Poly;
+            Poly.Reset();
+            for (int32 I = 0; I < In.Num(); ++I)
+            {
+                const FV &Pa = In[I], &Pb = In[(I + 1) % In.Num()];
+                const double A = Axis == 0 ? Pa.X : Pa.Y, Bv = Axis == 0 ? Pb.X : Pb.Y;
+                const bool bAin = bBelow ? A <= Lim : A >= Lim, bBin = bBelow ? Bv <= Lim : Bv >= Lim;
+                if (bAin) Poly.Add(Pa);
+                if (bAin != bBin) Poly.Add(Pa + (Pb - Pa) * ((Lim - A) / (Bv - A)));
+            }
+        }
+        if (Poly.Num() < 3) return;
+        double Lo = TNumericLimits<double>::Max(), Hi = -TNumericLimits<double>::Max();
+        for (const FV &Q : Poly) Lo = FMath::Min(Lo, Q.X), Hi = FMath::Max(Hi, Q.X);
+        if (Hi - Lo <= 1.0) return;
+        Spans.Add({Lo, Hi});
+        if (Name && Blocker && Hi - Lo > Biggest) Biggest = Hi - Lo, *Blocker = *Name;
+    };
+    for (const FW &M : W)
+        if (M.Cat != EFurnitureCategory::Rug && (!bFixedOnly || !M.bMovable)) AddBox(M.Box, &M.M->Name);
+    Spans.Sort([](const TPair<double, double> &A, const TPair<double, double> &B) { return A.Key < B.Key; });
+    double Best = 0, At = -Half;
+    for (const TPair<double, double> &S : Spans)
+    {
+        if (S.Key > At) Best = FMath::Max(Best, S.Key - At);
+        At = FMath::Max(At, S.Value);
+    }
+    return FMath::Max(Best, Half - At);
+}
+double FPlanner::ExitWindowViolation(const TArray<FW> &W, FViolationParts &P, bool bNotes) const
+{
+    double V = 0;
+    for (const int32 I : HardExitWindows)
+    {
+        const FWindow &Wn = Windows[I];
+        const double Need = FMath::Min(ExitWindowFrontMm, Wn.Width);
+        FString Blocker;
+        const double Gap = ExitWindowGap(Wn, W, false, bNotes ? &Blocker : nullptr);
+        if (Gap >= Need) continue;
+        V += Need - Gap, P.Exit += Need - Gap;
+        if (bNotes) P.Worst += Blocker + TEXT(" in front of a walk-through window; "), P.Items.Add({ECond::ExitWindow, Blocker, FString(), Need - Gap, Need});
+    }
+    return V;
 }
 
 double FPlanner::ViewViolation(const TArray<FW> &W, FViolationParts &P, bool bNotes) const
@@ -3388,6 +3469,7 @@ TArray<FString> ArrangeRelaxLabels(const FArrangeRelax &R)
     if (R.bNoTip) Out.Add(TEXT("背の高い家具が倒れる範囲を見ない"));
     if (R.bNoTuckHeight) Out.Add(TEXT("椅子を入れるテーブルの高さを見ない"));
     if (R.bNoExtraReach) Out.Add(TEXT("ほかのドア・窓・家具の前まで歩けるかを見ない"));
+    if (R.bNoExitWindow) Out.Add(TEXT("掃き出し窓の前の空き（900mm）を求めない")); // tools/check_arrangement.py relax_from reads this line
     return Out;
 }
 

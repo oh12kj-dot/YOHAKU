@@ -93,10 +93,11 @@ struct FArrangeRelax
     bool bNoView = false;            // 16.2 (12): the viewing range
     bool bNoTuckHeight = false;      // 15 (1): a chair tucks only under a table of 550mm or more
     bool bNoExtraReach = false;      // 15.2 (7): the doors / exit windows / fronts that must be walked to
+    bool bNoExitWindow = false;      // ADR-046 4.2: 900mm in front of a walk-through window (rooms over 20 m2 only)
     bool IsDefault() const
     {
         return Walk == 1 && Storage == 1 && TvBoard == 1 && Seat == 1 && Appliance == 1 && ChairBack == 1 && BedSide == 1 && DeskFront == 1 && ChairWall == 1 &&
-               !bNoChairNeedsTable && !bNoTip && !bNoView && !bNoTuckHeight && !bNoExtraReach;
+               !bNoChairNeedsTable && !bNoTip && !bNoView && !bNoTuckHeight && !bNoExtraReach && !bNoExitWindow;
     }
 };
 // 2026-12-13, decision of the user: in a small room, the conditions that most often keep it from getting a plan may be relaxed, in two steps, when the
