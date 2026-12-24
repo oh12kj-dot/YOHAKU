@@ -104,3 +104,13 @@ if($Package){
 } finally {
  foreach($name in $previousEnvironment.Keys){[Environment]::SetEnvironmentVariable($name,$previousEnvironment[$name],'Process')}
 }
+# Warn-only retention prune (docs/retention.md): never fail the build.
+try {
+ $cleanScript=Join-Path $PSScriptRoot 'clean_yohaku.py'
+ if(Test-Path -LiteralPath $cleanScript){
+  if(Get-Command py -ErrorAction SilentlyContinue){& py -3 -I -B $cleanScript prune-build --apply --grace-hours 6}
+  elseif(Get-Command python -ErrorAction SilentlyContinue){& python -I -B $cleanScript prune-build --apply --grace-hours 6}
+  else{& $WorkerPython -I -B $cleanScript prune-build --apply --grace-hours 6}
+  if($LASTEXITCODE -ne 0){Write-Warning "clean_yohaku.py prune-build exited $LASTEXITCODE (build unaffected)"}
+ }
+} catch { Write-Warning "Retention prune skipped: $($_.Exception.Message)" }
